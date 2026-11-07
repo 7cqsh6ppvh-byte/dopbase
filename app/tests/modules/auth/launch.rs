@@ -56,11 +56,20 @@ async fn passcode_rows(state: &app::state::AppState) -> i64 {
 
 /// A passcode for another account that expired and that nobody presented.
 async fn stale_passcode(state: &app::state::AppState) {
-  sqlx::query("INSERT INTO admins(id,email,password_hash,role,role_id,is_root,created_at,updated_at) VALUES('usr_stale','stale@dopbase.com','','member','rol_member',0,'t','t')")
+  stale_passcode_for(state, "stale@dopbase.com").await;
+}
+
+async fn stale_passcode_for(
+  state: &app::state::AppState,
+  email: &str,
+) {
+  sqlx::query("INSERT INTO admins(id,email,password_hash,role,role_id,is_root,created_at,updated_at) VALUES(?,?,'','member','rol_member',0,'t','t')")
+    .bind(format!("usr_{}", email.split('@').next().unwrap()))
+    .bind(email)
     .execute(state.db.pool())
     .await
     .unwrap();
-  mint(state, "stale@dopbase.com", -5).await;
+  mint(state, email, -5).await;
 }
 
 async fn add_account(
@@ -216,6 +225,47 @@ async fn tries_without_a_live_passcode_cost_nothing() {
     let (status, body, _) = launch(&router, ROOT, "BBBB-BBBB").await;
     assert_invalid(status, &body);
   }
+  let code = mint(&state, ROOT, 60).await;
+  let (status, body, _) = launch(&router, ROOT, &code).await;
+  assert_eq!(status, 200, "{body}");
+  state.db.close().await;
+}
+
+async fn failed_launch_events(state: &app::state::AppState) -> i64 {
+  sqlx::query_scalar(
+    "SELECT COUNT(*) FROM audit_events WHERE action='login.failed' AND metadata LIKE '%passcode%'",
+  )
+  .fetch_one(state.db.pool())
+  .await
+  .unwrap()
+}
+
+#[tokio::test]
+async fn an_address_out_of_misses_stops_writing_but_a_waiting_code_still_works() {
+  let (_dir, state, router) = test_app().await;
+  bootstrap_admin(&state, &router).await;
+  stale_passcode(&state).await;
+  // New emails each get a fresh bucket of their own, so only the address
+  // can bound them.
+  let mut miss_body = Value::Null;
+  for n in 0..5 {
+    let (status, body, _) = launch(&router, &format!("nobody{n}@dopbase.com"), "BBBB-BBBB").await;
+    assert_invalid(status, &body);
+    miss_body = body;
+  }
+  assert_eq!(failed_launch_events(&state).await, 5);
+  assert_eq!(passcode_rows(&state).await, 0, "misses still sweep");
+
+  stale_passcode_for(&state, "later@dopbase.com").await;
+  for identity in ["nobody5@dopbase.com", ROOT] {
+    let (status, body, _) = launch(&router, identity, "BBBB-BBBB").await;
+    assert_invalid(status, &body);
+    assert_eq!(body, miss_body, "the reply gives nothing away");
+  }
+  assert_eq!(failed_launch_events(&state).await, 5, "no new audit events");
+  assert_eq!(passcode_rows(&state).await, 1, "no write lock, no sweep");
+
+  // The owner's fresh code from the same address is not held back.
   let code = mint(&state, ROOT, 60).await;
   let (status, body, _) = launch(&router, ROOT, &code).await;
   assert_eq!(status, 200, "{body}");

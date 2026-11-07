@@ -179,6 +179,22 @@ pub async fn consume(
   Ok(Consumed::Wrong)
 }
 
+/// Whether the account holds a code for `purpose`, live or expired. Reads
+/// only, so it needs no write lock.
+pub async fn pending(
+  connection: &mut SqliteConnection,
+  purpose: PasscodePurpose,
+  admin_id: &str,
+) -> Result<bool, sqlx::Error> {
+  let found: Option<i64> =
+    sqlx::query_scalar("SELECT 1 FROM passcodes WHERE purpose=? AND admin_id=?")
+      .bind(purpose.as_str())
+      .bind(admin_id)
+      .fetch_optional(&mut *connection)
+      .await?;
+  Ok(found.is_some())
+}
+
 /// Delete every expired passcode, whatever its purpose. Returns how many
 /// rows went.
 pub async fn sweep_expired(

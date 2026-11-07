@@ -52,12 +52,10 @@ pub async fn launch(
 ) -> Result<LaunchResult, HttpError> {
   // A malformed email can't match an account, so it fails like any other.
   let email = common::validate_email(&request.identity).map_err(|_| invalid())?;
+  let address = client_ip::current().map_or_else(|| "unknown".to_owned(), |ip| ip.to_string());
   // Keyed on the address too, so someone elsewhere who knows the email
   // can't lock its owner out of the one way in that needs no password.
-  let limit_key = format!(
-    "launch:{}:{email}",
-    client_ip::current().map_or_else(|| "unknown".to_owned(), |ip| ip.to_string())
-  );
+  let limit_key = format!("launch:{address}:{email}");
   if !state.rate_limiter.check(&limit_key).await {
     return Err(HttpError::new(
       StatusCode::TOO_MANY_REQUESTS,
@@ -69,6 +67,21 @@ pub async fn launch(
   let now = Utc::now();
 
   let account = repository::admin_by_email(state.db.pool(), &email).await?;
+  // Tries against an account with no code cost the email nothing, and new
+  // emails cost nothing either, so the address pays for them instead. Once
+  // its misses run out they stop taking the write lock or adding audit
+  // events. A code that is waiting is never held back by this.
+  let miss_key = format!("launch-miss:{address}");
+  let waiting = match &account {
+    Some((admin_id, ..)) => {
+      let mut connection = state.db.pool().acquire().await?;
+      passcodes::pending(&mut connection, PURPOSE, admin_id).await?
+    }
+    None => false,
+  };
+  if !waiting && !state.rate_limiter.check(&miss_key).await {
+    return Err(invalid());
+  }
   // Take the write lock now: the steps below read before they write, and a
   // deferred transaction can't always upgrade under a concurrent writer.
   let mut tx = state.db.pool().begin_with("BEGIN IMMEDIATE").await?;
@@ -116,8 +129,11 @@ pub async fn launch(
     )
     .await?;
     tx.commit().await?;
-    // With no live code there is nothing to guess, so the try costs nothing.
-    if consumed != Consumed::Missing {
+    // With no live code there is nothing to guess, so the email pays
+    // nothing; the address pays for the wasted work.
+    if consumed == Consumed::Missing {
+      state.rate_limiter.failure(&miss_key).await;
+    } else {
       state.rate_limiter.failure(&limit_key).await;
     }
     return Err(invalid());
