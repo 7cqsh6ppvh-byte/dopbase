@@ -89,8 +89,10 @@ local default. Any other public URL is saved as the active server. When no
 server is saved and the default URL already reaches this instance, `local`
 leaves things as they are and keeps your CLI session.
 
-The local server doesn't have to be running. If nothing answers at its URL,
-Dopbase still switches after confirmation and tells you to start it:
+The local server doesn't have to be running. If its URL refuses the
+connection, Dopbase still switches after confirmation and tells you to start
+it. A DNS or TLS failure still stops the switch, since it doesn't mean the
+server is stopped:
 
 ```bash
 dopbase client connect local
