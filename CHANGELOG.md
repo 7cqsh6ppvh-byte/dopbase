@@ -14,8 +14,11 @@ All notable changes to Dopbase are documented in this file.
   accounts, and anyone but root while single sign-on is required are refused.
   `POST /api/v1/auth/launch` trades the passcode for a browser session, and
   every failure answers `401` `PASSCODE_INVALID`. Failed tries are limited per
-  email and client address, and tries while no passcode is live don't count,
-  so someone who only knows the email can't lock its owner out. If the server
+  email and client address. Tries while no passcode is live don't count
+  against the email, so someone who only knows the email can't lock its owner
+  out. They count against the client address instead: after five, that
+  address's further tries are refused without a database write or audit
+  event, while a passcode that is waiting still works. If the server
   doesn't answer, the `/launch` page offers to send the same passcode again.
   It refuses while the CLI is connected to a different server.
 - `DOPBASE_SSO`, `DOPBASE_RBAC` and `DOPBASE_RBAC_ROLES` (`sso`, `rbac`,
@@ -116,8 +119,9 @@ All notable changes to Dopbase are documented in this file.
 - Example emails in CLI help, the sign-in and setup placeholders, and the docs
   use `dopbase.com` addresses, such as `root@dopbase.com`.
 - `dopbase client connect local` no longer needs the local server to be
-  running. If nothing answers, it switches after confirmation and tells you to
-  run `dopbase server start` and `dopbase login`. `local` now follows the
+  running. If the connection is refused, it switches after confirmation and
+  tells you to run `dopbase server start` and `dopbase login`. A DNS or TLS
+  failure still stops the switch. `local` now follows the
   instance's public URL from `server.toml` or `DOPBASE_PUBLIC_URL` instead of
   always meaning `http://localhost:8840`. Passing your own instance's URL works
   the same way. Something that answers but isn't Dopbase is still refused,
