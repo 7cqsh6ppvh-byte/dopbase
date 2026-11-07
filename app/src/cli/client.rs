@@ -72,6 +72,29 @@ pub(crate) fn is_availability_error(error: &anyhow::Error) -> bool {
   error.downcast_ref::<AvailabilityError>().is_some()
 }
 
+/// Nothing accepted the connection: no server is listening at the address.
+/// Unlike a timeout or a bad response, this says nothing about what would
+/// answer there once a server starts.
+#[derive(Debug)]
+pub(crate) struct UnreachableError {
+  message: String,
+}
+
+impl fmt::Display for UnreachableError {
+  fn fmt(
+    &self,
+    formatter: &mut fmt::Formatter<'_>,
+  ) -> fmt::Result {
+    formatter.write_str(&self.message)
+  }
+}
+
+impl std::error::Error for UnreachableError {}
+
+pub(crate) fn is_unreachable_error(error: &anyhow::Error) -> bool {
+  error.downcast_ref::<UnreachableError>().is_some()
+}
+
 #[derive(Debug)]
 struct ResponseError {
   status: reqwest::StatusCode,
@@ -474,7 +497,30 @@ Check DNS, TLS, proxy, and network settings, then try again."
   if classify_availability {
     return AvailabilityError::new(message).into();
   }
+  if connection_refused(&error) {
+    return UnreachableError { message }.into();
+  }
   anyhow::anyhow!(message)
+}
+
+/// The address refused the connection, so nothing is listening there.
+/// `is_connect` alone also covers DNS and TLS handshake failures, which say
+/// nothing about whether a server is running.
+fn connection_refused(error: &reqwest::Error) -> bool {
+  if !error.is_connect() {
+    return false;
+  }
+  let mut source = std::error::Error::source(error);
+  while let Some(cause) = source {
+    if cause
+      .downcast_ref::<std::io::Error>()
+      .is_some_and(|io| io.kind() == std::io::ErrorKind::ConnectionRefused)
+    {
+      return true;
+    }
+    source = cause.source();
+  }
+  false
 }
 
 async fn read_limited_response(
@@ -804,7 +850,7 @@ fn client_name() -> String {
   format!("dopbase {} on {os}", env!("CARGO_PKG_VERSION"))
 }
 
-fn local_hostname() -> Option<String> {
+pub(crate) fn local_hostname() -> Option<String> {
   #[cfg(unix)]
   {
     nix::unistd::gethostname()
