@@ -497,10 +497,30 @@ Check DNS, TLS, proxy, and network settings, then try again."
   if classify_availability {
     return AvailabilityError::new(message).into();
   }
-  if error.is_connect() {
+  if connection_refused(&error) {
     return UnreachableError { message }.into();
   }
   anyhow::anyhow!(message)
+}
+
+/// The address refused the connection, so nothing is listening there.
+/// `is_connect` alone also covers DNS and TLS handshake failures, which say
+/// nothing about whether a server is running.
+fn connection_refused(error: &reqwest::Error) -> bool {
+  if !error.is_connect() {
+    return false;
+  }
+  let mut source = std::error::Error::source(error);
+  while let Some(cause) = source {
+    if cause
+      .downcast_ref::<std::io::Error>()
+      .is_some_and(|io| io.kind() == std::io::ErrorKind::ConnectionRefused)
+    {
+      return true;
+    }
+    source = cause.source();
+  }
+  false
 }
 
 async fn read_limited_response(

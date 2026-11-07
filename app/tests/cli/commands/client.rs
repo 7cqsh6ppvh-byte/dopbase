@@ -331,6 +331,35 @@ async fn client_connect_skips_the_live_check_only_for_this_machines_instance() {
 
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
+async fn client_connect_local_fails_when_tls_fails_instead_of_calling_it_stopped() {
+  use super::support::{Fixture, command, failure, output, serve};
+  let fixture = Fixture::new().await;
+  let config_path = fixture.client_dir.join("config.toml");
+  let mut config = app::cli::local_config::read(&config_path).unwrap();
+  config.server_url = Some(fixture.url.clone());
+  app::cli::local_config::write(&config_path, &config).unwrap();
+  let before = std::fs::read(&config_path).unwrap();
+  // Something accepts the connection but can't do TLS, so the handshake
+  // fails. A server is there; it is not stopped.
+  let (plain_url, _task) = serve(axum::Router::new()).await;
+  let https_url = plain_url.replacen("http://", "https://", 1);
+
+  let mut connect = command(&fixture.client_dir);
+  connect
+    .env("DOPBASE_PUBLIC_URL", &https_url)
+    .args(["client", "connect", "local"]);
+  let result = output(connect, None).await;
+  failure(&result, &format!("Could not connect to Dopbase at {https_url}"));
+  assert!(
+    !String::from_utf8_lossy(&result.stdout).contains("No server is running"),
+    "{}",
+    String::from_utf8_lossy(&result.stdout)
+  );
+  assert_eq!(std::fs::read(&config_path).unwrap(), before);
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
 async fn client_connect_local_refuses_a_non_dopbase_answer() {
   use super::support::{Fixture, command, failure, output, serve};
   let fixture = Fixture::new().await;
