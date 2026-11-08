@@ -19,6 +19,14 @@ async fn access_shows_an_account_its_grants_and_a_token_its_limit() {
   assert_eq!(report["userId"], agent_id.as_str(), "{report}");
   assert_eq!(report["email"], "metadata-agent", "{report}");
   assert_eq!(report["grants"][0]["scopeLabel"], "fixture", "{report}");
+  // An id that is neither says so, instead of blaming the agent lookup.
+  let missing = fixture.run(&["access", "--user", "usr_missing"]).await;
+  assert!(!missing.status.success());
+  let text = String::from_utf8_lossy(&missing.stderr);
+  assert!(
+    text.contains("no person or AI agent has the id usr_missing"),
+    "{text}"
+  );
 
   fixture.sign_in_member().await;
   let member = fixture.json(&["access"]).await;
