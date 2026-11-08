@@ -50,7 +50,7 @@ impl TryFrom<AccountDetails> for AgentResponse {
       role_id: row.role_id.ok_or_else(HttpError::internal)?,
       owner_id: row.owner_id.ok_or_else(HttpError::internal)?,
       id: row.id,
-      name: row.email,
+      name: row.label,
       role_name: row.role_name,
       owner_email: row.owner_email,
       groups,

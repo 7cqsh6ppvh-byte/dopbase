@@ -23,10 +23,10 @@ macro_rules! counts_toward_limit {
 /// role as `r`.
 const ACCOUNT_FROM: &str = "account_profiles a LEFT JOIN roles r ON r.id = a.role_id";
 
-/// A person's email or an agent's name goes in `email`, so people and
-/// agents share one row shape inside the module.
+/// People and agents share one row shape inside the module; `label` is a
+/// person's email or an agent's name.
 const USER_COLUMNS: &str = concat!(
-  "a.id,a.label AS email,",
+  "a.id,a.label,",
   crate::legacy_role_sql!("a"),
   " AS role,a.role_id,CASE WHEN a.is_root = 1 THEN 'Root' ELSE COALESCE(r.name, '') END AS role_name,a.created_at,a.updated_at,a.password_hash IS NOT NULL AS has_password,EXISTS(SELECT 1 FROM user_identities i WHERE i.user_id=a.id) AS sso_linked,a.owner_id,(SELECT o.email FROM users o WHERE o.id = a.owner_id) AS owner_email,a.kind = 'agent' AS agent,(a.status = 'active' AND a.kind = 'user' AND (a.is_root = 1 OR (r.sign_in = 'interactive' AND EXISTS(SELECT 1 FROM role_capabilities c WHERE c.role_id = a.role_id AND c.capability = 'agents.view')))) AS can_own,a.status,a.last_sign_in_at,",
   counts_toward_limit!("a"),
@@ -36,7 +36,8 @@ const USER_COLUMNS: &str = concat!(
 #[derive(sqlx::FromRow)]
 pub struct UserRow {
   pub id: String,
-  pub email: String,
+  /// A person's email or an AI agent's name.
+  pub label: String,
   pub role: String,
   pub role_id: Option<String>,
   pub role_name: String,
@@ -170,7 +171,7 @@ pub async fn status(
 #[derive(sqlx::FromRow)]
 pub struct Account {
   /// A person's email or an AI agent's name.
-  pub email: String,
+  pub label: String,
   pub is_root: bool,
   pub role_id: Option<String>,
   /// An AI agent, stored in `agents`.
@@ -186,7 +187,7 @@ pub async fn account(
   id: &str,
   kind: Kind,
 ) -> Result<Option<Account>, sqlx::Error> {
-  sqlx::query_as("SELECT label AS email, is_root, role_id, kind = 'agent' AS agent, owner_id, status FROM account_profiles WHERE id = $1 AND kind = $2")
+  sqlx::query_as("SELECT label, is_root, role_id, kind = 'agent' AS agent, owner_id, status FROM account_profiles WHERE id = $1 AND kind = $2")
     .bind(id)
     .bind(kind.as_str())
     .fetch_optional(pool)

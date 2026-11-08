@@ -28,7 +28,8 @@ pub enum Relation {
 #[derive(Clone, Debug)]
 pub struct Account {
   pub id: String,
-  pub email: String,
+  /// A person's email or an AI agent's name.
+  pub label: String,
   pub is_root: bool,
   /// An AI agent, stored in `agents`.
   pub agent: bool,
@@ -37,7 +38,7 @@ pub struct Account {
   pub ceiling: Level,
 }
 
-/// email, is_root, role_id, agent, owner_id
+/// label, is_root, role_id, agent, owner_id
 type AccountRow = (String, bool, Option<String>, bool, Option<String>);
 
 impl Account {
@@ -51,7 +52,7 @@ impl Account {
     .bind(id)
     .fetch_optional(&mut *conn)
     .await?;
-    let Some((email, is_root, role_id, agent, owner_id)) = row else {
+    let Some((label, is_root, role_id, agent, owner_id)) = row else {
       return Ok(None);
     };
     let ceiling = match role_id {
@@ -62,7 +63,7 @@ impl Account {
     };
     Ok(Some(Self {
       id: id.to_owned(),
-      email,
+      label,
       is_root,
       agent,
       owner_id,

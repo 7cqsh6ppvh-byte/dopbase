@@ -197,7 +197,7 @@ async fn principal_label(
         .await?
         .filter(|account| account.agent == (principal_type == PrincipalType::Agent));
       users::authority::may_grant(identity, actor_id, account.as_ref(), level)?;
-      Ok(account.map(|account| account.email).unwrap_or_default())
+      Ok(account.map(|account| account.label).unwrap_or_default())
     }
   }
 }

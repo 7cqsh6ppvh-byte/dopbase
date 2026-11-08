@@ -9,8 +9,8 @@ use crate::{
   modules::{
     accounts::Kind,
     users::{
-      model::{CreateUserRequest, UpdateUserRequest, UserStatus},
-      service as accounts,
+      model::UserStatus,
+      service::{self as accounts, AccountChange, NewAccount},
     },
   },
   state::AppState,
@@ -45,8 +45,8 @@ pub async fn create(
   request: CreateAgentRequest,
 ) -> Result<AgentResponse, HttpError> {
   let role = request.role_id.is_none().then_some(AdminRole::AiAgent);
-  let request = CreateUserRequest {
-    email: request.name,
+  let request = NewAccount {
+    label: request.name,
     password: None,
     role_id: request.role_id,
     role,
@@ -64,8 +64,8 @@ pub async fn update(
   id: &str,
   request: UpdateAgentRequest,
 ) -> Result<AgentResponse, HttpError> {
-  let request = UpdateUserRequest {
-    email: request.name,
+  let request = AccountChange {
+    label: request.name,
     password: None,
     role: None,
     role_id: request.role_id,

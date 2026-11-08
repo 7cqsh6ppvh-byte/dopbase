@@ -307,17 +307,17 @@ async fn require_room(
   Ok(())
 }
 
+/// Refused when a request gives a person an owner.
+fn only_agents_have_owners() -> HttpError {
+  HttpError::bad_request("OWNER_INVALID", "Only AI agents have an owner.")
+}
+
 /// Refused when a person still owns AI agents.
 fn owns_agents() -> HttpError {
   HttpError::conflict(
     "OWNS_AI_AGENTS",
     "This person owns AI agents. Delete them or give them another owner first.",
   )
-}
-
-/// Refused when a request gives a person an owner.
-fn only_agents_have_owners() -> HttpError {
-  HttpError::bad_request("OWNER_INVALID", "Only AI agents have an owner.")
 }
 
 /// The answer when a person's email or an AI agent's name is already used.
@@ -351,6 +351,53 @@ fn parse_role(value: &str) -> Result<AdminRole, HttpError> {
   AdminRole::parse(value).ok_or_else(HttpError::internal)
 }
 
+/// What adding an account takes, for a person or an AI agent. The people
+/// and agent endpoints each turn their own request into this.
+pub(crate) struct NewAccount {
+  /// A person's email or an AI agent's name.
+  pub(crate) label: String,
+  pub(crate) password: Option<String>,
+  pub(crate) role: Option<AdminRole>,
+  pub(crate) role_id: Option<String>,
+  /// Always refused: a new AI agent belongs to whoever creates it.
+  pub(crate) owner_id: Option<String>,
+}
+
+impl From<CreateUserRequest> for NewAccount {
+  fn from(request: CreateUserRequest) -> Self {
+    Self {
+      label: request.email,
+      password: request.password,
+      role: request.role,
+      role_id: request.role_id,
+      owner_id: request.owner_id,
+    }
+  }
+}
+
+/// What changing an account asks for. `None` leaves that part as it is.
+pub(crate) struct AccountChange {
+  /// A new email for a person, or a new name for an AI agent.
+  pub(crate) label: Option<String>,
+  pub(crate) password: Option<String>,
+  pub(crate) role: Option<AdminRole>,
+  pub(crate) role_id: Option<String>,
+  /// A new owner, for an AI agent.
+  pub(crate) owner_id: Option<String>,
+}
+
+impl From<UpdateUserRequest> for AccountChange {
+  fn from(request: UpdateUserRequest) -> Self {
+    Self {
+      label: request.email,
+      password: request.password,
+      role: request.role,
+      role_id: request.role_id,
+      owner_id: request.owner_id,
+    }
+  }
+}
+
 /// A person or an AI agent with its groups, as the shared account rules
 /// return it. The people and agent endpoints each shape it their own way.
 pub(crate) struct AccountDetails {
@@ -367,7 +414,7 @@ fn person(details: AccountDetails) -> Result<UserResponse, HttpError> {
     last_sign_in_at: row.last_sign_in_at,
     groups,
     id: row.id,
-    email: row.email,
+    email: row.label,
     role_id: row.role_id,
     role_name: row.role_name,
     created_at: row.created_at,
@@ -472,7 +519,7 @@ pub(crate) async fn create_account(
   state: &AppState,
   identity: &AuthIdentity,
   headers: &HeaderMap,
-  request: CreateUserRequest,
+  request: NewAccount,
   kind: Kind,
 ) -> Result<AccountDetails, HttpError> {
   require_mutation(identity, headers)?;
@@ -529,9 +576,9 @@ pub(crate) async fn create_account(
     state.config.features.user_limit()
   };
   let email = if agent {
-    validate_agent_name(&request.email)?
+    validate_agent_name(&request.label)?
   } else {
-    common::validate_email(&request.email)?
+    common::validate_email(&request.label)?
   };
   let password = request.password.filter(|password| !password.is_empty());
   let has_password = password.is_some();
@@ -643,7 +690,7 @@ pub async fn create(
   headers: &HeaderMap,
   request: CreateUserRequest,
 ) -> Result<UserResponse, HttpError> {
-  person(create_account(state, identity, headers, request, Kind::User).await?)
+  person(create_account(state, identity, headers, request.into(), Kind::User).await?)
 }
 
 pub(crate) async fn update_account(
@@ -651,7 +698,7 @@ pub(crate) async fn update_account(
   identity: &AuthIdentity,
   headers: &HeaderMap,
   id: &str,
-  request: UpdateUserRequest,
+  request: AccountChange,
   kind: Kind,
 ) -> Result<AccountDetails, HttpError> {
   require_mutation(identity, headers)?;
@@ -659,7 +706,7 @@ pub(crate) async fn update_account(
   require_any_browser(identity, &ACCOUNT_CHANGERS)?;
   let account = changeable(state, identity, id, kind).await?;
   let Account {
-    email: old_email,
+    label: old_email,
     is_root,
     role_id: old_role_id,
     agent,
@@ -726,7 +773,7 @@ pub(crate) async fn update_account(
   }
   // Keeping the same role changes nothing.
   let new_role = new_role.filter(|role| old_role_id.as_deref() != Some(role.id.as_str()));
-  let email = match request.email {
+  let email = match request.label {
     Some(value) if agent => validate_agent_name(&value)?,
     Some(value) => common::validate_email(&value)?,
     None => old_email.clone(),
@@ -852,7 +899,7 @@ pub async fn update(
   id: &str,
   request: UpdateUserRequest,
 ) -> Result<UserResponse, HttpError> {
-  person(update_account(state, identity, headers, id, request, Kind::User).await?)
+  person(update_account(state, identity, headers, id, request.into(), Kind::User).await?)
 }
 
 pub(crate) async fn delete_account(
@@ -981,7 +1028,7 @@ pub(crate) async fn set_account_status(
     ));
   }
   require_account_change(state, identity, id, &account, !disable).await?;
-  let email = account.email;
+  let email = account.label;
   let (value, action) = if disable {
     ("disabled", crate::services::events::Action::UserDisabled)
   } else {

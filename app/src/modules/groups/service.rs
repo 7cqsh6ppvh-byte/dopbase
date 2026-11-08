@@ -300,7 +300,7 @@ pub async fn add_member(
       )]))
     }
   })?;
-  let email = account.map(|account| account.email).unwrap_or_default();
+  let email = account.map(|account| account.label).unwrap_or_default();
   let now = Utc::now().stamp();
   if repository::add_member(&mut tx, id, user_id, &actor_id, &now).await? {
     common::audit(
