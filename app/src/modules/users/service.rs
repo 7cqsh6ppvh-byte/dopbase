@@ -307,6 +307,11 @@ async fn require_room(
   Ok(())
 }
 
+/// Refused when a request gives a person an owner.
+fn only_agents_have_owners() -> HttpError {
+  HttpError::bad_request("OWNER_INVALID", "Only AI agents have an owner.")
+}
+
 /// The answer when a person's email or an AI agent's name is already used.
 fn taken(agent: bool) -> HttpError {
   if agent {
@@ -489,10 +494,14 @@ pub(crate) async fn create_account(
     },
   )?;
   if request.owner_id.is_some() {
-    return Err(HttpError::bad_request(
-      "OWNER_NOT_SETTABLE",
-      "A new AI agent belongs to whoever creates it. Change its owner afterwards with ownerId on PATCH /api/v1/agents/{id}.",
-    ));
+    return Err(if agent {
+      HttpError::bad_request(
+        "OWNER_NOT_SETTABLE",
+        "A new AI agent belongs to whoever creates it. Change its owner afterwards with ownerId on PATCH /api/v1/agents/{id}.",
+      )
+    } else {
+      only_agents_have_owners()
+    });
   }
   // The feature checks come after the caller's own, so someone who may not
   // add this account hears nothing about how the server is set up.
@@ -705,10 +714,7 @@ pub(crate) async fn update_account(
     ));
   }
   if request.owner_id.is_some() && !agent {
-    return Err(HttpError::bad_request(
-      "OWNER_INVALID",
-      "Only AI agents have an owner.",
-    ));
+    return Err(only_agents_have_owners());
   }
   // Keeping the same role changes nothing.
   let new_role = new_role.filter(|role| old_role_id.as_deref() != Some(role.id.as_str()));

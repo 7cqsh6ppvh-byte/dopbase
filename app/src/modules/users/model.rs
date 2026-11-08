@@ -86,7 +86,7 @@ pub struct CreateUserRequest {
   /// are added with `POST /api/v1/agents`.
   #[serde(default)]
   pub role: Option<AdminRole>,
-  /// Refused: people have no owner.
+  /// Refused with `OWNER_INVALID`: people have no owner.
   #[serde(default)]
   pub owner_id: Option<String>,
 }
@@ -104,7 +104,7 @@ pub struct UpdateUserRequest {
   /// A role id from `GET /api/v1/roles`. Takes precedence over `role`.
   #[serde(default)]
   pub role_id: Option<String>,
-  /// Refused: people have no owner. AI agents change owner with
+  /// Refused with `OWNER_INVALID`: people have no owner. AI agents change owner with
   /// `PATCH /api/v1/agents/{id}`.
   #[serde(default)]
   pub owner_id: Option<String>,

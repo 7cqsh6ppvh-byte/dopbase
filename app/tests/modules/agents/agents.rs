@@ -1007,6 +1007,17 @@ async fn people_and_agents_stay_on_their_own_endpoints() {
   .await;
   assert_eq!(status, 400, "{body}");
   assert!(body["error"]["ROLE_INVALID"].is_string(), "{body}");
+  // A person has no owner, so ownerId is refused as it is on a change.
+  let (status, body) = send(
+    &router,
+    "POST",
+    "/api/v1/users",
+    root.browser(),
+    Some(json!({"email":"sam@dopbase.com","password":"correct-horse-battery","role":"member","ownerId":maya.id})),
+  )
+  .await;
+  assert_eq!(status, 400, "{body}");
+  assert!(body["error"]["OWNER_INVALID"].is_string(), "{body}");
 
   // A grant names the kind it gives access to, and it has to be right.
   for (principal, id) in [("user", bot.as_str()), ("agent", maya.id.as_str())] {
