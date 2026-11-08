@@ -39,6 +39,23 @@ pub const MANIFEST_MAGIC: &str = "DOPBASE_BACKUP_V3";
 pub const LEGACY_MANIFEST_MAGIC: &str = "DOPBASE_BACKUP_V2";
 pub const MAX_BACKUP_FILE_BYTES: usize = 250 * 1024 * 1024;
 const MAX_MANIFEST_BYTES: u64 = 64 * 1024;
+/// Where a backup carries the audit records a 0.1.x upgrade set aside. They
+/// reach this server's audit archive only when the backup is restored.
+const AUDIT_ARCHIVE_ENTRY: &str = "audit-archive/";
+/// How many such files one backup may carry.
+const MAX_AUDIT_ARCHIVE_FILES: usize = 16;
+
+/// Whether `name` is a file the 0.1.x upgrade writes
+/// (`audit-0.1.x-<first>-<last>.jsonl`), and so safe to join to a directory.
+fn audit_archive_name(name: &str) -> bool {
+  name.len() <= 200
+    && name.starts_with("audit-0.1.x-")
+    && name.ends_with(".jsonl")
+    && name
+      .chars()
+      .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    && !name.contains("..")
+}
 
 fn invalid(
   code: &str,
@@ -61,12 +78,14 @@ fn internal(error: impl std::fmt::Display) -> HttpError {
   HttpError::internal()
 }
 
-/// Zips a manifest and a database file and encrypts the result with this
-/// server's master key. Runs off the async workers.
+/// Zips a manifest, a database file and any audit archive files and
+/// encrypts the result with this server's master key. Runs off the async
+/// workers.
 async fn seal_file(
   state: &AppState,
   db_path: PathBuf,
   name: String,
+  audit_archives: Vec<PathBuf>,
 ) -> Result<Vec<u8>, HttpError> {
   let crypto = state.crypto.clone();
   tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<u8>> {
@@ -86,6 +105,14 @@ async fn seal_file(
       zip.write_all(&serde_json::to_vec_pretty(&manifest)?)?;
       zip.start_file("dopbase.db", options)?;
       zip.write_all(&db_bytes)?;
+      for path in &audit_archives {
+        let file_name = path
+          .file_name()
+          .and_then(|name| name.to_str())
+          .context("audit archive file has no name")?;
+        zip.start_file(format!("{AUDIT_ARCHIVE_ENTRY}{file_name}"), options)?;
+        zip.write_all(&std::fs::read(path)?)?;
+      }
       zip.finish()?;
     }
     crypto.encrypt_backup(&buffer.into_inner())
@@ -107,7 +134,7 @@ pub async fn create(
     .execute(state.db.pool())
     .await
     .map_err(internal)?;
-  let sealed = seal_file(state, db_path, name.to_owned()).await;
+  let sealed = seal_file(state, db_path, name.to_owned(), Vec::new()).await;
   drop(temp_dir);
   sealed
 }
@@ -172,10 +199,22 @@ pub struct Prepared {
   path: PathBuf,
   /// What upgrading a 0.1.x backup did, when it was one.
   pub upgrade: Option<upgrade::UpgradeReport>,
+  /// Audit records a 0.1.x upgrade set aside, as files in the temporary
+  /// directory. A sealed backup carries them; a restore writes them to
+  /// this server's audit archive.
+  audit_archives: Vec<PathBuf>,
+}
+
+/// A decrypted backup, unpacked into a temporary directory.
+struct Unpacked {
+  dir: TempDir,
+  db_path: PathBuf,
+  manifest: BackupManifest,
+  audit_archives: Vec<PathBuf>,
 }
 
 /// Unpacks a decrypted backup archive into a temporary directory.
-async fn unpack(decrypted: Vec<u8>) -> Result<(TempDir, PathBuf, BackupManifest), HttpError> {
+async fn unpack(decrypted: Vec<u8>) -> Result<Unpacked, HttpError> {
   tokio::task::spawn_blocking(move || {
     let dir = tempfile::tempdir().map_err(internal)?;
     let path = dir.path().join("restore.db");
@@ -206,7 +245,52 @@ async fn unpack(decrypted: Vec<u8>) -> Result<(TempDir, PathBuf, BackupManifest)
     }
     let manifest: BackupManifest = serde_json::from_slice(&manifest_bytes)
       .map_err(|_| invalid("BACKUP_CORRUPT", "Backup manifest is invalid."))?;
-    Ok((dir, path, manifest))
+    // Audit records an earlier 0.1.x upgrade set aside. Only names the
+    // upgrade writes are taken, so an entry can't point outside the
+    // directory, and their total size counts against the backup limit.
+    let names: Vec<String> = archive
+      .file_names()
+      .filter_map(|name| name.strip_prefix(AUDIT_ARCHIVE_ENTRY))
+      .map(str::to_owned)
+      .collect();
+    if names.len() > MAX_AUDIT_ARCHIVE_FILES {
+      return Err(invalid(
+        "BACKUP_CORRUPT",
+        "Backup holds too many audit archive files.",
+      ));
+    }
+    let archive_dir = dir.path().join("audit-archive");
+    let mut audit_archives = Vec::new();
+    let mut archived_bytes = 0_u64;
+    for name in names {
+      if !audit_archive_name(&name) {
+        return Err(invalid(
+          "BACKUP_CORRUPT",
+          "Backup holds an unexpected audit archive file.",
+        ));
+      }
+      let mut entry = archive
+        .by_name(&format!("{AUDIT_ARCHIVE_ENTRY}{name}"))
+        .map_err(|_| invalid("BACKUP_CORRUPT", "Corrupted archive."))?;
+      archived_bytes = archived_bytes.saturating_add(entry.size());
+      if archived_bytes > MAX_BACKUP_FILE_BYTES as u64 {
+        return Err(invalid(
+          "BACKUP_FILE_TOO_LARGE",
+          "Audit archive payload exceeds the backup size limit.",
+        ));
+      }
+      std::fs::create_dir_all(&archive_dir).map_err(internal)?;
+      let target = archive_dir.join(&name);
+      let mut file = File::create(&target).map_err(internal)?;
+      std::io::copy(&mut entry, &mut file).map_err(internal)?;
+      audit_archives.push(target);
+    }
+    Ok(Unpacked {
+      dir,
+      db_path: path,
+      manifest,
+      audit_archives,
+    })
   })
   .await
   .map_err(internal)?
@@ -249,7 +333,12 @@ pub async fn prepare(
   decrypted: Vec<u8>,
   rekey_from: Option<&[u8]>,
 ) -> Result<Prepared, HttpError> {
-  let (dir, mut path, manifest) = unpack(decrypted).await?;
+  let Unpacked {
+    dir,
+    db_path: mut path,
+    manifest,
+    mut audit_archives,
+  } = unpack(decrypted).await?;
   if manifest.magic != MANIFEST_MAGIC && manifest.magic != LEGACY_MANIFEST_MAGIC {
     return Err(invalid(
       "BACKUP_VERSION_UNSUPPORTED",
@@ -281,8 +370,14 @@ pub async fn prepare(
     Generation::Legacy => {
       client.close().await;
       let upgraded = dir.path().join("upgraded.db");
-      let archive_dir = state.config.data_dir.join(AUDIT_ARCHIVE_DIRECTORY_NAME);
-      report = Some(upgrade::run(&path, &upgraded, &archive_dir).await?);
+      // Set aside next to the copy, not in this server's archive: nothing
+      // live changes until a restore applies the backup.
+      let archive_dir = dir.path().join("audit-archive");
+      let upgraded_report = upgrade::run(&path, &upgraded, &archive_dir).await?;
+      if let Some(name) = &upgraded_report.audit_archive {
+        audit_archives.push(archive_dir.join(name));
+      }
+      report = Some(upgraded_report);
       path = upgraded;
     }
     Generation::Current => {
@@ -317,6 +412,7 @@ pub async fn prepare(
     _dir: dir,
     path,
     upgrade: report,
+    audit_archives,
   })
 }
 
@@ -327,7 +423,13 @@ pub async fn seal(
   prepared: &Prepared,
   name: &str,
 ) -> Result<Vec<u8>, HttpError> {
-  seal_file(state, prepared.path.clone(), name.to_owned()).await
+  seal_file(
+    state,
+    prepared.path.clone(),
+    name.to_owned(),
+    prepared.audit_archives.clone(),
+  )
+  .await
 }
 
 /// The signed-in administrator a restore keeps: their account and session
@@ -515,6 +617,29 @@ async fn put_back(
   Ok(())
 }
 
+/// Copies the prepared audit archive files into `archive_dir`. A file of the
+/// same name holds the same records (it is named after the first and last
+/// one), so it is replaced.
+async fn write_audit_archives(
+  archive_dir: &Path,
+  files: &[PathBuf],
+) -> anyhow::Result<()> {
+  if files.is_empty() {
+    return Ok(());
+  }
+  let archive_dir = archive_dir.to_owned();
+  let files = files.to_vec();
+  tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
+    std::fs::create_dir_all(&archive_dir)?;
+    for file in files {
+      let name = file.file_name().context("audit archive file has no name")?;
+      crate::utils::private_file::write(&archive_dir.join(name), &std::fs::read(&file)?, true)?;
+    }
+    Ok(())
+  })
+  .await?
+}
+
 /// What the `backup.restored` record says about a restore.
 pub struct RestoreRecord<'a> {
   pub key: &'a str,
@@ -597,6 +722,14 @@ pub async fn apply(
     )
     .await
     .context("failed to archive the audit log before restoring")?;
+    // Audit records a 0.1.x upgrade set aside join this server's archive
+    // now, before anything is replaced, as the live log just did.
+    write_audit_archives(
+      &state.config.data_dir.join(AUDIT_ARCHIVE_DIRECTORY_NAME),
+      &prepared.audit_archives,
+    )
+    .await
+    .context("failed to keep the backup's archived audit records")?;
 
     crate::services::instance_tables::wipe(&mut tx).await?;
     sqlx::query("DELETE FROM main.instance_metadata")

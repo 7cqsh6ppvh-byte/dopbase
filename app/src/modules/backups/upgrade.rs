@@ -43,8 +43,9 @@ pub struct UpgradeReport {
   /// Audit records from before 0.1.x had a hash chain. They are saved to
   /// the audit archive, not restored.
   pub archived_audit_records: u64,
-  /// The archive file inside the audit archive directory, when there was
-  /// anything to archive.
+  /// The archive file's name, when there was anything to archive. The
+  /// backup carries the file, and restoring it puts the file in the audit
+  /// archive directory.
   pub audit_archive: Option<String>,
 }
 
@@ -102,7 +103,9 @@ async fn count(
 }
 
 /// Upgrades the 0.1.x database at `legacy` into a new 0.2.0 database at
-/// `target`. Pre-chain audit records are archived into `archive_dir`.
+/// `target`. Pre-chain audit records are archived into `archive_dir`, a
+/// temporary directory next to `target`; only a restore copies them into
+/// the instance's audit archive.
 pub async fn run(
   legacy: &Path,
   target: &Path,
@@ -439,22 +442,49 @@ async fn copy(
   );
 
   // Personal tokens: the scope becomes keys. Tokens on a deleted project or
-  // environment were revoked by 0.1.x and can't be expressed now.
-  let gone_scope = count(
-    &mut tx,
-    "SELECT COUNT(*) FROM old.personal_tokens t WHERE (t.scope_type = 'project' AND t.scope_id NOT IN (SELECT id FROM projects)) OR (t.scope_type = 'environment' AND t.scope_id NOT IN (SELECT id FROM environments))",
-  )
-  .await?;
+  // environment were revoked by 0.1.x and can't be expressed now, and a
+  // data token with level none reaches nothing. Each dropped token is
+  // counted once, under the first reason that applies.
+  let gone = "((t.scope_type = 'project' AND t.scope_id NOT IN (SELECT id FROM projects)) OR (t.scope_type = 'environment' AND e.id IS NULL))";
+  let nothing = "(t.scope_type <> 'audit' AND t.level = 'none')";
+  let tokens = "FROM old.personal_tokens t \
+     JOIN accounts u ON u.id = t.user_id \
+     LEFT JOIN roles r ON r.id = u.role_id \
+     LEFT JOIN environments e ON e.id = t.scope_id";
+  let gone_scope = count(&mut tx, &format!("SELECT COUNT(*) {tokens} WHERE {gone}")).await?;
   let reach_nothing = count(
     &mut tx,
-    "SELECT COUNT(*) FROM old.personal_tokens WHERE scope_type <> 'audit' AND level = 'none'",
+    &format!("SELECT COUNT(*) {tokens} WHERE NOT {gone} AND {nothing}"),
   )
   .await?;
-  let no_expiry = count(
-    &mut tx,
-    "SELECT COUNT(*) FROM old.personal_tokens WHERE expires_at IS NULL",
-  )
-  .await?;
+  // 0.2.0 checks a token on every use against its role's longest lifetime,
+  // counted from when it was made (services/credentials.rs). The expiry
+  // carried over says the same, so the token list never shows a token as
+  // live that the server refuses: no expiry, or a later one, becomes the
+  // end of that lifetime. A creation time SQLite can't read can't be
+  // checked, so that token ends now.
+  let old_expiry = ts("t.expires_at");
+  let role_end = "COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', t.created_at, '+' || COALESCE(r.token_max_ttl_days, 365) || ' days'), $1)";
+  let expiry = format!(
+    "CASE WHEN {old_expiry} IS NOT NULL AND {old_expiry} <= {role_end} THEN {old_expiry} ELSE {role_end} END"
+  );
+  // Tokens that worked in 0.1.x: not revoked and not yet expired.
+  let live = format!("t.revoked_at IS NULL AND ({old_expiry} IS NULL OR {old_expiry} > $1)");
+  let kept = format!("NOT {gone} AND NOT {nothing}");
+  let shortened: i64 = sqlx::query_scalar(&format!(
+    "SELECT COUNT(*) {tokens} WHERE {kept} AND {live} AND {role_end} > $1 AND ({old_expiry} IS NULL OR {old_expiry} > {role_end})"
+  ))
+  .bind(&now)
+  .fetch_one(&mut *tx)
+  .await
+  .context("counting personal tokens")?;
+  let outlived: i64 = sqlx::query_scalar(&format!(
+    "SELECT COUNT(*) {tokens} WHERE {kept} AND {live} AND {role_end} <= $1"
+  ))
+  .bind(&now)
+  .fetch_one(&mut *tx)
+  .await
+  .context("counting personal tokens")?;
   sqlx::query(&format!(
     "INSERT INTO personal_tokens (id, account_id, name, token_hash, scope, project_id, environment_id, level, created_by, created_at, expires_at, last_used_at, revoked_at) \
      SELECT t.id, t.user_id, t.name, t.token_hash, t.scope_type, \
@@ -462,17 +492,9 @@ async fn copy(
             CASE t.scope_type WHEN 'environment' THEN t.scope_id END, \
             CASE WHEN t.scope_type = 'audit' THEN 'none' ELSE t.level END, \
             CASE WHEN t.created_by IN (SELECT id FROM accounts) THEN t.created_by END, \
-            {}, \
-            COALESCE({}, strftime('%Y-%m-%dT%H:%M:%fZ', $1, '+' || COALESCE(r.token_max_ttl_days, 365) || ' days')), \
-            {}, {} \
-       FROM old.personal_tokens t \
-       JOIN accounts u ON u.id = t.user_id \
-       LEFT JOIN roles r ON r.id = u.role_id \
-       LEFT JOIN environments e ON e.id = t.scope_id \
-      WHERE NOT ((t.scope_type = 'project' AND t.scope_id NOT IN (SELECT id FROM projects)) OR (t.scope_type = 'environment' AND e.id IS NULL)) \
-        AND NOT (t.scope_type <> 'audit' AND t.level = 'none')",
+            {}, {expiry}, {}, {} \
+       {tokens} WHERE {kept}",
     ts("t.created_at"),
-    ts("t.expires_at"),
     ts("t.last_used_at"),
     ts("t.revoked_at")
   ))
@@ -495,8 +517,14 @@ async fn copy(
   UpgradeReport::note(
     &mut report.changed,
     "personal_tokens",
-    no_expiry,
-    "had no expiry; now expires after its role's longest token lifetime",
+    shortened,
+    "had no expiry, or one past its role's longest token lifetime; now expires when that lifetime ends, counted from when it was made",
+  );
+  UpgradeReport::note(
+    &mut report.changed,
+    "personal_tokens",
+    outlived,
+    "was older than its role's longest token lifetime; brought over as expired",
   );
 
   // Grants: principal and scope become keys. A grant naming something that

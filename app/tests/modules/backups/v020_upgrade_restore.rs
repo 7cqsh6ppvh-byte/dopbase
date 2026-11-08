@@ -17,6 +17,27 @@ const PASSWORD: &str = "correct-horse-123";
 const RUNNER: &str = "dbs_runner_from_0_1";
 const PERSONAL: &str = "dpp_member_from_0_1";
 const AGENT: &str = "dpa_agent_from_0_1";
+/// An AI agent token made longer ago than the agent role's 90 days.
+const STALE_AGENT: &str = "dpa_stale_from_0_1";
+
+/// A 0.1.x timestamp `days` before now, in the shape 0.1.x wrote. Token
+/// lifetimes count from the real clock, so token fixtures can't use a fixed
+/// date.
+fn days_ago(days: i64) -> String {
+  (chrono::Utc::now() - chrono::Duration::days(days)).to_rfc3339()
+}
+
+/// When a token made at `created_at` reaches `days` of age, as 0.2.0 stores
+/// it.
+fn days_after(
+  created_at: &str,
+  days: i64,
+) -> String {
+  (chrono::DateTime::parse_from_rfc3339(created_at).unwrap() + chrono::Duration::days(days))
+    .with_timezone(&chrono::Utc)
+    .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+    .to_string()
+}
 
 fn password_hash() -> String {
   use argon2::PasswordHasher;
@@ -104,7 +125,9 @@ async fn legacy_backup(broken: bool) -> Vec<u8> {
       .await
       .unwrap();
   }
-  for (id, user, name, raw, scope, scope_id, level, expires) in [
+  let issued = days_ago(10);
+  let stale = days_ago(200);
+  for (id, user, name, raw, scope, scope_id, level, created, expires) in [
     (
       "ptk_member",
       "usr_member",
@@ -113,6 +136,7 @@ async fn legacy_backup(broken: bool) -> Vec<u8> {
       "project",
       "prj_api",
       "read",
+      &issued,
       Some(later),
     ),
     (
@@ -123,6 +147,18 @@ async fn legacy_backup(broken: bool) -> Vec<u8> {
       "all",
       "",
       "metadata",
+      &issued,
+      None,
+    ),
+    (
+      "ptk_stale",
+      "usr_agent",
+      "old-ci",
+      STALE_AGENT,
+      "all",
+      "",
+      "metadata",
+      &stale,
       None,
     ),
     (
@@ -133,6 +169,7 @@ async fn legacy_backup(broken: bool) -> Vec<u8> {
       "project",
       "prj_gone",
       "read",
+      &issued,
       Some(later),
     ),
   ] {
@@ -144,7 +181,7 @@ async fn legacy_backup(broken: bool) -> Vec<u8> {
       .bind(scope)
       .bind(scope_id)
       .bind(level)
-      .bind(now)
+      .bind(created)
       .bind(expires)
       .execute(db.pool())
       .await
@@ -379,15 +416,27 @@ async fn assert_upgraded(
   }
   let (status, body, _) = call(router, "GET", "/api/v1/runtime/secrets", Some(RUNNER), None).await;
   assert_eq!(status, 200, "runner: {body}");
-  // The dropped token is gone; the agent token now expires.
-  let (status, _, _) = call(router, "GET", "/api/v1/projects", Some("dpp_gone"), None).await;
-  assert_eq!(status, 401);
-  let expiry: String =
-    sqlx::query_scalar("SELECT expires_at FROM personal_tokens WHERE id = 'ptk_agent'")
-      .fetch_one(state.db.pool())
-      .await
-      .unwrap();
-  assert!(expiry.ends_with('Z') && expiry.len() == 24, "{expiry}");
+  // The dropped token is gone, and one older than its role allows came
+  // across expired, so the list never shows it live while the server
+  // refuses it.
+  for raw in ["dpp_gone", STALE_AGENT] {
+    let (status, _, _) = call(router, "GET", "/api/v1/projects", Some(raw), None).await;
+    assert_eq!(status, 401, "{raw}");
+  }
+  // Every expiry ends where the role's longest lifetime does, counted from
+  // when the token was made: 90 days for an AI agent, 365 for a member,
+  // even when 0.1.x gave a later one.
+  let tokens: Vec<(String, String, String)> = sqlx::query_as(
+    "SELECT id, created_at, expires_at FROM personal_tokens WHERE id IN ('ptk_agent','ptk_member','ptk_stale') ORDER BY id",
+  )
+  .fetch_all(state.db.pool())
+  .await
+  .unwrap();
+  assert_eq!(tokens.len(), 3);
+  for (id, created_at, expires_at) in tokens {
+    let days = if id == "ptk_member" { 365 } else { 90 };
+    assert_eq!(expires_at, days_after(&created_at, days), "{id}");
+  }
   // Runner tokens with no expiry, or one past the cap, expire in 365 days.
   let runner_expiries: Vec<String> =
     sqlx::query_scalar("SELECT expires_at FROM runner_tokens WHERE id IN ('tok_ci','tok_far')")
@@ -512,7 +561,23 @@ fn assert_report(report: &Value) {
   assert_eq!(note(&report["dropped"], "personal_tokens"), 1);
   assert_eq!(note(&report["dropped"], "grants"), 1);
   assert_eq!(note(&report["dropped"], "sessions"), 1);
-  assert_eq!(note(&report["changed"], "personal_tokens"), 1);
+  // The member's and the agent's tokens were shortened; the stale one
+  // came across expired.
+  assert_eq!(note(&report["changed"], "personal_tokens"), 3);
+  let expired: i64 = report["changed"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .filter(|note| {
+      note["table"] == "personal_tokens"
+        && note["reason"]
+          .as_str()
+          .unwrap()
+          .contains("brought over as expired")
+    })
+    .map(|note| note["rows"].as_i64().unwrap())
+    .sum();
+  assert_eq!(expired, 1);
   assert_eq!(note(&report["changed"], "runner_tokens"), 2);
   assert_eq!(note(&report["changed"], "secret_versions"), 1);
   assert_eq!(report["archivedAuditRecords"], 1);
@@ -552,7 +617,7 @@ async fn setup_restore_upgrades_a_0_1_x_backup() {
 
 #[tokio::test]
 async fn restore_on_a_running_instance_upgrades_a_0_1_x_backup() {
-  let (_dir, state, router, token) = admin_setup().await;
+  let (dir, state, router, token) = admin_setup().await;
   let backup = legacy_backup(false).await;
   let (status, uploaded) = send_multipart(
     &router,
@@ -565,6 +630,14 @@ async fn restore_on_a_running_instance_upgrades_a_0_1_x_backup() {
   assert_eq!(status, 201, "{uploaded}");
   assert_report(&uploaded["data"]["upgrade"]);
   let key = uploaded["data"]["key"].as_str().unwrap();
+  // Uploading changes nothing live: the set-aside audit records travel in
+  // the stored backup and reach the audit archive only on restore.
+  let archive = uploaded["data"]["upgrade"]["auditArchive"]
+    .as_str()
+    .unwrap()
+    .to_owned();
+  let archived = dir.path().join("audit-archive").join(&archive);
+  assert!(!archived.exists(), "upload wrote {archive}");
 
   // The upload was upgraded and re-keyed already, so restore needs no key.
   let (status, restored, _) = call(
@@ -576,6 +649,11 @@ async fn restore_on_a_running_instance_upgrades_a_0_1_x_backup() {
   )
   .await;
   assert_eq!(status, 200, "{restored}");
+  assert!(
+    std::fs::read_to_string(&archived)
+      .unwrap()
+      .contains("aud_pre")
+  );
   // The admin who restored stays; the backup's root gives way.
   let roots: Vec<String> = sqlx::query_scalar(
     "SELECT u.email FROM users u JOIN accounts a ON a.id = u.id WHERE a.is_root = 1",
@@ -738,5 +816,67 @@ async fn a_backup_from_0_1_9_is_upgraded_too() {
   .await
   .unwrap();
   assert_eq!(member_grant, "write");
+  state.db.close().await;
+}
+
+/// A backup carries the audit records a 0.1.x upgrade set aside under
+/// `audit-archive/`. Only file names the upgrade writes are taken, so a
+/// crafted entry can't write outside the restore's temporary folder.
+#[tokio::test]
+async fn a_backup_s_audit_archive_entries_cannot_name_other_paths() {
+  let (dir, state, router, token) = admin_setup().await;
+  let (status, _, _) = call(
+    &router,
+    "POST",
+    "/api/v1/backups",
+    Some(&token),
+    Some(json!({"name":"source"})),
+  )
+  .await;
+  assert_eq!(status, 201);
+  let (status, sealed, _) =
+    call_raw(&router, "GET", "/api/v1/backups/source.dop", Some(&token)).await;
+  assert_eq!(status, 200);
+  let opened = state.crypto.decrypt_backup(&sealed).unwrap();
+
+  for entry in [
+    "audit-archive/../../escape.jsonl",
+    "audit-archive/audit-0.1.x-a/../../escape.jsonl",
+    "audit-archive/not-an-archive.txt",
+  ] {
+    let mut source = zip::ZipArchive::new(std::io::Cursor::new(opened.clone())).unwrap();
+    let mut buffer = std::io::Cursor::new(Vec::new());
+    {
+      let mut zip = zip::ZipWriter::new(&mut buffer);
+      let options = zip::write::SimpleFileOptions::default();
+      for index in 0..source.len() {
+        let mut file = source.by_index(index).unwrap();
+        let name = file.name().to_owned();
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut file, &mut bytes).unwrap();
+        zip.start_file(name, options).unwrap();
+        zip.write_all(&bytes).unwrap();
+      }
+      zip.start_file(entry, options).unwrap();
+      zip.write_all(b"{}\n").unwrap();
+      zip.finish().unwrap();
+    }
+    let crafted = state.crypto.encrypt_backup(&buffer.into_inner()).unwrap();
+    let (status, body) = send_multipart(
+      &router,
+      "/api/v1/backups/upload",
+      Some(&token),
+      None,
+      &crafted,
+    )
+    .await;
+    assert_eq!(status, 400, "{entry}: {body}");
+    assert!(
+      body["error"]["BACKUP_CORRUPT"].is_string(),
+      "{entry}: {body}"
+    );
+  }
+  assert!(!dir.path().join("escape.jsonl").exists());
+  assert!(!dir.path().join("audit-archive").exists());
   state.db.close().await;
 }

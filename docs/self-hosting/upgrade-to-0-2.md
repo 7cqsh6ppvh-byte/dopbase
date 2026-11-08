@@ -45,8 +45,9 @@ instance has to move to 0.2.x before it can move to 0.3.0.
 Everything that has a place in 0.2.0: accounts, roles, groups, grants,
 projects, environments, secrets with their history, runner tokens, personal
 tokens, AI agents and their tokens, single sign-on settings, and the audit
-log. Token values keep working, and secrets are re-keyed to the new
-instance's master key.
+log. Token values keep working, except personal tokens older than their role
+allows (see below), and secrets are re-keyed to the new instance's master
+key.
 
 When restore finishes, it reports what it left out and changed.
 
@@ -55,8 +56,10 @@ grant on a deleted environment or a token limited to a deleted project. Sign-in
 state (sessions, sign-in flows, device requests and passcodes) doesn't come
 across either.
 
-Personal tokens that never expired now expire after their role's longest
-token lifetime. Runner tokens always expire in 0.2.0, so one that never
+0.2.0 refuses a personal token once it is older than its role's longest token
+lifetime, so restore moves each token's expiry to that point at the latest,
+counted from when the token was made. A token that is already older comes
+across expired, and you make a new one. Runner tokens always expire in 0.2.0, so one that never
 expired, or was set to expire more than a year out, now expires 365 days
 after the restore. A secret whose two stored copies disagreed keeps the value
 0.1.x was serving.
@@ -67,8 +70,9 @@ whose owner was deleted now belongs to root.
 
 Audit records written before 0.1.x had a tamper-evident chain can't be sealed
 after the fact, so restore saves them as JSON lines in the audit archive folder
-instead. Every chained record comes across unchanged, and the chain still
-verifies.
+instead. Uploading a 0.1.x backup on **Backups** upgrades it but keeps those
+records inside the stored file; they reach the folder when you restore it.
+Every chained record comes across unchanged, and the chain still verifies.
 
 The restore's audit record carries the same report: `backup.restored`, or
 `backup.restored_bootstrap` when you restore during setup.

@@ -9,7 +9,10 @@ All notable changes to Dopbase are documented in this file.
 - `dopbase restore`, the **Backups** upload and restore during setup take
   0.1.x backups and upgrade them on the way in. The responses add an optional
   `upgrade` report of rows left out and values changed, which the CLI and Admin
-  UI show. See [Upgrade to 0.2.0](docs/self-hosting/upgrade-to-0-2.md).
+  UI show. Audit records from before 0.1.x had a hash chain travel inside the
+  upgraded backup and reach `audit-archive/` only when it is restored, so
+  uploading one leaves this server's archive alone. See
+  [Upgrade to 0.2.0](docs/self-hosting/upgrade-to-0-2.md).
 
 - `dopbase admin passcode <email>` signs an account in to the Admin UI
   without a password. Run it on the server machine while the server runs; it
@@ -134,6 +137,10 @@ All notable changes to Dopbase are documented in this file.
 - **Breaking:** Runner tokens always expire: 90 days by default, a year at
   most. `--expires-in never` and `expiresIn: "never"` answer `400`
   `EXPIRY_INVALID`. Runner tokens restored from 0.1.x expire within 365 days.
+- Personal tokens restored from 0.1.x expire when their role's longest token
+  lifetime runs out, counted from when they were made, since 0.2.0 refuses an
+  older token anyway. A token already past that comes across expired, and the
+  upgrade report counts it.
 - Timestamps in API responses look like `2026-11-08T09:30:00.000Z`, with
   milliseconds and `Z` instead of `+00:00`.
 - Uploading and restoring a backup get 15 minutes before they time out,
