@@ -325,6 +325,11 @@ All notable changes to Dopbase are documented in this file.
 - `dopbase admin reset-password` works with the server running or stopped,
   and prints the data directory it changed.
 
+### Deprecated
+
+- Restoring 0.1.x backups is planned to go away in 0.3.0. Upgrade 0.1.x
+  instances to 0.2.x first; there will be no direct path from 0.1.x to 0.3.0.
+
 ### Removed
 
 - **Breaking:** `/api/v1/service-accounts`. Use `POST /api/v1/agents` and
