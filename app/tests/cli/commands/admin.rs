@@ -830,7 +830,11 @@ mod passcode {
   async fn running_it_again_replaces_the_code_and_leaves_expired_ones_alone() {
     let fixture = Fixture::new().await;
     let _lock = running(&fixture);
-    sqlx::query("INSERT INTO users(id,email,role_id,is_root,created_at,updated_at) VALUES('usr_stale','stale@dopbase.com','rol_member',0,'t','t')")
+    sqlx::query("INSERT INTO accounts(id,kind,role_id,is_root,created_at,updated_at) VALUES('usr_stale','user','rol_member',0,'t','t')")
+      .execute(fixture.state.db.pool())
+      .await
+      .unwrap();
+    sqlx::query("INSERT INTO users(id,email) VALUES('usr_stale','stale@dopbase.com')")
       .execute(fixture.state.db.pool())
       .await
       .unwrap();
@@ -881,11 +885,24 @@ mod passcode {
       ("usr_gone", "gone@dopbase.com", "rol_member", "disabled"),
       ("usr_member", "member@dopbase.com", "rol_member", "active"),
     ] {
-      sqlx::query("INSERT INTO users(id,email,role_id,is_root,status,created_at,updated_at) VALUES(?,?,?,0,?,'t','t')")
+      let agent = role_id == "rol_ai_agent";
+      sqlx::query("INSERT INTO accounts(id,kind,role_id,is_root,status,created_at,updated_at) VALUES(?,?,?,0,?,'t','t')")
         .bind(id)
-        .bind(email)
+        .bind(if agent { "agent" } else { "user" })
         .bind(role_id)
         .bind(status)
+        .execute(fixture.state.db.pool())
+        .await
+        .unwrap();
+      // An AI agent has a name, not an email, and root answers for it here.
+      let child = if agent {
+        "INSERT INTO agents(id,name,owner_id) VALUES(?,?,(SELECT id FROM accounts WHERE is_root=1))"
+      } else {
+        "INSERT INTO users(id,email) VALUES(?,?)"
+      };
+      sqlx::query(child)
+        .bind(id)
+        .bind(email)
         .execute(fixture.state.db.pool())
         .await
         .unwrap();

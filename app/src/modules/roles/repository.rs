@@ -19,7 +19,7 @@ pub struct RoleRow {
   pub updated_at: String,
 }
 
-const SELECT: &str = "SELECT r.id, r.name, r.description, r.builtin, r.max_level, r.sign_in, r.requires_owner, r.token_scope, r.token_max_level, r.token_default_ttl_days, r.token_max_ttl_days, r.rank, (SELECT COUNT(*) FROM users a WHERE a.role_id = r.id) AS members, r.created_at, r.updated_at FROM roles r";
+const SELECT: &str = "SELECT r.id, r.name, r.description, r.builtin, r.max_level, r.sign_in, r.requires_owner, r.token_scope, r.token_max_level, r.token_default_ttl_days, r.token_max_ttl_days, r.rank, (SELECT COUNT(*) FROM accounts a WHERE a.role_id = r.id) AS members, r.created_at, r.updated_at FROM roles r";
 
 pub async fn list(pool: &SqlitePool) -> Result<Vec<RoleRow>, sqlx::Error> {
   sqlx::query_as(&format!("{SELECT} ORDER BY r.rank, r.name"))

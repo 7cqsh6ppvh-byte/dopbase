@@ -11,11 +11,13 @@ import * as accessApi from "~/services/access.api";
 import * as projectsApi from "~/services/projects.api";
 import * as environmentsApi from "~/services/environments.api";
 import * as usersApi from "~/services/users.api";
+import * as agentsApi from "~/services/agents.api";
 import type { Environment, Project } from "~/services";
 import { ApiError } from "~/services/http.client";
 import { mountController } from "~/tests/mount-controller";
 import {
   accessFixture,
+  agentFixture,
   grantFixture,
   groupDetailFixture,
   groupSummaryFixture,
@@ -54,6 +56,7 @@ vi.mock("~/services/access.api", async (original) => ({
 vi.mock("~/services/projects.api");
 vi.mock("~/services/environments.api");
 vi.mock("~/services/users.api");
+vi.mock("~/services/agents.api");
 
 const project = (overrides: Partial<Project>): Project => ({
   id: "prj_pay",
@@ -88,6 +91,15 @@ beforeEach(() => {
   vi.clearAllMocks();
   route.name = "user-access-give";
   route.params = { userId: "usr_maya" };
+  vi.mocked(agentsApi.fetchAgent).mockResolvedValue(reviewBot);
+  vi.mocked(agentsApi.fetchAgentAccess).mockResolvedValue(
+    accessFixture({
+      userId: "usr_bot",
+      email: "review-bot",
+      roleName: "AI agent",
+      grants: [],
+    }),
+  );
   vi.mocked(accessApi.fetchUserAccess).mockResolvedValue(
     accessFixture({
       grants: [
@@ -258,7 +270,7 @@ describe("useGiveAccessController", () => {
   it("shows levels above an agent's role but won't give them", async () => {
     route.name = "agent-access-give";
     route.params = { agentId: "usr_bot" };
-    vi.mocked(accessApi.fetchUserAccess).mockResolvedValueOnce(
+    vi.mocked(agentsApi.fetchAgentAccess).mockResolvedValueOnce(
       accessFixture({
         userId: "usr_bot",
         email: "review-bot",
@@ -287,7 +299,7 @@ describe("useGiveAccessController", () => {
         adminId: "usr_maya",
         role: "member",
       });
-      vi.mocked(accessApi.fetchUserAccess).mockResolvedValue(
+      vi.mocked(agentsApi.fetchAgentAccess).mockResolvedValue(
         accessFixture({
           userId: "usr_bot",
           email: "review-bot",
@@ -295,10 +307,6 @@ describe("useGiveAccessController", () => {
           grants: [],
         }),
       );
-      vi.mocked(usersApi.fetchUser).mockResolvedValue({
-        ...reviewBot,
-        ownerId: "usr_maya",
-      });
       // Maya has Write on payments and Read on search, and manages neither.
       vi.mocked(projectsApi.listProjects).mockResolvedValue([
         project({ level: "write" }),
@@ -360,7 +368,7 @@ describe("useGiveAccessController", () => {
       page.level.value = "read";
       expect(await page.submit()).toBe(true);
       expect(accessApi.setGrant).toHaveBeenCalledWith({
-        principalType: "user",
+        principalType: "agent",
         principalId: "usr_bot",
         scopeType: "project",
         scope: "prj_search",
@@ -383,10 +391,9 @@ describe("useGiveAccessController", () => {
     });
 
     it("keeps to projects you manage for an agent someone else owns", async () => {
-      vi.mocked(usersApi.fetchUser).mockResolvedValue({
-        ...reviewBot,
-        ownerId: "usr_lead",
-      });
+      vi.mocked(agentsApi.fetchAgent).mockResolvedValue(
+        agentFixture({ ownerId: "usr_lead", ownerEmail: "lead@dopbase.com" }),
+      );
       const page = await open();
 
       expect(page.forOwnAgent.value).toBe(false);
@@ -483,9 +490,9 @@ describe("useGiveAccessController", () => {
     ],
     [
       "agent-access-give",
-      { agentId: "usr_maya" },
+      { agentId: "usr_bot" },
       ["AI agents", { name: "agents" }],
-      ["maya@dopbase.com", { name: "agent", params: { agentId: "usr_maya" } }],
+      ["review-bot", { name: "agent", params: { agentId: "usr_bot" } }],
     ],
     [
       "group-access-give",
@@ -557,9 +564,9 @@ describe("useGiveAccessController from a project", () => {
         prodGrant,
         grantFixture({
           id: "grt_bot",
+          principalType: "agent",
           principalId: "usr_bot",
           principalLabel: "review-bot",
-          principalAgent: true,
           scopeType: "environment",
           scopeId: "env_staging",
           scopeLabel: "payments/staging",
@@ -570,10 +577,10 @@ describe("useGiveAccessController from a project", () => {
     vi.mocked(usersApi.fetchUsers).mockResolvedValue([
       root,
       lead,
-      reviewBot,
       reader,
       maya,
     ]);
+    vi.mocked(agentsApi.fetchAgents).mockResolvedValue([reviewBot]);
     vi.mocked(accessApi.fetchGroups).mockResolvedValue([
       groupSummaryFixture({ memberCount: 1 }),
     ]);
@@ -621,6 +628,7 @@ describe("useGiveAccessController from a project", () => {
     signInAs([]);
     const page = await open();
     expect(usersApi.fetchUsers).not.toHaveBeenCalled();
+    expect(agentsApi.fetchAgents).not.toHaveBeenCalled();
     expect(accessApi.fetchGroups).not.toHaveBeenCalled();
     expect(page.principals.value).toEqual([]);
   });
@@ -672,20 +680,23 @@ describe("useGiveAccessController from a project", () => {
 
   it("keeps the last pick when an earlier role loads late", async () => {
     let finishMaya: (value: accessApi.UserAccess) => void = () => {};
-    vi.mocked(accessApi.fetchUserAccess)
-      .mockImplementationOnce(
-        () => new Promise((resolve) => (finishMaya = resolve)),
-      )
-      .mockResolvedValueOnce(
-        accessFixture({ userId: "usr_bot", maxLevel: "read" }),
-      );
+    vi.mocked(accessApi.fetchUserAccess).mockImplementationOnce(
+      () => new Promise((resolve) => (finishMaya = resolve)),
+    );
+    vi.mocked(agentsApi.fetchAgentAccess).mockResolvedValueOnce(
+      accessFixture({ userId: "usr_bot", maxLevel: "read" }),
+    );
     const page = await open();
     const first = page.choosePrincipal("user:usr_maya");
-    await page.choosePrincipal("user:usr_bot");
+    await page.choosePrincipal("agent:usr_bot");
     finishMaya(accessFixture({ maxLevel: "manage" }));
     await first;
+    expect(agentsApi.fetchAgentAccess).toHaveBeenCalledWith(
+      "usr_bot",
+      expect.any(AbortSignal),
+    );
     expect(page.principal.value).toEqual({
-      type: "user",
+      type: "agent",
       id: "usr_bot",
       label: "review-bot",
       maxLevel: "read",
@@ -696,6 +707,7 @@ describe("useGiveAccessController from a project", () => {
     const page = await open();
     await page.choosePrincipal("group:grp_backend");
     expect(accessApi.fetchUserAccess).not.toHaveBeenCalled();
+    expect(agentsApi.fetchAgentAccess).not.toHaveBeenCalled();
     page.level.value = "project_manager";
     expect(page.summary.value).toBe(
       "Everyone in Backend will be able to manage, and give others access to, all of payments.",

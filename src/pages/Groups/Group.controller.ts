@@ -4,6 +4,7 @@ import { useQuery, useQueryCache } from "@pinia/colada";
 import { deleteGroup, removeGroupMember } from "~/services/access.api";
 import type { GroupDetail, GroupMember } from "~/services/access.api";
 import type { User } from "~/services/users.api";
+import type { Agent } from "~/services/agents.api";
 import { errorMessage } from "~/services/api-errors";
 import { useReauthentication } from "~/composable/reauthentication";
 import { useAuthStore } from "~/stores/auth.store";
@@ -11,6 +12,7 @@ import { groupQuery } from "~/queries/access";
 import { loadFailure, onlyWhen, shownData } from "~/queries/helpers";
 import { useInvalidate } from "~/queries/invalidate";
 import { usersQuery } from "~/queries/users";
+import { agentsQuery } from "~/queries/agents";
 import { formatDate } from "~/utils/format";
 import type { GrantPrincipal } from "~/utils/level";
 import type { MembersTarget } from "./components/AddMembersDialog.controller";
@@ -73,12 +75,18 @@ export function useGroupController() {
   const groupDetail = useQuery(() =>
     onlyWhen(groupId.value !== "", groupQuery(groupId.value)),
   );
-  // Member roles need users.view; without it the column stays empty.
+  // Member roles come from the people and agents lists: people need
+  // users.view, agents agents.view_all or owning them with agents.view.
+  // Without that the column stays empty.
   const peopleList = useQuery(() =>
     onlyWhen(auth.can("users.view"), usersQuery),
   );
+  const agentList = useQuery(() =>
+    onlyWhen(auth.can("agents.view", "agents.view_all"), agentsQuery),
+  );
   const detail = shownData<GroupDetail>(groupDetail);
   const people = computed<User[]>(() => peopleList.data.value ?? []);
+  const agents = computed<Agent[]>(() => agentList.data.value ?? []);
   const groupFailure = loadFailure(groupDetail, (cause) =>
     errorMessage(cause, "Could not load this group."),
   );
@@ -89,7 +97,11 @@ export function useGroupController() {
 
   /** Tries again after a failed load. */
   async function load(): Promise<void> {
-    await Promise.all([groupDetail.refetch(), peopleList.refresh()]);
+    await Promise.all([
+      groupDetail.refetch(),
+      peopleList.refresh(),
+      agentList.refresh(),
+    ]);
   }
 
   /** Shows a group the server just returned, then refreshes what it affects. */
@@ -125,15 +137,25 @@ export function useGroupController() {
 
   const memberRows = computed<MemberRow[]>(() =>
     (detail.value?.members ?? []).map((member) => {
-      const account = people.value.find((person) => person.id === member.id);
-      const agent = account?.role === "ai_agent";
+      if (member.kind === "agent") {
+        const agent = agents.value.find(
+          (candidate) => candidate.id === member.id,
+        );
+        return {
+          member,
+          role: agent?.roleName ?? "",
+          added: addedLabel(member),
+          to: { name: "agent", params: { agentId: member.id } },
+        };
+      }
+      const person = people.value.find(
+        (candidate) => candidate.id === member.id,
+      );
       return {
         member,
-        role: account ? (account.roleName ?? account.role) : "",
+        role: person ? (person.roleName ?? person.role) : "",
         added: addedLabel(member),
-        to: agent
-          ? { name: "agent", params: { agentId: member.id } }
-          : { name: "user", params: { userId: member.id } },
+        to: { name: "user", params: { userId: member.id } },
       };
     }),
   );
@@ -239,6 +261,7 @@ export function useGroupController() {
     detail,
     group,
     people,
+    agents,
     loadError,
     load,
     reload,

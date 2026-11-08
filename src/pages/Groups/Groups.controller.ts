@@ -8,6 +8,7 @@ import type {
   GroupSummary,
 } from "~/services/access.api";
 import type { User } from "~/services/users.api";
+import type { Agent } from "~/services/agents.api";
 import { errorMessage } from "~/services/api-errors";
 import { useReauthentication } from "~/composable/reauthentication";
 import { useAuthStore } from "~/stores/auth.store";
@@ -15,6 +16,7 @@ import { groupsQuery } from "~/queries/access";
 import { loadFailure, onlyWhen, shownData } from "~/queries/helpers";
 import { useInvalidate } from "~/queries/invalidate";
 import { usersQuery } from "~/queries/users";
+import { agentsQuery } from "~/queries/agents";
 import type { MembersTarget } from "./components/AddMembersDialog.controller";
 
 /** Avatars shown in the Members column before "+N". */
@@ -68,9 +70,13 @@ export function useGroupsController() {
   const markStale = useInvalidate({ refetch: false });
 
   const groupList = useQuery(groupsQuery);
-  // Picking members needs users.view; without it Add members has nobody.
+  // Picking people needs users.view. Agents show to agents.view_all, and to
+  // their owner with agents.view; without either, Add members has nobody.
   const peopleList = useQuery(() =>
     onlyWhen(auth.can("users.view"), usersQuery),
+  );
+  const agentList = useQuery(() =>
+    onlyWhen(auth.can("agents.view", "agents.view_all"), agentsQuery),
   );
   const groupData = shownData<GroupSummary[]>(groupList);
   // Says so even above the old list, which may be out of date.
@@ -83,12 +89,17 @@ export function useGroupsController() {
     () => groupData.value ?? (loadError.value ? [] : null),
   );
   const people = computed<User[]>(() => peopleList.data.value ?? []);
+  const agents = computed<Agent[]>(() => agentList.data.value ?? []);
   const filter = ref("");
   const canManage = computed(() => auth.can("groups.manage"));
 
   /** Tries again after a failed load. */
   async function load(): Promise<void> {
-    await Promise.all([groupList.refetch(), peopleList.refresh()]);
+    await Promise.all([
+      groupList.refetch(),
+      peopleList.refresh(),
+      agentList.refresh(),
+    ]);
   }
 
   const rows = computed(() => (groups.value ?? []).map(toGroupRow));
@@ -189,6 +200,7 @@ export function useGroupsController() {
   return {
     groups,
     people,
+    agents,
     loadError,
     load,
     filter,

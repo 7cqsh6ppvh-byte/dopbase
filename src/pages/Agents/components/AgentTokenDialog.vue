@@ -16,7 +16,7 @@ import type {
 } from "~/services/personal-tokens.api";
 import type { Grant } from "~/services/access.api";
 import type { Role } from "~/services/roles.api";
-import type { User } from "~/services/users.api";
+import type { Agent } from "~/services/agents.api";
 
 /**
  * AgentTokenDialog — New token for an AI agent. Warns that it replaces the
@@ -24,7 +24,7 @@ import type { User } from "~/services/users.api";
  */
 const props = defineProps<{
   open: boolean;
-  agent: User;
+  agent: Agent;
   role: Role | null;
   grants: Grant[];
   /** The agent's live token, which the new one replaces. */
@@ -70,7 +70,7 @@ async function save(): Promise<void> {
 <template>
   <DbModal
     :open="open"
-    :title="`New token for ${agent.email}`"
+    :title="`New token for ${agent.name}`"
     size="lg"
     @close="emit('close')">
     <form

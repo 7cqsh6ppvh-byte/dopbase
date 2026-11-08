@@ -409,7 +409,7 @@ async fn only_root_controls_single_sign_on_and_root_links() {
     assert_eq!(status, 403, "{method} {path}: {response}");
   }
 
-  let root_id: String = sqlx::query_scalar("SELECT id FROM users WHERE is_root=1")
+  let root_id: String = sqlx::query_scalar("SELECT id FROM accounts WHERE is_root=1")
     .fetch_one(fixture.state.db.pool())
     .await
     .unwrap();

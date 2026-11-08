@@ -383,18 +383,28 @@ fn policy(table: &str) -> TablePolicy {
       Some("src.role_id IN (SELECT id FROM backup_db.roles WHERE builtin = 0)"),
       &[],
     ),
+    "accounts" => (
+      Some(
+        "src.id IN (SELECT id FROM temp.restore_users) AND src.id NOT IN (SELECT id FROM main.accounts)",
+      ),
+      &[
+        ("created_by", kept_or_null!("created_by")),
+        ("disabled_by", kept_or_null!("disabled_by")),
+      ],
+    ),
     "users" => (
       Some(
         "src.id IN (SELECT id FROM temp.restore_users) AND src.id NOT IN (SELECT id FROM main.users)",
       ),
-      &[
-        // An AI agent whose owner is gone moves to the root that stays.
-        (
-          "owner_id",
-          "CASE WHEN src.owner_id IS NULL OR src.owner_id IN (SELECT id FROM temp.restore_users) THEN src.owner_id ELSE (SELECT id FROM main.users WHERE is_root = 1) END",
-        ),
-        ("created_by", kept_or_null!("created_by")),
-      ],
+      &[],
+    ),
+    "agents" => (
+      Some("src.id IN (SELECT id FROM temp.restore_users)"),
+      // An AI agent whose owner is gone moves to the root that stays.
+      &[(
+        "owner_id",
+        "CASE WHEN src.owner_id IN (SELECT id FROM temp.restore_users) THEN src.owner_id ELSE (SELECT id FROM main.accounts WHERE is_root = 1) END",
+      )],
     ),
     // Everyone signs in again; only the restoring admin's session stays.
     // Sign-in flows and passcodes last minutes and aren't kept either.
@@ -408,13 +418,13 @@ fn policy(table: &str) -> TablePolicy {
       &[
         (
           "created_by",
-          "CASE WHEN src.created_by IS NULL OR src.created_by IN (SELECT id FROM temp.restore_users) THEN src.created_by ELSE (SELECT id FROM main.users WHERE is_root = 1) END",
+          "CASE WHEN src.created_by IS NULL OR src.created_by IN (SELECT id FROM temp.restore_users) THEN src.created_by ELSE (SELECT id FROM main.accounts WHERE is_root = 1) END",
         ),
         ("revoked_at", KEEP_REVOCATION),
       ],
     ),
     "personal_tokens" => (
-      Some("src.user_id IN (SELECT id FROM temp.restore_users)"),
+      Some("src.account_id IN (SELECT id FROM temp.restore_users)"),
       &[
         ("created_by", kept_or_null!("created_by")),
         ("revoked_at", KEEP_REVOCATION),
@@ -422,11 +432,11 @@ fn policy(table: &str) -> TablePolicy {
     ),
     "groups" => (Some("TRUE"), &[("created_by", kept_or_null!("created_by"))]),
     "group_members" => (
-      Some("src.user_id IN (SELECT id FROM temp.restore_users)"),
+      Some("src.account_id IN (SELECT id FROM temp.restore_users)"),
       &[("added_by", kept_or_null!("added_by"))],
     ),
     "grants" => (
-      Some("src.user_id IS NULL OR src.user_id IN (SELECT id FROM temp.restore_users)"),
+      Some("src.account_id IS NULL OR src.account_id IN (SELECT id FROM temp.restore_users)"),
       &[("granted_by", kept_or_null!("granted_by"))],
     ),
     _ => (Some("TRUE"), &[]),
@@ -538,6 +548,7 @@ pub async fn apply(
   let result = async {
     let mut tx = conn.begin_with("BEGIN IMMEDIATE").await?;
     for statement in [
+      "DROP TABLE IF EXISTS temp.preserved_account",
       "DROP TABLE IF EXISTS temp.preserved_user",
       "DROP TABLE IF EXISTS temp.preserved_session",
       "DROP TABLE IF EXISTS temp.restore_users",
@@ -548,6 +559,10 @@ pub async fn apply(
     }
     // The account and session that stay, every column of them, so a column
     // added later can't be lost.
+    sqlx::query("CREATE TEMP TABLE preserved_account AS SELECT * FROM main.accounts WHERE id = $1")
+      .bind(preserve.map(|admin| admin.admin_id))
+      .execute(&mut *tx)
+      .await?;
     sqlx::query("CREATE TEMP TABLE preserved_user AS SELECT * FROM main.users WHERE id = $1")
       .bind(preserve.map(|admin| admin.admin_id))
       .execute(&mut *tx)
@@ -561,13 +576,13 @@ pub async fn apply(
     // the backup's root and any account with that admin's email give way.
     match preserve {
       Some(admin) => {
-        sqlx::query("CREATE TEMP TABLE restore_users AS SELECT id FROM backup_db.users WHERE is_root = 0 AND lower(email) <> lower($1) UNION SELECT id FROM temp.preserved_user")
+        sqlx::query("CREATE TEMP TABLE restore_users AS SELECT a.id FROM backup_db.accounts a LEFT JOIN backup_db.users u ON u.id = a.id WHERE a.is_root = 0 AND (u.email IS NULL OR lower(u.email) <> lower($1)) UNION SELECT id FROM temp.preserved_account")
           .bind(admin.email)
           .execute(&mut *tx)
           .await?;
       }
       None => {
-        sqlx::query("CREATE TEMP TABLE restore_users AS SELECT id FROM backup_db.users")
+        sqlx::query("CREATE TEMP TABLE restore_users AS SELECT id FROM backup_db.accounts")
           .execute(&mut *tx)
           .await?;
       }
@@ -593,9 +608,12 @@ pub async fn apply(
       .await?;
 
     for table in INSTANCE_TABLES {
+      // The kept admin goes in first, so accounts that point at the root
+      // can find it.
+      if table == "accounts" {
+        put_back(&mut tx, "accounts", "preserved_account").await?;
+      }
       if table == "users" {
-        // The kept admin goes in first, so accounts that point at the root
-        // can find it.
         put_back(&mut tx, "users", "preserved_user").await?;
       }
       copy_table(&mut tx, &policy(table)).await?;

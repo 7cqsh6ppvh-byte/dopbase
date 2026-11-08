@@ -70,44 +70,85 @@ CREATE TABLE role_capabilities (
   PRIMARY KEY (role_id, capability)
 ) STRICT;
 
--- Was `admins`. Every account: root, people, AI agents. The legacy `role`
--- column is gone; the API's `role` field is computed from is_root and the
--- role's sign_in.
-CREATE TABLE users (
+-- Every account: root, people and AI agents. Each has one row here and one
+-- row with the same id in `users` (a person) or `agents` (an AI agent).
+-- What both kinds own (grants, group memberships, personal tokens) points
+-- here; what only people have (sessions, SSO links, passcodes) points at
+-- `users`. The API's `role` field is computed from is_root and kind.
+--
+-- Every account row is written together with its child row in one
+-- transaction (modules/accounts). SQLite can't require the child without a
+-- trigger, so the Status page reports an account that has none.
+CREATE TABLE accounts (
   id TEXT PRIMARY KEY,
-  -- A person's email, or an AI agent's handle (never contains @).
-  email TEXT NOT NULL,
-  -- NULL when the account has no password: SSO-only people, AI agents.
-  password_hash TEXT,
+  kind TEXT NOT NULL CHECK (kind IN ('user', 'agent')),
   is_root INTEGER NOT NULL DEFAULT 0 CHECK (is_root IN (0, 1)),
   -- Root holds no role; everyone else holds exactly one. A role in use
-  -- can't be deleted.
+  -- can't be deleted. An agent's role signs in with tokens only; the
+  -- service checks that, since the role row can't be reached from here.
   role_id TEXT REFERENCES roles(id) ON DELETE RESTRICT,
   status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'disabled')),
   -- Who turned the account off. An owner may turn their AI agent back on
   -- only when they were the one who turned it off.
-  disabled_by TEXT REFERENCES users(id) ON DELETE SET NULL,
-  -- The accountable person behind an AI agent. An owner can't be deleted
-  -- while they own agents (today's owned_count check, now enforced here).
-  owner_id TEXT REFERENCES users(id) ON DELETE RESTRICT,
-  created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  disabled_by TEXT REFERENCES accounts(id) ON DELETE SET NULL,
+  created_by TEXT REFERENCES accounts(id) ON DELETE SET NULL,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
-  last_sign_in_at TEXT,
-  CHECK (password_hash IS NULL OR password_hash <> ''),
+  -- Target of the (id, kind) keys in users and agents, which keep a child
+  -- row on an account of its own kind.
+  UNIQUE (id, kind),
   CHECK ((is_root = 1) = (role_id IS NULL)),
-  CHECK (is_root = 0 OR (status = 'active' AND owner_id IS NULL)),
-  CHECK (owner_id IS NULL OR owner_id <> id),
+  CHECK (is_root = 0 OR (kind = 'user' AND status = 'active')),
   CHECK (status = 'disabled' OR disabled_by IS NULL)
 ) STRICT;
 
-CREATE UNIQUE INDEX users_email_uq ON users (lower(email));
 -- Exactly one root.
-CREATE UNIQUE INDEX users_root_uq ON users (is_root) WHERE is_root = 1;
-CREATE INDEX users_role_idx ON users (role_id);
-CREATE INDEX users_owner_idx ON users (owner_id);
-CREATE INDEX users_created_by_idx ON users (created_by);
-CREATE INDEX users_disabled_by_idx ON users (disabled_by);
+CREATE UNIQUE INDEX accounts_root_uq ON accounts (is_root) WHERE is_root = 1;
+CREATE INDEX accounts_role_idx ON accounts (role_id);
+CREATE INDEX accounts_created_by_idx ON accounts (created_by);
+CREATE INDEX accounts_disabled_by_idx ON accounts (disabled_by);
+
+-- Was `admins`. People, root included. Only people sign in.
+CREATE TABLE users (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL DEFAULT 'user' CHECK (kind = 'user'),
+  email TEXT NOT NULL,
+  -- NULL for people who sign in with single sign-on only.
+  password_hash TEXT,
+  last_sign_in_at TEXT,
+  FOREIGN KEY (id, kind) REFERENCES accounts (id, kind) ON DELETE CASCADE,
+  CHECK (password_hash IS NULL OR password_hash <> '')
+) STRICT;
+
+CREATE UNIQUE INDEX users_email_uq ON users (lower(email));
+
+-- AI agents: accounts that sign in with personal tokens only and always
+-- have a person who answers for them.
+CREATE TABLE agents (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL DEFAULT 'agent' CHECK (kind = 'agent'),
+  name TEXT NOT NULL,
+  -- An owner is a person, and can't be deleted while they own agents.
+  owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+  FOREIGN KEY (id, kind) REFERENCES accounts (id, kind) ON DELETE CASCADE
+) STRICT;
+
+CREATE UNIQUE INDEX agents_name_uq ON agents (lower(name));
+CREATE INDEX agents_owner_idx ON agents (owner_id);
+
+-- Every account with its person or AI agent details, for reading. `label`
+-- is a person's email or an agent's name. An account that has lost its
+-- `users` or `agents` row is left out, so one bad row can't break a list or
+-- a sign-in; the Status page reports it instead.
+CREATE VIEW account_profiles AS
+  SELECT a.id, a.kind, a.is_root, a.role_id, a.status, a.disabled_by,
+         a.created_by, a.created_at, a.updated_at,
+         COALESCE(u.email, g.name) AS label,
+         u.email, u.password_hash, u.last_sign_in_at, g.owner_id
+    FROM accounts a
+    LEFT JOIN users u ON u.id = a.id
+    LEFT JOIN agents g ON g.id = a.id
+   WHERE u.id IS NOT NULL OR g.id IS NOT NULL;
 
 ------------------------------------------------------------------------
 -- Sign-in
@@ -343,7 +384,8 @@ CREATE INDEX runner_tokens_created_by_idx ON runner_tokens (created_by);
 
 CREATE TABLE personal_tokens (
   id TEXT PRIMARY KEY,
-  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  -- A person's or an AI agent's.
+  account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
   name TEXT NOT NULL,
   token_hash BLOB NOT NULL UNIQUE,
   -- all and audit name nothing; project names project_id; environment
@@ -352,13 +394,13 @@ CREATE TABLE personal_tokens (
   project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
   environment_id TEXT,
   level TEXT NOT NULL CHECK (level IN ('none', 'metadata', 'read', 'write')),
-  created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_by TEXT REFERENCES accounts(id) ON DELETE SET NULL,
   created_at TEXT NOT NULL,
   -- Personal tokens always expire (tokens/personal/service.rs:201).
   expires_at TEXT NOT NULL,
   last_used_at TEXT,
   revoked_at TEXT,
-  UNIQUE (user_id, name),
+  UNIQUE (account_id, name),
   FOREIGN KEY (environment_id, project_id)
     REFERENCES environments (id, project_id) ON DELETE CASCADE,
   CHECK ((scope IN ('project', 'environment')) = (project_id IS NOT NULL)),
@@ -378,7 +420,7 @@ CREATE TABLE groups (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
   description TEXT NOT NULL DEFAULT '',
-  created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_by TEXT REFERENCES accounts(id) ON DELETE SET NULL,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 ) STRICT;
@@ -388,23 +430,25 @@ CREATE INDEX groups_created_by_idx ON groups (created_by);
 
 CREATE TABLE group_members (
   group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
-  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  added_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  -- A person or an AI agent.
+  account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  added_by TEXT REFERENCES accounts(id) ON DELETE SET NULL,
   created_at TEXT NOT NULL,
-  PRIMARY KEY (group_id, user_id)
+  PRIMARY KEY (group_id, account_id)
 ) STRICT;
 
-CREATE INDEX group_members_user_idx ON group_members (user_id);
+CREATE INDEX group_members_account_idx ON group_members (account_id);
 CREATE INDEX group_members_added_by_idx ON group_members (added_by);
 
--- A level for one user or one group, on all projects, one project, or one
--- environment. Exactly one of user_id/group_id is set. `scope` is stored,
+-- A level for one account (a person or an AI agent) or one group, on all
+-- projects, one project, or one environment. Exactly one of
+-- account_id/group_id is set. `scope` is stored,
 -- not derived, so that a NULL project_id can only mean "all projects" when
 -- the row says so: a stray UPDATE that clears project_id fails a CHECK
 -- instead of widening the grant.
 CREATE TABLE grants (
   id TEXT PRIMARY KEY,
-  user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+  account_id TEXT REFERENCES accounts(id) ON DELETE CASCADE,
   group_id TEXT REFERENCES groups(id) ON DELETE CASCADE,
   scope TEXT NOT NULL CHECK (scope IN ('all', 'project', 'environment')),
   project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
@@ -413,14 +457,14 @@ CREATE TABLE grants (
   environment_id TEXT,
   level TEXT NOT NULL
     CHECK (level IN ('none', 'metadata', 'read', 'write', 'manage', 'project_manager')),
-  granted_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  granted_by TEXT REFERENCES accounts(id) ON DELETE SET NULL,
   created_at TEXT NOT NULL,
   -- Today's upsert overwrites created_at (grants/repository.rs:161);
   -- a change now moves updated_at only.
   updated_at TEXT NOT NULL,
   FOREIGN KEY (environment_id, project_id)
     REFERENCES environments (id, project_id) ON DELETE CASCADE,
-  CHECK ((user_id IS NULL) <> (group_id IS NULL)),
+  CHECK ((account_id IS NULL) <> (group_id IS NULL)),
   CHECK ((scope = 'all') = (project_id IS NULL)),
   CHECK ((scope = 'environment') = (environment_id IS NOT NULL)),
   CHECK (scope <> 'environment' OR level <> 'project_manager'),
@@ -429,16 +473,16 @@ CREATE TABLE grants (
 
 -- One grant per principal and scope. NULLs never collide in a unique
 -- index (SQLite and Postgres agree), which does most of the work: a
--- group's row has user_id NULL and can't clash with a user's, and only
+-- group's row has account_id NULL and can't clash with an account's, and only
 -- environment grants have an environment_id. The four partial indexes
 -- cover the scopes whose key would otherwise be NULL or shared.
-CREATE UNIQUE INDEX grants_user_all_uq ON grants (user_id) WHERE scope = 'all';
+CREATE UNIQUE INDEX grants_account_all_uq ON grants (account_id) WHERE scope = 'all';
 CREATE UNIQUE INDEX grants_group_all_uq ON grants (group_id) WHERE scope = 'all';
-CREATE UNIQUE INDEX grants_user_project_uq ON grants (user_id, project_id) WHERE scope = 'project';
+CREATE UNIQUE INDEX grants_account_project_uq ON grants (account_id, project_id) WHERE scope = 'project';
 CREATE UNIQUE INDEX grants_group_project_uq ON grants (group_id, project_id) WHERE scope = 'project';
--- Plain, not partial: these also serve as the user_id and group_id
+-- Plain, not partial: these also serve as the account_id and group_id
 -- foreign-key indexes, which a partial index can't.
-CREATE UNIQUE INDEX grants_user_environment_uq ON grants (user_id, environment_id);
+CREATE UNIQUE INDEX grants_account_environment_uq ON grants (account_id, environment_id);
 CREATE UNIQUE INDEX grants_group_environment_uq ON grants (group_id, environment_id);
 CREATE INDEX grants_project_idx ON grants (project_id);
 CREATE INDEX grants_environment_idx ON grants (environment_id, project_id);

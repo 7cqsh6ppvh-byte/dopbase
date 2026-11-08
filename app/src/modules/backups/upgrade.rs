@@ -224,24 +224,40 @@ async fn copy(
       "role_capabilities",
       "INSERT INTO role_capabilities (role_id, capability) SELECT role_id, capability FROM old.role_capabilities WHERE role_id IN (SELECT id FROM roles WHERE builtin = 0)".into(),
     ),
-    // `role` is gone; an empty password becomes NULL; an owner that's gone
-    // is replaced by root, a creator that's gone by nobody.
+    // Every admins row becomes an account. One whose role signs in with
+    // tokens only is an AI agent; everyone else, root included, is a
+    // person. `role` is gone, and a creator that's gone becomes nobody.
+    (
+      "accounts",
+      format!(
+        "INSERT INTO accounts (id, kind, is_root, role_id, status, disabled_by, created_by, created_at, updated_at) \
+         SELECT a.id, CASE WHEN a.is_root = 0 AND r.sign_in = 'token_only' THEN 'agent' ELSE 'user' END, \
+                a.is_root, CASE WHEN a.is_root = 1 THEN NULL ELSE a.role_id END, \
+                CASE WHEN a.is_root = 1 THEN 'active' ELSE a.status END, \
+                CASE WHEN a.is_root = 0 AND a.status = 'disabled' THEN (SELECT e.actor_id FROM old.audit_events e WHERE e.action = 'user.disabled' AND e.resource_id = a.id AND e.actor_id IN (SELECT id FROM old.admins) ORDER BY e.seq DESC, e.created_at DESC LIMIT 1) END, \
+                CASE WHEN a.created_by IN (SELECT id FROM old.admins) THEN a.created_by END, \
+                {}, {} FROM old.admins a LEFT JOIN roles r ON r.id = a.role_id",
+        ts("a.created_at"),
+        ts("a.updated_at")
+      ),
+    ),
+    // People keep their email, password (an empty one becomes NULL) and
+    // last sign-in.
     (
       "users",
       format!(
-        "INSERT INTO users (id, email, password_hash, is_root, role_id, status, disabled_by, owner_id, created_by, created_at, updated_at, last_sign_in_at) \
-         SELECT a.id, a.email, NULLIF(a.password_hash, ''), a.is_root, CASE WHEN a.is_root = 1 THEN NULL ELSE a.role_id END, \
-                CASE WHEN a.is_root = 1 THEN 'active' ELSE a.status END, \
-                CASE WHEN a.is_root = 0 AND a.status = 'disabled' THEN (SELECT e.actor_id FROM old.audit_events e WHERE e.action = 'user.disabled' AND e.resource_id = a.id AND e.actor_id IN (SELECT id FROM old.admins) ORDER BY e.seq DESC, e.created_at DESC LIMIT 1) END, \
-                CASE WHEN a.is_root = 1 OR a.owner_id IS NULL THEN NULL \
-                     WHEN a.owner_id IN (SELECT id FROM old.admins) THEN a.owner_id \
-                     ELSE (SELECT id FROM old.admins WHERE is_root = 1) END, \
-                CASE WHEN a.created_by IN (SELECT id FROM old.admins) THEN a.created_by END, \
-                {}, {}, {} FROM old.admins a",
-        ts("a.created_at"),
-        ts("a.updated_at"),
+        "INSERT INTO users (id, email, password_hash, last_sign_in_at) \
+         SELECT a.id, a.email, NULLIF(a.password_hash, ''), {} FROM old.admins a JOIN accounts x ON x.id = a.id AND x.kind = 'user'",
         ts("a.last_sign_in_at")
       ),
+    ),
+    // AI agents: the old email column held the name. An owner that's gone,
+    // or that isn't a person, is replaced by root.
+    (
+      "agents",
+      "INSERT INTO agents (id, name, owner_id) \
+       SELECT a.id, a.email, CASE WHEN a.owner_id IN (SELECT id FROM users) THEN a.owner_id ELSE (SELECT id FROM accounts WHERE is_root = 1) END \
+         FROM old.admins a JOIN accounts x ON x.id = a.id AND x.kind = 'agent'".into(),
     ),
     (
       "sso_providers",
@@ -308,7 +324,7 @@ async fn copy(
       "groups",
       format!(
         "INSERT INTO groups (id, name, description, created_by, created_at, updated_at) \
-         SELECT id, name, description, CASE WHEN created_by IN (SELECT id FROM users) THEN created_by END, {}, {} FROM old.groups",
+         SELECT id, name, description, CASE WHEN created_by IN (SELECT id FROM accounts) THEN created_by END, {}, {} FROM old.groups",
         ts("created_at"),
         ts("updated_at")
       ),
@@ -316,8 +332,8 @@ async fn copy(
     (
       "group_members",
       format!(
-        "INSERT INTO group_members (group_id, user_id, added_by, created_at) \
-         SELECT group_id, user_id, CASE WHEN added_by IN (SELECT id FROM users) THEN added_by END, {} FROM old.group_members",
+        "INSERT INTO group_members (group_id, account_id, added_by, created_at) \
+         SELECT group_id, user_id, CASE WHEN added_by IN (SELECT id FROM accounts) THEN added_by END, {} FROM old.group_members",
         ts("created_at")
       ),
     ),
@@ -440,17 +456,17 @@ async fn copy(
   )
   .await?;
   sqlx::query(&format!(
-    "INSERT INTO personal_tokens (id, user_id, name, token_hash, scope, project_id, environment_id, level, created_by, created_at, expires_at, last_used_at, revoked_at) \
+    "INSERT INTO personal_tokens (id, account_id, name, token_hash, scope, project_id, environment_id, level, created_by, created_at, expires_at, last_used_at, revoked_at) \
      SELECT t.id, t.user_id, t.name, t.token_hash, t.scope_type, \
             CASE t.scope_type WHEN 'project' THEN t.scope_id WHEN 'environment' THEN e.project_id END, \
             CASE t.scope_type WHEN 'environment' THEN t.scope_id END, \
             CASE WHEN t.scope_type = 'audit' THEN 'none' ELSE t.level END, \
-            CASE WHEN t.created_by IN (SELECT id FROM users) THEN t.created_by END, \
+            CASE WHEN t.created_by IN (SELECT id FROM accounts) THEN t.created_by END, \
             {}, \
             COALESCE({}, strftime('%Y-%m-%dT%H:%M:%fZ', $1, '+' || COALESCE(r.token_max_ttl_days, 365) || ' days')), \
             {}, {} \
        FROM old.personal_tokens t \
-       JOIN users u ON u.id = t.user_id \
+       JOIN accounts u ON u.id = t.user_id \
        LEFT JOIN roles r ON r.id = u.role_id \
        LEFT JOIN environments e ON e.id = t.scope_id \
       WHERE NOT ((t.scope_type = 'project' AND t.scope_id NOT IN (SELECT id FROM projects)) OR (t.scope_type = 'environment' AND e.id IS NULL)) \
@@ -485,7 +501,7 @@ async fn copy(
 
   // Grants: principal and scope become keys. A grant naming something that
   // was deleted is dropped.
-  let keep = "((g.principal_type = 'user' AND g.principal_id IN (SELECT id FROM users)) OR (g.principal_type = 'group' AND g.principal_id IN (SELECT id FROM groups))) \
+  let keep = "((g.principal_type = 'user' AND g.principal_id IN (SELECT id FROM accounts)) OR (g.principal_type = 'group' AND g.principal_id IN (SELECT id FROM groups))) \
     AND (g.scope_type = 'all' OR (g.scope_type = 'project' AND g.scope_id IN (SELECT id FROM projects)) OR (g.scope_type = 'environment' AND e.id IS NOT NULL))";
   let gone_grants = count(
     &mut tx,
@@ -493,11 +509,11 @@ async fn copy(
   )
   .await?;
   sqlx::query(&format!(
-    "INSERT INTO grants (id, user_id, group_id, scope, project_id, environment_id, level, granted_by, created_at, updated_at) \
+    "INSERT INTO grants (id, account_id, group_id, scope, project_id, environment_id, level, granted_by, created_at, updated_at) \
      SELECT g.id, CASE WHEN g.principal_type = 'user' THEN g.principal_id END, CASE WHEN g.principal_type = 'group' THEN g.principal_id END, \
             g.scope_type, CASE g.scope_type WHEN 'project' THEN g.scope_id WHEN 'environment' THEN e.project_id END, \
             CASE WHEN g.scope_type = 'environment' THEN g.scope_id END, g.level, \
-            CASE WHEN g.granted_by IN (SELECT id FROM users) THEN g.granted_by END, {}, {} \
+            CASE WHEN g.granted_by IN (SELECT id FROM accounts) THEN g.granted_by END, {}, {} \
        FROM old.grants g LEFT JOIN environments e ON e.id = g.scope_id WHERE {keep}",
     ts("g.created_at"),
     ts("g.created_at")

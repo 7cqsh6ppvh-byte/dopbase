@@ -1,4 +1,5 @@
 use super::model::{AccountRef, GroupMember, GroupResponse};
+use crate::modules::grants::model::PrincipalType;
 use sqlx::{SqliteConnection, SqlitePool};
 
 const SELECT: &str = "SELECT g.id, g.name, g.description, (SELECT COUNT(*) FROM group_members m WHERE m.group_id = g.id) AS member_count, c.id AS created_by_id, c.email AS created_by_email, g.created_at, g.updated_at FROM groups g LEFT JOIN users c ON c.id = g.created_by";
@@ -61,6 +62,8 @@ pub async fn find(
 #[derive(sqlx::FromRow)]
 struct MemberRow {
   id: String,
+  /// `user` or `agent`.
+  kind: String,
   email: String,
   added_at: String,
   added_by_id: Option<String>,
@@ -71,7 +74,7 @@ pub async fn members(
   conn: &mut SqliteConnection,
   id: &str,
 ) -> Result<Vec<GroupMember>, sqlx::Error> {
-  let rows: Vec<MemberRow> = sqlx::query_as("SELECT a.id, a.email, m.created_at AS added_at, b.id AS added_by_id, b.email AS added_by_email FROM group_members m JOIN users a ON a.id = m.user_id LEFT JOIN users b ON b.id = m.added_by WHERE m.group_id = $1 ORDER BY a.email")
+  let rows: Vec<MemberRow> = sqlx::query_as("SELECT a.id, a.kind, a.label AS email, m.created_at AS added_at, b.id AS added_by_id, b.email AS added_by_email FROM group_members m JOIN account_profiles a ON a.id = m.account_id LEFT JOIN users b ON b.id = m.added_by WHERE m.group_id = $1 ORDER BY a.label")
     .bind(id)
     .fetch_all(conn)
     .await?;
@@ -79,6 +82,11 @@ pub async fn members(
     rows
       .into_iter()
       .map(|row| GroupMember {
+        kind: if row.kind == "agent" {
+          PrincipalType::Agent
+        } else {
+          PrincipalType::User
+        },
         id: row.id,
         email: row.email,
         added_at: row.added_at,
@@ -90,7 +98,7 @@ pub async fn members(
 
 /// Every group's members as (group id, member), each group's by email.
 pub async fn all_members(pool: &SqlitePool) -> Result<Vec<(String, AccountRef)>, sqlx::Error> {
-  let rows: Vec<(String, String, String)> = sqlx::query_as("SELECT m.group_id, a.id, a.email FROM group_members m JOIN users a ON a.id = m.user_id ORDER BY a.email")
+  let rows: Vec<(String, String, String)> = sqlx::query_as("SELECT m.group_id, a.id, a.label FROM group_members m JOIN account_profiles a ON a.id = m.account_id ORDER BY a.label")
     .fetch_all(pool)
     .await?;
   Ok(
@@ -163,7 +171,7 @@ pub async fn add_member(
   now: &str,
 ) -> Result<bool, sqlx::Error> {
   Ok(
-    sqlx::query("INSERT INTO group_members(group_id,user_id,added_by,created_at) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING")
+    sqlx::query("INSERT INTO group_members(group_id,account_id,added_by,created_at) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING")
       .bind(group_id)
       .bind(user_id)
       .bind(added_by)
@@ -182,7 +190,7 @@ pub async fn remove_member(
   user_id: &str,
 ) -> Result<bool, sqlx::Error> {
   Ok(
-    sqlx::query("DELETE FROM group_members WHERE group_id = $1 AND user_id = $2")
+    sqlx::query("DELETE FROM group_members WHERE group_id = $1 AND account_id = $2")
       .bind(group_id)
       .bind(user_id)
       .execute(conn)

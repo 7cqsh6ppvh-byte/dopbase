@@ -1,20 +1,16 @@
 import { apiRequest } from "./http.client";
 import type { AccountRole } from "./auth.api";
 
+/** A person who signs in. AI agents have their own API in `agents.api`. */
 export interface User {
   id: string;
-  /** An AI agent's name. */
   email: string;
   /** The fixed role closest to the account's role. Prefer `roleName`. */
-  role: "root" | "admin" | "member" | "ai_agent";
+  role: "root" | "admin" | "member";
   /** Empty for root. */
   roleId?: string | null;
   /** `Root` for root. */
   roleName?: string;
-  /** The person who answers for an AI agent. */
-  ownerId?: string | null;
-  /** That person's email, so it shows without listing people. */
-  ownerEmail?: string | null;
   createdAt: string;
   updatedAt: string;
   hasPassword: boolean;
@@ -26,12 +22,12 @@ export interface User {
   /** The groups the account belongs to. */
   groups: { id: string; name: string }[];
   /**
-   * True for the accounts the user limit counts, which are active people
-   * other than root. AI agents never count.
+   * True for the accounts the user limit counts: active people other than
+   * root.
    */
   countsTowardLimit: boolean;
 }
-/** Just enough of an account to name it. */
+/** Just enough of a person to name them. */
 export type UserIdentity = Pick<User, "id" | "email">;
 
 const BASE = "/api/v1/users";
@@ -40,7 +36,7 @@ export async function fetchUsers(signal?: AbortSignal): Promise<User[]> {
   return data;
 }
 
-/** Every account's id and email, by email. Lighter than `fetchUsers`. */
+/** Every person's id and email, by email. Lighter than `fetchUsers`. */
 export async function fetchUserIdentities(
   signal?: AbortSignal,
 ): Promise<UserIdentity[]> {
@@ -51,13 +47,15 @@ export async function fetchUserIdentities(
 }
 
 /**
- * Leave `password` empty for an account that uses single sign-on only, and
- * for an AI agent, whose `email` is its name.
+ * Adds a person. Leave `password` empty for someone who uses single sign-on
+ * only. Token-only roles are refused; AI agents are added with
+ * `createAgent`.
  */
 export async function createUser(
   email: string,
   password: string,
-  role: Exclude<AccountRole, "root"> | { roleId: string } = "member",
+  role:
+    Exclude<AccountRole, "root" | "ai_agent"> | { roleId: string } = "member",
 ): Promise<User> {
   const chosen = typeof role === "string" ? { role } : role;
   const { data } = await apiRequest<User>(BASE, {
@@ -74,7 +72,6 @@ export async function updateUser(
     password?: string;
     role?: Exclude<AccountRole, "root" | "ai_agent">;
     roleId?: string;
-    ownerId?: string;
   },
 ): Promise<User> {
   const { data } = await apiRequest<User>(`${BASE}/${encodeURIComponent(id)}`, {
@@ -107,7 +104,7 @@ export async function fetchUser(
   return data;
 }
 
-/** Stop an account signing in; its sessions end and its tokens stop. */
+/** Stop a person signing in; their sessions end and their tokens stop. */
 export async function disableUser(id: string): Promise<User> {
   const { data } = await apiRequest<User>(
     `${BASE}/${encodeURIComponent(id)}/disable`,

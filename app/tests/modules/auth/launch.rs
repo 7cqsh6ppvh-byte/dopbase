@@ -63,12 +63,7 @@ async fn stale_passcode_for(
   state: &app::state::AppState,
   email: &str,
 ) {
-  sqlx::query("INSERT INTO users(id,email,role_id,is_root,created_at,updated_at) VALUES(?,?,'rol_member',0,'t','t')")
-    .bind(format!("usr_{}", email.split('@').next().unwrap()))
-    .bind(email)
-    .execute(state.db.pool())
-    .await
-    .unwrap();
+  add_account(state, email, "rol_member", "active").await;
   mint(state, email, -5).await;
 }
 
@@ -78,11 +73,25 @@ async fn add_account(
   role_id: &str,
   status: &str,
 ) {
-  sqlx::query("INSERT INTO users(id,email,role_id,is_root,status,created_at,updated_at) VALUES(?,?,?,0,?,'t','t')")
-    .bind(format!("usr_{}", email.split('@').next().unwrap()))
-    .bind(email)
+  let id = format!("usr_{}", email.split('@').next().unwrap());
+  let agent = role_id == "rol_ai_agent";
+  sqlx::query("INSERT INTO accounts(id,kind,role_id,is_root,status,created_at,updated_at) VALUES(?,?,?,0,?,'t','t')")
+    .bind(&id)
+    .bind(if agent { "agent" } else { "user" })
     .bind(role_id)
     .bind(status)
+    .execute(state.db.pool())
+    .await
+    .unwrap();
+  // An AI agent has a name, not an email, and root answers for it here.
+  let child = if agent {
+    "INSERT INTO agents(id,name,owner_id) VALUES(?,?,(SELECT id FROM accounts WHERE is_root=1))"
+  } else {
+    "INSERT INTO users(id,email) VALUES(?,?)"
+  };
+  sqlx::query(child)
+    .bind(&id)
+    .bind(email)
     .execute(state.db.pool())
     .await
     .unwrap();
@@ -428,10 +437,11 @@ async fn every_failure_gets_the_same_reply() {
 async fn accounts_that_cannot_sign_in_are_refused_when_the_code_is_used() {
   let (_dir, state, router) = test_app().await;
   bootstrap_admin(&state, &router).await;
-  add_account(&state, "agent@dopbase.com", "rol_ai_agent", "active").await;
+  // AI agents can't hold a passcode at all: passcodes belong to people
+  // (the schema test proves it), so only a turned-off person is left here.
   add_account(&state, "gone@dopbase.com", "rol_member", "disabled").await;
   let sessions_before = browser_sessions(&state).await;
-  for email in ["agent@dopbase.com", "gone@dopbase.com"] {
+  for email in ["gone@dopbase.com"] {
     let code = mint(&state, email, 60).await;
     let (status, body, _) = launch(&router, email, &code).await;
     assert_invalid(status, &body);

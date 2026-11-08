@@ -17,21 +17,21 @@ async fn instance() -> DbClient {
   let db = DbClient::connect("sqlite::memory:").await.unwrap();
   MIGRATOR.run(db.pool()).await.unwrap();
   for statement in [
-    "INSERT INTO users (id, email, is_root, role_id, created_at, updated_at) VALUES ('usr_root', 'root@dopbase.com', 1, NULL, 't', 't')",
-    "INSERT INTO users (id, email, role_id, created_at, updated_at) VALUES ('usr_member', 'member@dopbase.com', 'rol_member', 't', 't'), ('usr_lead', 'lead@dopbase.com', 'rol_admin', 't', 't'), ('usr_auditor', 'auditor@dopbase.com', 'rol_auditor', 't', 't')",
-    "INSERT INTO users (id, email, role_id, owner_id, created_at, updated_at) VALUES ('usr_bot', 'bot', 'rol_ai_agent', 'usr_member', 't', 't')",
+    "INSERT INTO accounts (id, kind, is_root, role_id, created_at, updated_at) VALUES ('usr_root', 'user', 1, NULL, 't', 't'), ('usr_member', 'user', 0, 'rol_member', 't', 't'), ('usr_lead', 'user', 0, 'rol_admin', 't', 't'), ('usr_auditor', 'user', 0, 'rol_auditor', 't', 't'), ('agt_bot', 'agent', 0, 'rol_ai_agent', 't', 't')",
+    "INSERT INTO users (id, email) VALUES ('usr_root', 'root@dopbase.com'), ('usr_member', 'member@dopbase.com'), ('usr_lead', 'lead@dopbase.com'), ('usr_auditor', 'auditor@dopbase.com')",
+    "INSERT INTO agents (id, name, owner_id) VALUES ('agt_bot', 'bot', 'usr_member')",
     "INSERT INTO projects (id, name, created_at, updated_at) VALUES ('prj_pay', 'payments', 't', 't'), ('prj_web', 'web', 't', 't')",
     "INSERT INTO environments (id, project_id, name, protected, created_at, updated_at) VALUES ('env_dev', 'prj_pay', 'dev', 0, 't', 't'), ('env_prod', 'prj_pay', 'prod', 1, 't', 't'), ('env_cut', 'prj_pay', 'cut', 0, 't', 't'), ('env_web', 'prj_web', 'dev', 0, 't', 't')",
     // The member writes to payments, which stops at protected prod and at
     // the environment cut out with `none`.
-    "INSERT INTO grants (id, user_id, scope, project_id, level, created_at, updated_at) VALUES ('g1', 'usr_member', 'project', 'prj_pay', 'write', 't', 't')",
-    "INSERT INTO grants (id, user_id, scope, project_id, environment_id, level, created_at, updated_at) VALUES ('g2', 'usr_member', 'environment', 'prj_pay', 'env_cut', 'none', 't', 't')",
+    "INSERT INTO grants (id, account_id, scope, project_id, level, created_at, updated_at) VALUES ('g1', 'usr_member', 'project', 'prj_pay', 'write', 't', 't')",
+    "INSERT INTO grants (id, account_id, scope, project_id, environment_id, level, created_at, updated_at) VALUES ('g2', 'usr_member', 'environment', 'prj_pay', 'env_cut', 'none', 't', 't')",
     // The lead manages payments as project manager, prod included.
-    "INSERT INTO grants (id, user_id, scope, project_id, level, created_at, updated_at) VALUES ('g3', 'usr_lead', 'project', 'prj_pay', 'project_manager', 't', 't')",
+    "INSERT INTO grants (id, account_id, scope, project_id, level, created_at, updated_at) VALUES ('g3', 'usr_lead', 'project', 'prj_pay', 'project_manager', 't', 't')",
     // The auditor is given write everywhere but its role stops at metadata.
-    "INSERT INTO grants (id, user_id, scope, level, created_at, updated_at) VALUES ('g4', 'usr_auditor', 'all', 'write', 't', 't')",
+    "INSERT INTO grants (id, account_id, scope, level, created_at, updated_at) VALUES ('g4', 'usr_auditor', 'all', 'write', 't', 't')",
     // The agent is given manage on everything; its owner caps it.
-    "INSERT INTO grants (id, user_id, scope, level, created_at, updated_at) VALUES ('g5', 'usr_bot', 'all', 'write', 't', 't')",
+    "INSERT INTO grants (id, account_id, scope, level, created_at, updated_at) VALUES ('g5', 'agt_bot', 'all', 'write', 't', 't')",
   ] {
     sqlx::query(statement).execute(db.pool()).await.unwrap();
   }
@@ -114,7 +114,7 @@ async fn every_principal_reaches_what_its_grants_role_owner_and_token_allow() {
     ),
     (
       "agent capped by its owner",
-      token(&db, "usr_bot", Some("usr_member"), Scope::All, write).await,
+      token(&db, "agt_bot", Some("usr_member"), Scope::All, write).await,
       [write, none, none, none],
     ),
     (

@@ -154,7 +154,7 @@ const tokenUsage = computed(() =>
                     :to="{ name: 'agent', params: { agentId: row.agent.id } }"
                     class="inline-flex items-center gap-2 font-mono text-ink-strong hover:underline">
                     <BotIcon class="h-4 w-4 text-ink-muted" />
-                    {{ row.agent.email }}
+                    {{ row.agent.name }}
                   </RouterLink>
                 </td>
                 <td class="px-4 font-mono text-ink">{{ row.owner }}</td>
@@ -170,7 +170,7 @@ const tokenUsage = computed(() =>
                 <td class="px-2 text-right">
                   <DbMenu
                     v-if="row.canManage"
-                    :label="`Actions for ${row.agent.email}`">
+                    :label="`Actions for ${row.agent.name}`">
                     <DbMenuItem @select="controller.openToken(row)">
                       <template #icon><KeyIcon class="h-4 w-4" /></template>
                       New token
@@ -228,7 +228,7 @@ const tokenUsage = computed(() =>
               <span
                 class="inline-flex items-center gap-2 font-mono text-sm text-ink-strong">
                 <BotIcon class="h-4 w-4 text-ink-muted" />
-                {{ row.agent.email }}
+                {{ row.agent.name }}
               </span>
               <span class="text-xs text-ink-muted">Owner {{ row.owner }}</span>
               <span class="flex flex-wrap items-center gap-2 text-xs">
@@ -295,7 +295,7 @@ const tokenUsage = computed(() =>
     <DbConfirmDialog
       :open="revoking !== null"
       :title="`Revoke ${revoking?.token?.name ?? 'the token'}?`"
-      :description="`${revoking?.agent.email ?? 'The agent'} stops working wherever this token is used, right away.`"
+      :description="`${revoking?.agent.name ?? 'The agent'} stops working wherever this token is used, right away.`"
       confirm-label="Revoke token"
       :loading="revokeBusy"
       :error="revokeError"

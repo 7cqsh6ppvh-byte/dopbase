@@ -163,19 +163,19 @@ async fn root_shapes_custom_roles_that_others_give_within_their_own() {
   let (status, body) = send(
     &router,
     "POST",
-    "/api/v1/users",
+    "/api/v1/agents",
     lead.browser(),
-    Some(json!({"email":"deploy-bot","roleId":bot_role})),
+    Some(json!({"name":"deploy-bot","roleId":bot_role})),
   )
   .await;
   assert_eq!(status, 201, "{body}");
   assert_eq!(body["data"]["ownerId"], lead.id);
-  assert_eq!(body["data"]["role"], "ai_agent");
+  assert_eq!(body["data"]["roleId"], bot_role);
   let bot = body["data"]["id"].as_str().unwrap().to_owned();
   let (status, body) = send(
     &router,
     "POST",
-    &format!("/api/v1/users/{bot}/tokens"),
+    &format!("/api/v1/agents/{bot}/tokens"),
     lead.browser(),
     Some(json!({"name":"ci","level":"read","expiresIn":"31d"})),
   )

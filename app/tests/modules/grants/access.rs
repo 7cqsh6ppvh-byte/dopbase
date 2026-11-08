@@ -520,7 +520,7 @@ async fn grant_requests_are_checked_before_they_change_anything() {
   .await;
   assert_eq!(status, 404);
 
-  let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM grants WHERE user_id = ?")
+  let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM grants WHERE account_id = ?")
     .bind(&member.id)
     .fetch_one(state.db.pool())
     .await
@@ -758,9 +758,9 @@ async fn without_rbac_only_ai_agents_take_new_access() {
   let (status, body) = send(
     &router,
     "POST",
-    "/api/v1/users",
+    "/api/v1/agents",
     root.browser(),
-    Some(json!({"email":"deploy-bot","role":"ai_agent"})),
+    Some(json!({"name":"deploy-bot"})),
   )
   .await;
   assert_eq!(status, 201, "{body}");
@@ -794,7 +794,7 @@ async fn without_rbac_only_ai_agents_take_new_access() {
   let (status, body) = grant(
     &off,
     &root,
-    ("user", &agent),
+    ("agent", &agent),
     ("project", Some("payments")),
     "read",
   )
@@ -824,7 +824,7 @@ async fn without_rbac_only_ai_agents_take_new_access() {
     "{refusals:?}"
   );
 
-  // Project Access tells AI agents from people without guessing.
+  // Project Access tells AI agents from people by the principal type.
   let (status, body) = send(
     &off,
     "GET",
@@ -834,19 +834,27 @@ async fn without_rbac_only_ai_agents_take_new_access() {
   )
   .await;
   assert_eq!(status, 200, "{body}");
-  let agent_flags: std::collections::BTreeMap<String, bool> = body["data"]["grants"]
+  let kinds: std::collections::BTreeMap<String, String> = body["data"]["grants"]
     .as_array()
     .unwrap()
     .iter()
     .map(|grant| {
       (
         grant["principalId"].as_str().unwrap().to_owned(),
-        grant["principalAgent"].as_bool().unwrap(),
+        grant["principalType"].as_str().unwrap().to_owned(),
       )
     })
     .collect();
-  assert_eq!(agent_flags.get(&member.id), Some(&false), "{body}");
-  assert_eq!(agent_flags.get(&agent), Some(&true), "{body}");
+  assert_eq!(
+    kinds.get(&member.id).map(String::as_str),
+    Some("user"),
+    "{body}"
+  );
+  assert_eq!(
+    kinds.get(&agent).map(String::as_str),
+    Some("agent"),
+    "{body}"
+  );
 
   // A grant the caller can't see stays not found, RBAC or not.
   let other = person(&router, &root, "other@dopbase.com", "member").await;

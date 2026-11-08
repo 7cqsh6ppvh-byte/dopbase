@@ -304,6 +304,47 @@ async fn expiring_tokens_are_named_only_to_viewers_who_manage_tokens() {
 }
 
 #[tokio::test]
+async fn an_account_missing_its_details_is_reported_and_left_out() {
+  let (_dir, state, router) = test_app().await;
+  let (root, _) = instance(&state, &router).await;
+  let maya = super::grants_access::person(&router, &root, "maya@dopbase.com", "member").await;
+  let bot = super::agents::agent(&router, &maya, "maya-bot").await;
+  let kept = super::agents::agent(&router, &maya, "kept-bot").await;
+  // Only a manual edit or a bug leaves an account without its agent row.
+  sqlx::query("DELETE FROM agents WHERE id = $1")
+    .bind(&bot)
+    .execute(state.db.pool())
+    .await
+    .unwrap();
+
+  let split = check(&status(&router, &root).await, "accounts.split").clone();
+  assert_eq!(split["status"], "crit", "{split}");
+  assert_eq!(split["value"], "1", "{split}");
+  // The lists leave it out instead of failing for everyone.
+  let (status, people) = send(&router, "GET", "/api/v1/users", root.browser(), None).await;
+  assert_eq!(status, 200, "{people}");
+  let (status, agents) = send(&router, "GET", "/api/v1/agents", root.browser(), None).await;
+  assert_eq!(status, 200, "{agents}");
+  let ids: Vec<&str> = agents["data"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .map(|agent| agent["id"].as_str().unwrap())
+    .collect();
+  assert_eq!(ids, [kept.as_str()]);
+  let (status, body) = send(
+    &router,
+    "GET",
+    &format!("/api/v1/agents/{bot}"),
+    root.browser(),
+    None,
+  )
+  .await;
+  assert_eq!(status, 404, "{body}");
+  state.db.close().await;
+}
+
+#[tokio::test]
 async fn one_broken_query_leaves_the_rest_of_the_status() {
   let (_dir, state, router) = test_app().await;
   let (root, _) = instance(&state, &router).await;
@@ -748,9 +789,9 @@ async fn secret_reads_by_ai_agents_are_not_counted_as_people() {
   let (status_code, agent) = send(
     &router,
     "POST",
-    "/api/v1/users",
+    "/api/v1/agents",
     root.browser(),
-    Some(json!({"email":"deploy-bot","role":"ai_agent"})),
+    Some(json!({"name":"deploy-bot"})),
   )
   .await;
   assert_eq!(status_code, 201, "{agent}");
@@ -758,7 +799,7 @@ async fn secret_reads_by_ai_agents_are_not_counted_as_people() {
   let (status_code, body) = super::grants_access::grant(
     &router,
     &root,
-    ("user", agent_id),
+    ("agent", agent_id),
     ("environment", Some(dev.as_str())),
     "read",
   )
@@ -767,7 +808,7 @@ async fn secret_reads_by_ai_agents_are_not_counted_as_people() {
   let (status_code, token) = send(
     &router,
     "POST",
-    &format!("/api/v1/users/{agent_id}/tokens"),
+    &format!("/api/v1/agents/{agent_id}/tokens"),
     root.browser(),
     Some(json!({"name":"default","level":"read"})),
   )

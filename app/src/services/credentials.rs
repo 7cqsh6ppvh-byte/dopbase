@@ -122,9 +122,9 @@ pub async fn resolve(
   let now = Utc::now();
 
   let session: Option<SessionRow> = sqlx::query_as(concat!(
-      "SELECT s.id AS session_id, a.id AS admin_id, a.email, ",
+      "SELECT s.id AS session_id, a.id AS admin_id, u.email, ",
       crate::legacy_role_sql!("a"),
-      " AS role, s.kind, s.csrf_hash, s.created_at, s.idle_expires_at, s.absolute_expires_at, s.recent_auth_at FROM sessions s JOIN users a ON a.id = s.user_id WHERE s.token_hash = $1 AND s.revoked_at IS NULL"
+      " AS role, s.kind, s.csrf_hash, s.created_at, s.idle_expires_at, s.absolute_expires_at, s.recent_auth_at FROM sessions s JOIN users u ON u.id = s.user_id JOIN accounts a ON a.id = u.id WHERE s.token_hash = $1 AND s.revoked_at IS NULL"
     ))
     .bind(&hash)
     .fetch_optional(state.db.pool())
@@ -200,7 +200,7 @@ pub async fn resolve(
   }
 
   let personal: Option<PersonalTokenRow> = sqlx::query_as(
-      "SELECT t.id AS token_id, t.name AS token_name, t.scope, t.project_id, t.environment_id, t.level, a.id AS admin_id, a.email, a.owner_id, t.created_at, t.last_used_at, r.token_scope, r.token_max_level, r.token_max_ttl_days FROM personal_tokens t JOIN users a ON a.id = t.user_id LEFT JOIN roles r ON r.id = a.role_id WHERE t.token_hash = $1 AND t.revoked_at IS NULL AND t.expires_at > $2",
+      "SELECT t.id AS token_id, t.name AS token_name, t.scope, t.project_id, t.environment_id, t.level, a.id AS admin_id, a.label AS email, a.owner_id, t.created_at, t.last_used_at, r.token_scope, r.token_max_level, r.token_max_ttl_days FROM personal_tokens t JOIN account_profiles a ON a.id = t.account_id LEFT JOIN roles r ON r.id = a.role_id WHERE t.token_hash = $1 AND t.revoked_at IS NULL AND t.expires_at > $2",
     )
     .bind(&hash)
     .bind(now.stamp())
@@ -275,7 +275,7 @@ pub async fn resolve(
   // A runner token works only while the person who made it is active.
   // Deleting them deletes it; tokens from 0.1.x name no maker.
   let runner: Option<(String, String, Option<String>)> = sqlx::query_as(
-      "SELECT t.id, t.environment_id, t.last_used_at FROM runner_tokens t LEFT JOIN users c ON c.id = t.created_by WHERE t.token_hash = $1 AND t.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at > $2) AND (t.created_by IS NULL OR c.status = 'active')",
+      "SELECT t.id, t.environment_id, t.last_used_at FROM runner_tokens t LEFT JOIN accounts c ON c.id = t.created_by WHERE t.token_hash = $1 AND t.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at > $2) AND (t.created_by IS NULL OR c.status = 'active')",
     )
     .bind(&hash)
     .bind(now.stamp())

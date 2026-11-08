@@ -31,6 +31,7 @@ const {
   detail,
   group,
   people,
+  agents,
   loadError,
   subtitle,
   memberRows,
@@ -194,6 +195,7 @@ const {
       :open="membersTarget !== null"
       :target="membersTarget"
       :people="people"
+      :agents="agents"
       @close="membersTarget = null"
       @saved="controller.membersAdded" />
 

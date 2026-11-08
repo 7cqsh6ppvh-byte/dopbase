@@ -5,21 +5,23 @@ import {
   enableUser,
   unlinkUserSso,
 } from "~/services/users.api";
-import type { User } from "~/services/users.api";
+import { deleteAgent, disableAgent, enableAgent } from "~/services/agents.api";
 import { ApiError } from "~/services/http.client";
 import { errorMessage } from "~/services/api-errors";
 import { useReauthentication } from "~/composable/reauthentication";
+import { accountName, isAgent, type Account } from "./people";
 
 export type AccountActionKind = "disable" | "enable" | "unlink" | "delete";
 
 export interface AccountAction {
   kind: AccountActionKind;
-  user: User;
+  /** A person, or an AI agent. */
+  account: Account;
 }
 
 /** What each confirmation says, so the dialogs read the same everywhere. */
 function describe(action: AccountAction) {
-  const name = action.user.email;
+  const name = accountName(action.account);
   switch (action.kind) {
     case "disable":
       return {
@@ -42,9 +44,10 @@ function describe(action: AccountAction) {
     case "unlink":
       return {
         title: `Unlink single sign-on for ${name}?`,
-        description: action.user.hasPassword
-          ? "They sign in with their password until they link single sign-on again."
-          : "They have no password, so they can't sign in until single sign-on links again on their next sign-in, or you set them a password.",
+        description:
+          !isAgent(action.account) && action.account.hasPassword
+            ? "They sign in with their password until they link single sign-on again."
+            : "They have no password, so they can't sign in until single sign-on links again on their next sign-in, or you set them a password.",
         confirmLabel: "Unlink",
         tone: "danger" as const,
         confirmWord: undefined,
@@ -64,7 +67,8 @@ function describe(action: AccountAction) {
 /**
  * Disable, turn back on, unlink single sign-on and delete, each behind a
  * confirmation. Shared by the users list, a user's page and AI agents, so
- * the wording and the checks are the same wherever they start.
+ * the wording and the checks are the same wherever they start. Agents go
+ * to their own endpoints; deleting one asks for its name.
  */
 export function useAccountActions(
   done: (action: AccountAction) => void | Promise<void>,
@@ -76,9 +80,9 @@ export function useAccountActions(
 
   const copy = computed(() => (pending.value ? describe(pending.value) : null));
 
-  function ask(kind: AccountActionKind, user: User): void {
+  function ask(kind: AccountActionKind, account: Account): void {
     error.value = null;
-    pending.value = { kind, user };
+    pending.value = { kind, account };
   }
 
   function cancel(): void {
@@ -92,8 +96,14 @@ export function useAccountActions(
     error.value = null;
     try {
       await runWithReauth(async () => {
-        const id = action.user.id;
-        if (action.kind === "disable") await disableUser(id);
+        const id = action.account.id;
+        if (isAgent(action.account)) {
+          if (action.kind === "disable") await disableAgent(id);
+          else if (action.kind === "enable") await enableAgent(id);
+          else if (action.kind === "delete") await deleteAgent(id);
+          // Agents never sign in, so there's no single sign-on to unlink.
+          else throw new Error("AI agents have no single sign-on to unlink.");
+        } else if (action.kind === "disable") await disableUser(id);
         else if (action.kind === "enable") await enableUser(id);
         else if (action.kind === "unlink") await unlinkUserSso(id);
         else await deleteUser(id);

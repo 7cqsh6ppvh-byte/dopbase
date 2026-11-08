@@ -28,16 +28,17 @@ pub enum Relation {
 #[derive(Clone, Debug)]
 pub struct Account {
   pub id: String,
-  pub email: String,
+  /// A person's email or an AI agent's name.
+  pub label: String,
   pub is_root: bool,
-  /// Its role signs in with tokens only.
+  /// An AI agent, stored in `agents`.
   pub agent: bool,
   pub owner_id: Option<String>,
   /// The deepest level its role allows.
   pub ceiling: Level,
 }
 
-/// email, is_root, role_id, agent, owner_id
+/// label, is_root, role_id, agent, owner_id
 type AccountRow = (String, bool, Option<String>, bool, Option<String>);
 
 impl Account {
@@ -46,12 +47,12 @@ impl Account {
     id: &str,
   ) -> Result<Option<Self>, sqlx::Error> {
     let row: Option<AccountRow> = sqlx::query_as(
-      "SELECT u.email, u.is_root, u.role_id, COALESCE(r.sign_in = 'token_only', FALSE), u.owner_id FROM users u LEFT JOIN roles r ON r.id = u.role_id WHERE u.id = $1",
+      "SELECT label, is_root, role_id, kind = 'agent', owner_id FROM account_profiles WHERE id = $1",
     )
     .bind(id)
     .fetch_optional(&mut *conn)
     .await?;
-    let Some((email, is_root, role_id, agent, owner_id)) = row else {
+    let Some((label, is_root, role_id, agent, owner_id)) = row else {
       return Ok(None);
     };
     let ceiling = match role_id {
@@ -62,7 +63,7 @@ impl Account {
     };
     Ok(Some(Self {
       id: id.to_owned(),
-      email,
+      label,
       is_root,
       agent,
       owner_id,

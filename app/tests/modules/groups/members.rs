@@ -403,9 +403,9 @@ async fn joining_a_group_follows_the_rule_for_direct_grants() {
   let (status, agent) = send(
     &router,
     "POST",
-    "/api/v1/users",
+    "/api/v1/agents",
     bob.browser(),
-    Some(json!({"email":"ci-bot","role":"ai_agent"})),
+    Some(json!({"name":"ci-bot"})),
   )
   .await;
   assert_eq!(status, 201, "{agent}");
@@ -468,14 +468,38 @@ async fn joining_a_group_follows_the_rule_for_direct_grants() {
     .await
     .unwrap();
   assert_eq!(members, 0);
-  // Root, who may grant to anyone, can add Bob.
-  let (status, body) = send(
+  // Root, who may grant to anyone, can add Bob and his agent. Each member
+  // says which kind it is, so the Admin UI links it to the right page.
+  for member in [&bob.id, &agent_id] {
+    let (status, body) = send(
+      &router,
+      "PUT",
+      &format!("{path}/{member}"),
+      root.browser(),
+      None,
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+  }
+  let (_, detail) = send(
     &router,
-    "PUT",
-    &format!("{path}/{}", bob.id),
+    "GET",
+    &format!("/api/v1/groups/{group_id}"),
     root.browser(),
     None,
   )
   .await;
-  assert_eq!(status, 200, "{body}");
+  let kinds: Vec<(String, String)> = detail["data"]["members"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .map(|member| {
+      (
+        member["id"].as_str().unwrap().to_owned(),
+        member["kind"].as_str().unwrap().to_owned(),
+      )
+    })
+    .collect();
+  assert!(kinds.contains(&(bob.id.clone(), "user".into())), "{detail}");
+  assert!(kinds.contains(&(agent_id.clone(), "agent".into())), "{detail}");
 }

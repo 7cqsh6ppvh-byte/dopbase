@@ -13,7 +13,6 @@ import {
   maya,
   memberRole,
   reader,
-  reviewBot,
   root,
   settle,
   signInAs,
@@ -52,13 +51,7 @@ const methods = (sso: { name: string } | null): authApi.AuthMethods => ({
 beforeEach(() => {
   freshPinia();
   vi.clearAllMocks();
-  vi.mocked(usersApi.fetchUsers).mockResolvedValue([
-    root,
-    lead,
-    maya,
-    reader,
-    reviewBot,
-  ]);
+  vi.mocked(usersApi.fetchUsers).mockResolvedValue([root, lead, maya, reader]);
   vi.mocked(rolesApi.fetchRoles).mockResolvedValue([
     adminRole,
     memberRole,
@@ -83,7 +76,7 @@ const rowFor = (c: Awaited<ReturnType<typeof mountAs>>, id: string) =>
 
 describe("useUsersController", () => {
   describe("the list", () => {
-    it("lists the people who sign in and leaves AI agents to their own page", async () => {
+    it("lists the people who sign in", async () => {
       const c = await mountAs();
       expect(ids(c.rows.value)).toEqual([
         "usr_root",
@@ -381,7 +374,7 @@ describe("useUsersController", () => {
 
     it("adds people while there's room", async () => {
       const c = await mountWithLimit(5);
-      // lead, maya and reader; root and the AI agent don't count.
+      // lead, maya and reader; root doesn't count.
       expect(c.limit.value).toEqual({ used: 3, max: 5, full: false });
       expect(c.canAdd.value).toBe(true);
     });

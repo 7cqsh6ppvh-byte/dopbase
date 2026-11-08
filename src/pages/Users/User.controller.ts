@@ -1,6 +1,7 @@
 import { computed, ref, watch } from "vue";
 import { useRoute, useRouter, type RouteLocationRaw } from "vue-router";
 import { useQuery, useQueryCache } from "@pinia/colada";
+import { ApiError } from "~/services/http.client";
 import { keys } from "~/queries/keys";
 import type { User } from "~/services/users.api";
 import type { Role } from "~/services/roles.api";
@@ -13,7 +14,8 @@ import { useReauthentication } from "~/composable/reauthentication";
 import { useAuthStore } from "~/stores/auth.store";
 import { groupsQuery, userAccessQuery } from "~/queries/access";
 import { authMethodsQuery } from "~/queries/auth";
-import { loadFailure, onlyWhen, shownData } from "~/queries/helpers";
+import { loadFailure, onlyWhen, readQuery, shownData } from "~/queries/helpers";
+import { agentQuery } from "~/queries/agents";
 import { useInvalidate } from "~/queries/invalidate";
 import { personalTokensQuery } from "~/queries/personal-tokens";
 import { rolesQuery, userQuery } from "~/queries/users";
@@ -28,7 +30,6 @@ import {
   formatRelativeTime,
 } from "~/utils/format";
 import {
-  isAgent,
   roleOf,
   signInMethod,
   SIGN_IN_LABELS,
@@ -142,11 +143,11 @@ export function useUserController() {
 
   /**
    * The account, once it and its access have loaded; root has no access to
-   * load. Agents never show.
+   * load.
    */
   const user = computed<User | null>(() => {
     const current = accountData.value;
-    if (!current || isAgent(current)) return null;
+    if (!current) return null;
     return rootAccount.value || accessData.value ? current : null;
   });
   const access = computed<UserAccess | null>(() =>
@@ -158,19 +159,33 @@ export function useUserController() {
     rootAccount.value ? "overview" : routeTab.value,
   );
 
-  // Agents have their own page, with their tokens. Root's page has no tabs,
-  // so a link to one of them opens the overview.
+  // Root's page has no tabs, so a link to one of them opens the overview.
   watch(
     [accountData, routeTab],
     ([current, tab]) => {
-      if (!current) return;
-      if (isAgent(current)) {
-        void router.replace({
-          name: tab === "tokens" ? "agent-tokens" : "agent",
-          params: { agentId: current.id },
-        });
-      } else if (current.role === "root" && tab !== "overview") {
+      if (current?.role === "root" && tab !== "overview")
         void router.replace({ name: "user", params: { userId: current.id } });
+    },
+    { immediate: true },
+  );
+
+  // Agents have their own page, with their tokens. An id that isn't a
+  // person's may be an agent's, from an old link.
+  watch(
+    () => account.error.value,
+    async (cause) => {
+      if (!(cause instanceof ApiError) || cause.status !== 404) return;
+      const id = userId.value;
+      const tab = routeTab.value;
+      try {
+        const agent = await readQuery(queryCache, agentQuery(id));
+        if (userId.value === id)
+          await router.replace({
+            name: tab === "tokens" ? "agent-tokens" : "agent",
+            params: { agentId: agent.id },
+          });
+      } catch {
+        // Not an agent either, so the error stays.
       }
     },
     { immediate: true },
@@ -202,13 +217,12 @@ export function useUserController() {
   const limit = useUserLimit();
   /**
    * A disabled person can't be turned back on while the people limit is
-   * full; the server refuses too. AI agents don't count toward it.
+   * full; the server refuses too.
    */
   const enableBlocked = computed(
     () =>
       !!user.value &&
       user.value.status === "disabled" &&
-      !isAgent(user.value) &&
       (limit.value?.full ?? false),
   );
 

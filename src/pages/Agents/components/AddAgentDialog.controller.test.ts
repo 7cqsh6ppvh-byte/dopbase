@@ -2,13 +2,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { freshPinia } from "~/tests/pinia";
 import { nextTick, ref } from "vue";
 import { useAddAgentDialog } from "./AddAgentDialog.controller";
-import * as usersApi from "~/services/users.api";
+import * as agentsApi from "~/services/agents.api";
 import type { Role } from "~/services/roles.api";
 import { ApiError } from "~/services/http.client";
 import { mountController } from "~/tests/mount-controller";
 import { agentRole, reviewBot, signInAs } from "~/tests/people";
 
-vi.mock("~/services/users.api");
+vi.mock("~/services/agents.api");
 
 async function openDialog(role: Role | null = agentRole) {
   const open = ref(false);
@@ -24,7 +24,7 @@ beforeEach(() => {
   freshPinia();
   vi.clearAllMocks();
   signInAs(["users.manage"]);
-  vi.mocked(usersApi.createUser).mockResolvedValue(reviewBot);
+  vi.mocked(agentsApi.createAgent).mockResolvedValue(reviewBot);
 });
 
 describe("useAddAgentDialog", () => {
@@ -36,7 +36,7 @@ describe("useAddAgentDialog", () => {
     expect(dialog.nameError.value).toBe(
       "Name the agent after what it does, like review-bot.",
     );
-    expect(usersApi.createUser).not.toHaveBeenCalled();
+    expect(agentsApi.createAgent).not.toHaveBeenCalled();
   });
 
   it("says so when there is no AI agent role you can give", async () => {
@@ -45,23 +45,24 @@ describe("useAddAgentDialog", () => {
 
     expect(await dialog.submit()).toBeNull();
     expect(dialog.error.value).toBe("There's no AI agent role you can give.");
-    expect(usersApi.createUser).not.toHaveBeenCalled();
+    expect(agentsApi.createAgent).not.toHaveBeenCalled();
   });
 
-  it("adds the agent with no password and the agent role", async () => {
+  it("adds the agent with the agent role", async () => {
     const { dialog } = await openDialog();
     dialog.name.value = " review-bot ";
 
     expect(await dialog.submit()).toEqual(reviewBot);
-    expect(usersApi.createUser).toHaveBeenCalledWith("review-bot", "", {
-      roleId: "rol_ai_agent",
-    });
+    expect(agentsApi.createAgent).toHaveBeenCalledWith(
+      "review-bot",
+      "rol_ai_agent",
+    );
     expect(dialog.saving.value).toBe(false);
   });
 
   it("puts a taken name under the name field", async () => {
-    vi.mocked(usersApi.createUser).mockRejectedValue(
-      new ApiError(409, { EMAIL_TAKEN: "That name is taken." }),
+    vi.mocked(agentsApi.createAgent).mockRejectedValue(
+      new ApiError(409, { AGENT_NAME_TAKEN: "That name is taken." }),
     );
     const { dialog } = await openDialog();
     dialog.name.value = "review-bot";
@@ -72,8 +73,10 @@ describe("useAddAgentDialog", () => {
   });
 
   it("puts an invalid name under the name field", async () => {
-    vi.mocked(usersApi.createUser).mockRejectedValue(
-      new ApiError(422, { EMAIL_INVALID: "Use letters, numbers and hyphens." }),
+    vi.mocked(agentsApi.createAgent).mockRejectedValue(
+      new ApiError(422, {
+        AGENT_NAME_INVALID: "Use letters, numbers and hyphens.",
+      }),
     );
     const { dialog } = await openDialog();
     dialog.name.value = "review bot";
@@ -84,7 +87,7 @@ describe("useAddAgentDialog", () => {
   });
 
   it("shows any other failure for the whole form", async () => {
-    vi.mocked(usersApi.createUser).mockRejectedValue(
+    vi.mocked(agentsApi.createAgent).mockRejectedValue(
       new ApiError(403, { ROLE_NOT_ASSIGNABLE: "You can't give that role." }),
     );
     const { dialog } = await openDialog();

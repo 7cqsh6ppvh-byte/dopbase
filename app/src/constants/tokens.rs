@@ -1,4 +1,7 @@
 pub const ADMIN_ID_PREFIX: &str = "usr_";
+/// AI agents made in 0.2.0 and later. Agents restored from 0.1.x keep their
+/// `usr_` id, so their tokens and audit history still line up.
+pub const AGENT_ID_PREFIX: &str = "agt_";
 pub const ADMIN_SESSION_PREFIX: &str = "dbc_";
 /// Tokens of the former service accounts. They still work as personal
 /// tokens of the AI agent accounts that replaced them.

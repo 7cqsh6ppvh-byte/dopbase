@@ -99,7 +99,7 @@ async fn build_instance_state(
   setup_enabled: bool,
 ) -> Result<AppState> {
   let (db, crypto) = prepare_instance(&config).await?;
-  let admin_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users")
+  let admin_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM accounts")
     .fetch_one(db.pool())
     .await?;
   // The presets are compiled in; a broken file fails here, not at the first

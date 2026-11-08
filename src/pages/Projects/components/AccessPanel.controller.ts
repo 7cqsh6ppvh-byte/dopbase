@@ -5,7 +5,11 @@ import { removeGrant } from "~/services/access.api";
 import type { Grant, ProjectAccess } from "~/services/access.api";
 import { errorMessage } from "~/services/api-errors";
 import { useReauthentication } from "~/composable/reauthentication";
-import { projectAccessQuery, userAccessQuery } from "~/queries/access";
+import {
+  agentAccessQuery,
+  projectAccessQuery,
+  userAccessQuery,
+} from "~/queries/access";
 import { loadFailure, onlyWhen, readQuery } from "~/queries/helpers";
 import { useInvalidate } from "~/queries/invalidate";
 import { useAuthStore } from "~/stores/auth.store";
@@ -97,7 +101,8 @@ export function useAccessPanelController() {
           grant,
           isGroup: grant.principalType === "group",
           // Without RBAC only AI agents' access changes.
-          editable: canManage.value && (rbac.value || grant.principalAgent),
+          editable:
+            canManage.value && (rbac.value || grant.principalType === "agent"),
           where:
             grant.scopeType === "project"
               ? "Whole project"
@@ -129,10 +134,15 @@ export function useAccessPanelController() {
       id: grant.principalId,
       label: grant.principalLabel,
     };
-    if (grant.principalType === "user") {
+    if (grant.principalType !== "group") {
       try {
         principal.maxLevel = (
-          await readQuery(cache, userAccessQuery(grant.principalId))
+          await readQuery(
+            cache,
+            grant.principalType === "agent"
+              ? agentAccessQuery(grant.principalId)
+              : userAccessQuery(grant.principalId),
+          )
         ).maxLevel;
       } catch {
         // Not allowed to see their role; the server enforces it on save.

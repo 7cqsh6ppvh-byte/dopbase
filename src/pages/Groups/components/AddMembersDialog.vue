@@ -12,12 +12,14 @@ import {
   DbSearchField,
 } from "~/components/ui";
 import type { User } from "~/services/users.api";
+import type { Agent } from "~/services/agents.api";
 
 /** AddMembersDialog — add one or more accounts to a group. */
 const props = defineProps<{
   open: boolean;
   target: MembersTarget | null;
   people: User[];
+  agents: Agent[];
 }>();
 
 const emit = defineEmits<{ close: []; saved: [] }>();
@@ -26,6 +28,7 @@ const dialog = useAddMembersDialog(
   toRef(props, "open"),
   toRef(props, "target"),
   toRef(props, "people"),
+  toRef(props, "agents"),
 );
 const { filter, selected, candidates, visible, saving, error, submitLabel } =
   dialog;
@@ -46,7 +49,7 @@ async function save(): Promise<void> {
         Everyone who can join is already in this group.
       </p>
       <template v-else>
-        <DbSearchField v-model="filter" placeholder="Filter by email" />
+        <DbSearchField v-model="filter" placeholder="Filter by email or name" />
         <ul
           class="max-h-80 divide-y divide-line-soft overflow-y-auto rounded-card border border-line">
           <li
@@ -55,10 +58,10 @@ async function save(): Promise<void> {
             class="flex h-11 items-center gap-3 px-3">
             <DbCheckbox
               :model-value="selected.has(person.id)"
-              :label="person.email"
+              :label="person.label"
               @update:model-value="dialog.toggle(person.id, $event)" />
             <span class="ml-auto text-xs text-ink-muted">
-              {{ person.roleName ?? person.role }}
+              {{ person.role }}
             </span>
           </li>
           <li

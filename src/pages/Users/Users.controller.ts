@@ -9,7 +9,7 @@ import { loadFailure, shownData } from "~/queries/helpers";
 import { useInvalidate } from "~/queries/invalidate";
 import { rolesQuery, usersQuery } from "~/queries/users";
 import { formatRelativeTime } from "~/utils/format";
-import { isAgent, roleOf, signInMethod, type SignInMethod } from "./people";
+import { roleOf, signInMethod, type SignInMethod } from "./people";
 import { useUserLimit } from "./user-limit";
 import { useAccountActions, type AccountActionKind } from "./account-actions";
 
@@ -57,11 +57,9 @@ export function useUsersController() {
   const loadError = loadFailure(accountList, "Could not load users.", {
     withData: true,
   });
-  const users = computed<User[] | null>(() => {
-    if (accounts.value)
-      return accounts.value.filter((account) => !isAgent(account));
-    return loadError.value ? [] : null;
-  });
+  const users = computed<User[] | null>(
+    () => accounts.value ?? (loadError.value ? [] : null),
+  );
   const roles = computed<Role[]>(() => roleList.data.value ?? []);
   const ssoEnabled = computed(() => methods.data.value?.sso != null);
 

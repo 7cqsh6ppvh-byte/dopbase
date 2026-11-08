@@ -307,16 +307,33 @@ async fn insert_account(
   role_id: Option<&str>,
   is_root: bool,
 ) {
+  // An agent role makes an AI agent, owned by the first person added.
+  let agent = role_id == Some("rol_ai_agent");
   sqlx::query(
-    "INSERT INTO users(id,email,role_id,is_root,created_at,updated_at) VALUES($1,$2,$3,$4,'t','t')",
+    "INSERT INTO accounts(id,kind,role_id,is_root,created_at,updated_at) VALUES($1,$2,$3,$4,'t','t')",
   )
   .bind(id)
-  .bind(format!("{id}@dopbase.com"))
+  .bind(if agent { "agent" } else { "user" })
   .bind(role_id)
   .bind(is_root)
   .execute(db.pool())
   .await
   .unwrap();
+  if agent {
+    sqlx::query("INSERT INTO agents(id,name,owner_id) VALUES($1,$2,(SELECT id FROM users ORDER BY rowid LIMIT 1))")
+      .bind(id)
+      .bind(id)
+      .execute(db.pool())
+      .await
+      .unwrap();
+  } else {
+    sqlx::query("INSERT INTO users(id,email) VALUES($1,$2)")
+      .bind(id)
+      .bind(format!("{id}@dopbase.com"))
+      .execute(db.pool())
+      .await
+      .unwrap();
+  }
 }
 
 #[tokio::test]
@@ -387,7 +404,7 @@ async fn loads_access_from_the_built_in_roles() {
       .is_err()
   );
   assert!(
-    sqlx::query("INSERT INTO users(id,email,role_id,created_at,updated_at) VALUES('usr_orphan','orphan@dopbase.com','rol_missing','t','t')")
+    sqlx::query("INSERT INTO accounts(id,kind,role_id,created_at,updated_at) VALUES('usr_orphan','user','rol_missing','t','t')")
       .execute(&mut *conn)
       .await
       .is_err()
@@ -403,7 +420,7 @@ async fn loads_access_from_the_built_in_roles() {
     .unwrap()
     .is_none()
   );
-  sqlx::query("UPDATE users SET status='disabled' WHERE id='usr_admin'")
+  sqlx::query("UPDATE accounts SET status='disabled' WHERE id='usr_admin'")
     .execute(&mut *conn)
     .await
     .unwrap();
@@ -428,9 +445,9 @@ async fn resolves_direct_and_group_grants_on_an_environment() {
     "INSERT INTO environments(id,project_id,name,created_at,updated_at) VALUES('env_dev','prj_pay','dev','t','t')",
     "INSERT INTO environments(id,project_id,name,protected,created_at,updated_at) VALUES('env_prod','prj_pay','prod',1,'t','t')",
     "INSERT INTO groups(id,name,created_at,updated_at) VALUES('grp_backend','Backend','t','t')",
-    "INSERT INTO group_members(group_id,user_id,created_at) VALUES('grp_backend','usr_member','t')",
+    "INSERT INTO group_members(group_id,account_id,created_at) VALUES('grp_backend','usr_member','t')",
     "INSERT INTO grants(id,group_id,scope,project_id,level,created_at,updated_at) VALUES('grt_1','grp_backend','project','prj_pay','write','t','t')",
-    "INSERT INTO grants(id,user_id,scope,project_id,level,created_at,updated_at) VALUES('grt_2','usr_member','project','prj_pay','metadata','t','t')",
+    "INSERT INTO grants(id,account_id,scope,project_id,level,created_at,updated_at) VALUES('grt_2','usr_member','project','prj_pay','metadata','t','t')",
   ] {
     sqlx::query(statement).execute(db.pool()).await.unwrap();
   }
@@ -488,8 +505,8 @@ async fn grants_disappear_with_what_they_name() {
     "INSERT INTO environments(id,project_id,name,created_at,updated_at) VALUES('env_dev','prj_pay','dev','t','t')",
     "INSERT INTO groups(id,name,created_at,updated_at) VALUES('grp_backend','Backend','t','t')",
     "INSERT INTO grants(id,group_id,scope,level,created_at,updated_at) VALUES('grt_1','grp_backend','all','read','t','t')",
-    "INSERT INTO grants(id,user_id,scope,project_id,environment_id,level,created_at,updated_at) VALUES('grt_2','usr_member','environment','prj_pay','env_dev','write','t','t')",
-    "INSERT INTO grants(id,user_id,scope,project_id,level,created_at,updated_at) VALUES('grt_3','usr_member','project','prj_pay','read','t','t')",
+    "INSERT INTO grants(id,account_id,scope,project_id,environment_id,level,created_at,updated_at) VALUES('grt_2','usr_member','environment','prj_pay','env_dev','write','t','t')",
+    "INSERT INTO grants(id,account_id,scope,project_id,level,created_at,updated_at) VALUES('grt_3','usr_member','project','prj_pay','read','t','t')",
   ] {
     sqlx::query(statement).execute(db.pool()).await.unwrap();
   }
@@ -530,18 +547,18 @@ async fn rejects_grants_the_schema_does_not_allow() {
   }
   for statement in [
     // project_manager stops above the environment.
-    "INSERT INTO grants(id,user_id,scope,project_id,environment_id,level,created_at,updated_at) VALUES('grt_a','usr_x','environment','prj_pay','env_dev','project_manager','t','t')",
+    "INSERT INTO grants(id,account_id,scope,project_id,environment_id,level,created_at,updated_at) VALUES('grt_a','usr_x','environment','prj_pay','env_dev','project_manager','t','t')",
     // none only excludes an environment.
-    "INSERT INTO grants(id,user_id,scope,project_id,level,created_at,updated_at) VALUES('grt_b','usr_x','project','prj_pay','none','t','t')",
+    "INSERT INTO grants(id,account_id,scope,project_id,level,created_at,updated_at) VALUES('grt_b','usr_x','project','prj_pay','none','t','t')",
     // all-projects grants name no project.
-    "INSERT INTO grants(id,user_id,scope,project_id,level,created_at,updated_at) VALUES('grt_c','usr_x','all','prj_pay','read','t','t')",
+    "INSERT INTO grants(id,account_id,scope,project_id,level,created_at,updated_at) VALUES('grt_c','usr_x','all','prj_pay','read','t','t')",
     // A grant names exactly one principal.
-    "INSERT INTO grants(id,user_id,group_id,scope,level,created_at,updated_at) VALUES('grt_d','usr_x','grp_backend','all','read','t','t')",
+    "INSERT INTO grants(id,account_id,group_id,scope,level,created_at,updated_at) VALUES('grt_d','usr_x','grp_backend','all','read','t','t')",
     "INSERT INTO grants(id,scope,level,created_at,updated_at) VALUES('grt_e','all','read','t','t')",
     // An environment stays inside its own project.
-    "INSERT INTO grants(id,user_id,scope,project_id,environment_id,level,created_at,updated_at) VALUES('grt_f','usr_x','environment','prj_web','env_dev','read','t','t')",
+    "INSERT INTO grants(id,account_id,scope,project_id,environment_id,level,created_at,updated_at) VALUES('grt_f','usr_x','environment','prj_web','env_dev','read','t','t')",
     // A principal that doesn't exist.
-    "INSERT INTO grants(id,user_id,scope,level,created_at,updated_at) VALUES('grt_g','usr_nobody','all','read','t','t')",
+    "INSERT INTO grants(id,account_id,scope,level,created_at,updated_at) VALUES('grt_g','usr_nobody','all','read','t','t')",
   ] {
     assert!(
       sqlx::query(statement).execute(db.pool()).await.is_err(),

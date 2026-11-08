@@ -2,7 +2,7 @@ use super::model::PersonalTokenResponse;
 use crate::{modules::grants::model::ScopeType, services::authx::Level};
 use sqlx::{SqliteConnection, SqlitePool};
 
-const SELECT: &str = "SELECT t.id, t.user_id, t.name, t.scope, t.project_id, t.environment_id, \
+const SELECT: &str = "SELECT t.id, t.account_id AS user_id, t.name, t.scope, t.project_id, t.environment_id, \
   COALESCE(p.name || '/' || e.name, p.name, '') AS scope_label, \
   t.level, t.created_by, t.created_at, t.expires_at, t.last_used_at, t.revoked_at \
   FROM personal_tokens t \
@@ -51,7 +51,7 @@ pub async fn list(
   user_id: &str,
 ) -> Result<Vec<PersonalTokenResponse>, sqlx::Error> {
   let rows: Vec<TokenRow> = sqlx::query_as(&format!(
-    "{SELECT} WHERE t.user_id = $1 ORDER BY t.created_at DESC"
+    "{SELECT} WHERE t.account_id = $1 ORDER BY t.created_at DESC"
   ))
   .bind(user_id)
   .fetch_all(pool)
@@ -65,7 +65,7 @@ pub async fn find(
   id: &str,
 ) -> Result<Option<PersonalTokenResponse>, sqlx::Error> {
   let row: Option<TokenRow> =
-    sqlx::query_as(&format!("{SELECT} WHERE t.user_id = $1 AND t.id = $2"))
+    sqlx::query_as(&format!("{SELECT} WHERE t.account_id = $1 AND t.id = $2"))
       .bind(user_id)
       .bind(id)
       .fetch_optional(conn)
@@ -98,7 +98,7 @@ pub async fn insert(
     ScopeType::Environment => (None, Some(token.scope_id)),
     ScopeType::All | ScopeType::Audit => (None, None),
   };
-  sqlx::query("INSERT INTO personal_tokens(id, user_id, name, token_hash, scope, project_id, environment_id, level, created_by, created_at, expires_at) VALUES($1, $2, $3, $4, $5, COALESCE($6, (SELECT project_id FROM environments WHERE id = $7)), $7, $8, $9, $10, $11)")
+  sqlx::query("INSERT INTO personal_tokens(id, account_id, name, token_hash, scope, project_id, environment_id, level, created_by, created_at, expires_at) VALUES($1, $2, $3, $4, $5, COALESCE($6, (SELECT project_id FROM environments WHERE id = $7)), $7, $8, $9, $10, $11)")
     .bind(token.id)
     .bind(token.user_id)
     .bind(token.name)
@@ -123,7 +123,7 @@ pub async fn revoke(
   now: &str,
 ) -> Result<bool, sqlx::Error> {
   Ok(
-    sqlx::query("UPDATE personal_tokens SET revoked_at = $1 WHERE user_id = $2 AND id = $3 AND revoked_at IS NULL")
+    sqlx::query("UPDATE personal_tokens SET revoked_at = $1 WHERE account_id = $2 AND id = $3 AND revoked_at IS NULL")
       .bind(now)
       .bind(user_id)
       .bind(id)
@@ -142,13 +142,13 @@ pub async fn revoke_all(
   now: &str,
 ) -> Result<Vec<(String, String)>, sqlx::Error> {
   let tokens: Vec<(String, String)> = sqlx::query_as(
-    "SELECT id, name FROM personal_tokens WHERE user_id = $1 AND revoked_at IS NULL ORDER BY created_at",
+    "SELECT id, name FROM personal_tokens WHERE account_id = $1 AND revoked_at IS NULL ORDER BY created_at",
   )
   .bind(user_id)
   .fetch_all(&mut *conn)
   .await?;
   sqlx::query(
-    "UPDATE personal_tokens SET revoked_at = $1 WHERE user_id = $2 AND revoked_at IS NULL",
+    "UPDATE personal_tokens SET revoked_at = $1 WHERE account_id = $2 AND revoked_at IS NULL",
   )
   .bind(now)
   .bind(user_id)
@@ -165,7 +165,7 @@ pub async fn live_except(
   except: &str,
   now: &str,
 ) -> Result<Vec<(String, String)>, sqlx::Error> {
-  sqlx::query_as("SELECT id, name FROM personal_tokens WHERE user_id = $1 AND id <> $2 AND revoked_at IS NULL AND expires_at > $3 ORDER BY created_at")
+  sqlx::query_as("SELECT id, name FROM personal_tokens WHERE account_id = $1 AND id <> $2 AND revoked_at IS NULL AND expires_at > $3 ORDER BY created_at")
     .bind(user_id)
     .bind(except)
     .bind(now)
@@ -178,8 +178,9 @@ pub async fn live_except(
 pub struct Holder {
   pub email: String,
   pub is_root: bool,
+  /// `user` for a person, `agent` for an AI agent.
+  pub kind: String,
   pub owner_id: Option<String>,
-  pub sign_in: Option<String>,
   pub token_scope: Option<String>,
   pub token_max_level: Option<String>,
   pub token_default_ttl_days: Option<i64>,
@@ -190,7 +191,7 @@ pub async fn holder(
   pool: &SqlitePool,
   user_id: &str,
 ) -> Result<Option<Holder>, sqlx::Error> {
-  sqlx::query_as("SELECT a.email, a.is_root, a.owner_id, r.sign_in, r.token_scope, r.token_max_level, r.token_default_ttl_days, r.token_max_ttl_days FROM users a LEFT JOIN roles r ON r.id = a.role_id WHERE a.id = $1")
+  sqlx::query_as("SELECT a.label AS email, a.is_root, a.kind, a.owner_id, r.token_scope, r.token_max_level, r.token_default_ttl_days, r.token_max_ttl_days FROM account_profiles a LEFT JOIN roles r ON r.id = a.role_id WHERE a.id = $1")
     .bind(user_id)
     .fetch_optional(pool)
     .await

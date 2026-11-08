@@ -142,6 +142,11 @@ pub(crate) fn coded_message<'a>(
     .find_map(|line| line.strip_prefix(code)?.strip_prefix(": "))
 }
 
+/// The HTTP status the server answered with, when `error` is its answer.
+pub(crate) fn response_status(error: &anyhow::Error) -> Option<reqwest::StatusCode> {
+  Some(error.downcast_ref::<ResponseError>()?.status)
+}
+
 #[doc(hidden)]
 pub fn is_conflict_error(error: &anyhow::Error) -> bool {
   error

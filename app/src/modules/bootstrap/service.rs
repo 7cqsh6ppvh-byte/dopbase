@@ -48,7 +48,7 @@ pub(crate) async fn create_root(
   credentials: &RootCredentials,
   now: &chrono::DateTime<Utc>,
 ) -> Result<String, HttpError> {
-  let admin_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users")
+  let admin_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM accounts")
     .fetch_one(&mut *tx)
     .await?;
   if admin_count > 0 {
@@ -225,7 +225,7 @@ pub async fn restore_bootstrap(
   }
 
   // Verify server is uninitialized
-  let admin_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users")
+  let admin_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM accounts")
     .fetch_one(state.db.pool())
     .await
     .map_err(|_| HttpError::internal())?;

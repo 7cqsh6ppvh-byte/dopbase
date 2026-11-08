@@ -58,6 +58,10 @@ expired, or was set to expire more than a year out, now expires 365 days
 after the restore. A secret whose two stored copies disagreed keeps the value
 0.1.x was serving.
 
+AI agents move out of the people list. Each keeps its id, name, owner, access
+and tokens, and shows up under **AI agents** and at `/api/v1/agents`. An agent
+whose owner was deleted now belongs to root.
+
 Audit records written before 0.1.x had a tamper-evident chain can't be sealed
 after the fact, so restore saves them as JSON lines in the audit archive folder
 instead. Every chained record comes across unchanged, and the chain still

@@ -414,7 +414,7 @@ async fn access_of(
   active_only: bool,
 ) -> Result<Option<Access>, sqlx::Error> {
   let row: Option<(i64, Option<String>)> = sqlx::query_as(
-    "SELECT is_root, role_id FROM users WHERE id = $1 AND (status = 'active' OR NOT $2)",
+    "SELECT is_root, role_id FROM accounts WHERE id = $1 AND (status = 'active' OR NOT $2)",
   )
   .bind(admin_id)
   .bind(active_only)
@@ -564,7 +564,7 @@ pub async fn grants_for(
   admin_id: &str,
 ) -> Result<Vec<Grant>, sqlx::Error> {
   let rows: Vec<(String, Option<String>, Option<String>, String)> = sqlx::query_as(
-    "SELECT scope, project_id, environment_id, level FROM grants WHERE user_id = $1 OR group_id IN (SELECT group_id FROM group_members WHERE user_id = $1)",
+    "SELECT scope, project_id, environment_id, level FROM grants WHERE account_id = $1 OR group_id IN (SELECT group_id FROM group_members WHERE account_id = $1)",
   )
   .bind(admin_id)
   .fetch_all(&mut *conn)

@@ -7,6 +7,7 @@ import {
 } from "./Groups.controller";
 import * as accessApi from "~/services/access.api";
 import * as usersApi from "~/services/users.api";
+import * as agentsApi from "~/services/agents.api";
 import { ApiError } from "~/services/http.client";
 import { mountController } from "~/tests/mount-controller";
 import {
@@ -16,6 +17,7 @@ import {
   lead,
   maya,
   reader,
+  reviewBot,
   root,
   settle,
   signInAs,
@@ -30,6 +32,7 @@ vi.mock("~/services/access.api", async (original) => ({
   deleteGroup: vi.fn(),
 }));
 vi.mock("~/services/users.api");
+vi.mock("~/services/agents.api");
 
 const backend = groupSummaryFixture({
   members: [
@@ -55,6 +58,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(accessApi.fetchGroups).mockResolvedValue([backend, contractors]);
   vi.mocked(usersApi.fetchUsers).mockResolvedValue([root, lead, maya, reader]);
+  vi.mocked(agentsApi.fetchAgents).mockResolvedValue([reviewBot]);
 });
 
 describe("group rows", () => {
@@ -95,8 +99,8 @@ describe("group rows", () => {
 });
 
 describe("useGroupsController", () => {
-  it("loads groups and the people who could join them", async () => {
-    signInAs(["users.view", "groups.manage"]);
+  it("loads groups and the people and agents who could join them", async () => {
+    signInAs(["users.view", "agents.view_all", "groups.manage"]);
     const { controller } = mountController(useGroupsController);
     await controller.load();
     expect(controller.rows.value.map((row) => row.group.name)).toEqual([
@@ -104,7 +108,17 @@ describe("useGroupsController", () => {
       "Contractors",
     ]);
     expect(controller.people.value).toHaveLength(4);
+    expect(controller.agents.value).toEqual([reviewBot]);
     expect(controller.canManage.value).toBe(true);
+  });
+
+  it("doesn't ask for AI agents with users.view alone, which shows none", async () => {
+    signInAs(["users.view", "groups.manage"]);
+    const { controller } = mountController(useGroupsController);
+    await controller.load();
+    expect(usersApi.fetchUsers).toHaveBeenCalled();
+    expect(agentsApi.fetchAgents).not.toHaveBeenCalled();
+    expect(controller.agents.value).toEqual([]);
   });
 
   it("doesn't ask for people without users.view", async () => {
@@ -112,6 +126,7 @@ describe("useGroupsController", () => {
     const { controller } = mountController(useGroupsController);
     await controller.load();
     expect(usersApi.fetchUsers).not.toHaveBeenCalled();
+    expect(agentsApi.fetchAgents).not.toHaveBeenCalled();
     expect(controller.people.value).toEqual([]);
   });
 

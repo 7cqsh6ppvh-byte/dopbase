@@ -79,7 +79,7 @@ pub async fn linked_count(
 /// Root always has one, and AI agents never sign in.
 pub async fn passwordless_count(pool: &SqlitePool) -> Result<i64, sqlx::Error> {
   sqlx::query_scalar(
-    "SELECT COUNT(*) FROM users a JOIN roles r ON r.id = a.role_id WHERE a.password_hash IS NULL AND a.is_root = 0 AND r.sign_in = 'interactive'",
+    "SELECT COUNT(*) FROM users u JOIN accounts a ON a.id = u.id JOIN roles r ON r.id = a.role_id WHERE u.password_hash IS NULL AND a.is_root = 0 AND r.sign_in = 'interactive'",
   )
   .fetch_one(pool)
   .await
@@ -226,7 +226,7 @@ pub async fn revoke_non_root_sessions(
   now: &str,
 ) -> Result<u64, sqlx::Error> {
   Ok(
-    sqlx::query("UPDATE sessions SET revoked_at=$1 WHERE revoked_at IS NULL AND user_id IN (SELECT id FROM users WHERE is_root=0)")
+    sqlx::query("UPDATE sessions SET revoked_at=$1 WHERE revoked_at IS NULL AND user_id IN (SELECT id FROM accounts WHERE is_root=0)")
       .bind(now)
       .execute(conn)
       .await?
@@ -293,7 +293,7 @@ pub async fn linked_account(
     concat!(
       "SELECT a.id, ",
       crate::legacy_role_sql!("a"),
-      " FROM user_identities i JOIN users a ON a.id = i.user_id WHERE i.issuer = $1 AND i.subject = $2"
+      " FROM user_identities i JOIN accounts a ON a.id = i.user_id WHERE i.issuer = $1 AND i.subject = $2"
     ),
   )
   .bind(issuer)
@@ -509,8 +509,8 @@ pub async fn account(
 ) -> Result<Option<(String, String)>, sqlx::Error> {
   sqlx::query_as(concat!(
     "SELECT u.email, ",
-    crate::legacy_role_sql!("u"),
-    " FROM users u WHERE u.id = $1"
+    crate::legacy_role_sql!("a"),
+    " FROM users u JOIN accounts a ON a.id = u.id WHERE u.id = $1"
   ))
   .bind(admin_id)
   .fetch_optional(conn)
@@ -524,8 +524,8 @@ pub async fn account_by_email(
 ) -> Result<Option<(String, String)>, sqlx::Error> {
   sqlx::query_as(concat!(
     "SELECT u.id, ",
-    crate::legacy_role_sql!("u"),
-    " FROM users u WHERE lower(u.email) = lower($1)"
+    crate::legacy_role_sql!("a"),
+    " FROM users u JOIN accounts a ON a.id = u.id WHERE lower(u.email) = lower($1)"
   ))
   .bind(email)
   .fetch_optional(conn)
@@ -551,9 +551,9 @@ pub async fn live_session_account(
 ) -> Result<Option<(String, String)>, sqlx::Error> {
   sqlx::query_as(
     concat!(
-      "SELECT a.email, ",
+      "SELECT u.email, ",
       crate::legacy_role_sql!("a"),
-      " FROM sessions s JOIN users a ON a.id = s.user_id WHERE s.id = $1 AND s.user_id = $2 AND s.revoked_at IS NULL AND s.idle_expires_at > $3"
+      " FROM sessions s JOIN users u ON u.id = s.user_id JOIN accounts a ON a.id = u.id WHERE s.id = $1 AND s.user_id = $2 AND s.revoked_at IS NULL AND s.idle_expires_at > $3"
     ),
   )
   .bind(session_id)

@@ -213,7 +213,7 @@ async fn a_cli_login_approved_before_disabling_issues_no_session() {
   assert_eq!(status, 200);
   let member = super::grants_access::sign_in(&router, "member@dopbase.com").await;
   let device_code = approved_cli_login(&router, &member).await;
-  sqlx::query("UPDATE users SET status = 'disabled' WHERE id = ?")
+  sqlx::query("UPDATE accounts SET status = 'disabled' WHERE id = ?")
     .bind(&member.id)
     .execute(state.db.pool())
     .await
@@ -567,9 +567,9 @@ async fn without_rbac_people_stay_as_they_are_but_can_be_offboarded() {
   let (status, body) = send(
     &off,
     "POST",
-    "/api/v1/users",
+    "/api/v1/agents",
     admin.browser(),
-    Some(json!({"email":"deploy-bot","role":"ai_agent"})),
+    Some(json!({"name":"deploy-bot"})),
   )
   .await;
   assert_eq!(status, 201, "{body}");

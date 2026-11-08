@@ -90,7 +90,7 @@ const usage = computed(() =>
 
       <template v-else>
         <PageHeader
-          :title="agent.email"
+          :title="agent.name"
           :subtitle="subtitle"
           :parent="{ label: 'AI agents', to: { name: 'agents' } }">
           <template #actions>

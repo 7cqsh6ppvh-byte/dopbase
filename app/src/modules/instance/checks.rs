@@ -85,6 +85,12 @@ pub async fn run(
     audit_retention(state, now).await,
     now,
   ));
+  // Shown only when something is wrong; a healthy instance never has it.
+  match accounts_in_step(pool, now).await {
+    Ok(Some(check)) => checks.push(check),
+    Ok(None) => {}
+    Err(error) => checks.push(failed("accounts.split", "accounts", &error, now)),
+  }
   if let Some(max) = state.config.features.user_limit() {
     checks.push(settle(
       "users.limit",
@@ -528,8 +534,8 @@ async fn tokens_expiring(
        FROM runner_tokens t JOIN environments e ON e.id = t.environment_id
       WHERE t.revoked_at IS NULL AND t.expires_at > $1 AND t.expires_at <= $2
      UNION ALL
-     SELECT t.name || ' · ' || a.email, t.expires_at, 'personal', NULL
-       FROM personal_tokens t JOIN users a ON a.id = t.user_id
+     SELECT t.name || ' · ' || a.label, t.expires_at, 'personal', NULL
+       FROM personal_tokens t JOIN account_profiles a ON a.id = t.account_id
       WHERE t.revoked_at IS NULL AND t.expires_at > $3 AND t.expires_at <= $4
      ORDER BY 2",
   )
@@ -641,6 +647,40 @@ async fn audit_retention(
     )
     .value(format!("{days} {}", plural(days as i64, "day", "days"))),
   })
+}
+
+/// Accounts the schema can't fully check by itself: one with no `users`
+/// or `agents` row, or whose role doesn't fit its kind (an agent's role
+/// signs in with tokens only, a person's doesn't). The server always writes
+/// these in step, so any hit means a manual edit or a bug.
+async fn accounts_in_step(
+  pool: &SqlitePool,
+  now: DateTime<Utc>,
+) -> Result<Option<Check>> {
+  let broken: i64 = sqlx::query_scalar(
+    "SELECT COUNT(*) FROM accounts a LEFT JOIN roles r ON r.id = a.role_id
+      WHERE (a.kind = 'user' AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = a.id))
+         OR (a.kind = 'agent' AND NOT EXISTS (SELECT 1 FROM agents g WHERE g.id = a.id))
+         OR (a.is_root = 0 AND (COALESCE(r.sign_in, '') = 'token_only') <> (a.kind = 'agent'))",
+  )
+  .fetch_one(pool)
+  .await?;
+  if broken == 0 {
+    return Ok(None);
+  }
+  let accounts = plural(broken, "account is", "accounts are");
+  Ok(Some(
+    check(
+      "accounts.split",
+      CheckStatus::Crit,
+      "Accounts out of step",
+      format!(
+        "{broken} {accounts} missing their person or AI agent details, or hold a role that doesn't fit. They may not sign in or use tokens as expected. Restore a recent backup, or contact support with the server log."
+      ),
+      now,
+    )
+    .value(broken.to_string()),
+  ))
 }
 
 /// How full the user limit is. A full limit warns, because nobody can be
@@ -853,15 +893,14 @@ pub async fn activity(
       .fetch_all(pool)
       .await?,
   );
-  // AI agents read through personal tokens like people can, so their role
-  // tells them apart.
+  // AI agents read through personal tokens like people can, so their
+  // account's kind tells them apart.
   let readers: Vec<(String, i64)> = sqlx::query_as(&format!(
     "SELECT CASE WHEN e.actor_type = 'runner' THEN 'runner'
-                 WHEN r.sign_in = 'token_only' THEN 'agent'
+                 WHEN a.kind = 'agent' THEN 'agent'
                  ELSE 'person' END,
             COUNT(DISTINCT e.actor_id) FROM audit_events e
-       LEFT JOIN users a ON a.id = e.actor_id
-       LEFT JOIN roles r ON r.id = a.role_id
+       LEFT JOIN accounts a ON a.id = e.actor_id
       WHERE e.action IN ({}) AND e.created_at >= $1 GROUP BY 1",
     Action::sql_list(Action::hands_out_secret_values)
   ))

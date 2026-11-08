@@ -1,10 +1,12 @@
 import { computed, ref, watch } from "vue";
 import { useRoute, useRouter, type RouteLocationRaw } from "vue-router";
-import { useQuery } from "@pinia/colada";
+import { useQuery, useQueryCache } from "@pinia/colada";
 import type { User } from "~/services/users.api";
+import type { Agent } from "~/services/agents.api";
 import type { Role } from "~/services/roles.api";
 import type { UserAccess } from "~/services/access.api";
-import { revokePersonalToken } from "~/services/personal-tokens.api";
+import { revokeAgentToken } from "~/services/agents.api";
+import { ApiError } from "~/services/http.client";
 import type {
   CreatedPersonalToken,
   PersonalToken,
@@ -12,13 +14,14 @@ import type {
 import { errorMessage } from "~/services/api-errors";
 import { useReauthentication } from "~/composable/reauthentication";
 import { useAuthStore } from "~/stores/auth.store";
-import { userAccessQuery } from "~/queries/access";
-import { loadFailure, onlyWhen, shownData } from "~/queries/helpers";
+import { agentAccessQuery } from "~/queries/access";
+import { agentQuery } from "~/queries/agents";
+import { loadFailure, onlyWhen, readQuery, shownData } from "~/queries/helpers";
 import { useInvalidate } from "~/queries/invalidate";
-import { personalTokensQuery } from "~/queries/personal-tokens";
+import { agentTokensQuery } from "~/queries/personal-tokens";
 import { rolesQuery, userQuery, usersQuery } from "~/queries/users";
 import { formatDate, formatLevel, formatRelativeTime } from "~/utils/format";
-import { isAgent, tokenState, type TokenState } from "~/pages/Users/people";
+import { tokenState, type TokenState } from "~/pages/Users/people";
 import { useAccountActions } from "~/pages/Users/account-actions";
 import { liveToken } from "./Agents.controller";
 import { transferCandidates } from "./components/TransferOwnerDialog.controller";
@@ -63,6 +66,7 @@ export function useAgentController() {
     () => TAB_FOR_ROUTE[String(route.name)] ?? "access",
   );
 
+  const cache = useQueryCache();
   const invalidate = useInvalidate();
   const markStale = useInvalidate({ refetch: false });
 
@@ -70,18 +74,21 @@ export function useAgentController() {
   // previous one never lands here.
   const known = computed(() => agentId.value !== "");
   const account = useQuery(() =>
-    onlyWhen(known.value, userQuery(agentId.value)),
+    onlyWhen(known.value, agentQuery(agentId.value)),
   );
   const accountAccess = useQuery(() =>
-    onlyWhen(known.value, userAccessQuery(agentId.value)),
+    onlyWhen(known.value, agentAccessQuery(agentId.value)),
   );
   const tokenList = useQuery(() =>
-    onlyWhen(known.value, personalTokensQuery(agentId.value)),
+    onlyWhen(known.value, agentTokensQuery(agentId.value)),
   );
   // Roles and owners only add detail, so a failure leaves them out.
   const roleList = useQuery(rolesQuery);
-  const peopleList = useQuery(usersQuery);
-  const accountData = shownData<User>(account);
+  // People are only needed to hand an agent over, which takes agents.manage.
+  const peopleList = useQuery(() =>
+    onlyWhen(auth.can("agents.manage"), usersQuery),
+  );
+  const accountData = shownData<Agent>(account);
   const accessData = shownData<UserAccess>(accountAccess);
   const tokenData = shownData<PersonalToken[]>(tokenList);
   const failed = (cause: unknown) =>
@@ -101,11 +108,8 @@ export function useAgentController() {
   const tokensError = ref<string | null>(null);
 
   /** The agent, once it, its access and its tokens have loaded. */
-  const agent = computed<User | null>(() =>
-    accountData.value &&
-    accessData.value &&
-    tokenData.value &&
-    isAgent(accountData.value)
+  const agent = computed<Agent | null>(() =>
+    accountData.value && accessData.value && tokenData.value
       ? accountData.value
       : null,
   );
@@ -116,16 +120,22 @@ export function useAgentController() {
     agent.value ? tokenData.value : null,
   );
   const roles = computed<Role[]>(() => roleList.data.value ?? []);
-  const people = computed<User[]>(() =>
-    (peopleList.data.value ?? []).filter((candidate) => !isAgent(candidate)),
-  );
+  const people = computed<User[]>(() => peopleList.data.value ?? []);
 
-  // People have their own page.
+  // People have their own page. An id that isn't an agent's may be a
+  // person's, from an old link.
   watch(
-    accountData,
-    (current) => {
-      if (current && !isAgent(current))
-        void router.replace({ name: "user", params: { userId: current.id } });
+    () => account.error.value,
+    async (cause) => {
+      if (!(cause instanceof ApiError) || cause.status !== 404) return;
+      const id = agentId.value;
+      try {
+        const person = await readQuery(cache, userQuery(id));
+        if (agentId.value === id)
+          await router.replace({ name: "user", params: { userId: person.id } });
+      } catch {
+        // Not a person either, so the error stays.
+      }
     },
     { immediate: true },
   );
@@ -199,16 +209,16 @@ export function useAgentController() {
   });
 
   const principal = computed(() => ({
-    type: "user" as const,
+    type: "agent" as const,
     id: agentId.value,
-    label: agent.value?.email ?? "",
+    label: agent.value?.name ?? "",
     maxLevel: access.value?.maxLevel,
   }));
 
   const accessSummary = computed(() => {
     if (!access.value || !agent.value) return "";
     const ownerName = ownerEmail.value ?? "its owner";
-    return `${agent.value.email} reaches at most ${formatLevel(access.value.maxLevel)}, and never more than ${ownerName} does.`;
+    return `${agent.value.name} reaches at most ${formatLevel(access.value.maxLevel)}, and never more than ${ownerName} does.`;
   });
 
   /**
@@ -286,7 +296,7 @@ export function useAgentController() {
     tokensError.value = null;
     try {
       await runWithReauth(async () => {
-        await revokePersonalToken(agentId.value, token.id);
+        await revokeAgentToken(agentId.value, token.id);
       });
       await reloadTokens();
     } catch (cause) {
@@ -300,16 +310,16 @@ export function useAgentController() {
 
   async function transferred(): Promise<void> {
     transferOpen.value = false;
-    await invalidate.usersChanged();
+    await invalidate.agentsChanged();
   }
 
   const actions = useAccountActions(async (action) => {
     if (action.kind === "delete") {
-      void markStale.usersChanged();
+      void markStale.agentsChanged();
       await router.push({ name: "agents" });
       return;
     }
-    await invalidate.usersChanged();
+    await invalidate.agentsChanged();
   });
 
   const activity = computed<RouteLocationRaw>(() => ({
