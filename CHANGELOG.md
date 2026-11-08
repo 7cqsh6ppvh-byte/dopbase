@@ -185,11 +185,18 @@ All notable changes to Dopbase are documented in this file.
   get an `agt_` id. An id of the other kind gets the answer a missing id gets,
   so the answer doesn't give away which kind an id is. `me` under
   `/api/v1/agents` only ever means an AI agent. Grants take `principalType`
-  `agent` for an AI agent. The database itself now refuses a session, passcode
-  or single sign-on link for an agent, and an agent owned by anything but a
-  person. An account missing its person or agent details is left out of lists
-  and the **Status** page flags it. Restoring a 0.1.x backup sorts its accounts
-  into the new tables.
+  `agent` for an AI agent, and group members carry `kind` (`user` or
+  `agent`), so an agent restored from 0.1.x with a `usr_` id still links to
+  its own page. Someone who manages agents but not people now gets `404`
+  `AGENT_NOT_FOUND` for a mistyped id on `/access` and `/tokens` too.
+  `ownerId` on `POST /api/v1/users` answers `400` `OWNER_INVALID`, as it does
+  on `PATCH`. The database itself now refuses a session, passcode or single
+  sign-on link for an agent, and an agent owned by anything but a person. An
+  account missing its person or agent details is left out of lists and the
+  **Status** page flags it. Restoring a 0.1.x backup sorts its accounts into
+  the new tables.
+- Deleting a person while someone hands them an AI agent answers `409`
+  `OWNS_AI_AGENTS` instead of a server error.
 - The role editor no longer lists `grants.manage`, which Dopbase doesn't check
   yet. A role that has it keeps it.
 - **Breaking:** Refused admin requests say `Your role does not allow this operation.`
