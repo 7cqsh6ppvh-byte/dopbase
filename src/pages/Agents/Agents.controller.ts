@@ -92,7 +92,10 @@ export function useAgentsController() {
   // Roles and people only add detail, so a failure leaves them out. People
   // are the possible new owners.
   const roleList = useQuery(rolesQuery);
-  const peopleList = useQuery(usersQuery);
+  // People are only needed to hand an agent over, which takes agents.manage.
+  const peopleList = useQuery(() =>
+    onlyWhen(auth.can("agents.manage"), usersQuery),
+  );
   const listed = shownData<Agent[]>(agentList);
   const agentIds = computed(() =>
     (listed.value ?? []).map((agent) => agent.id),

@@ -304,10 +304,10 @@ describe("useAgentsController", () => {
 
   it("names the owner from the agent, without listing people", async () => {
     signInAs(["agents.view_all"], { adminId: "usr_reader", role: "member" });
-    vi.mocked(usersApi.fetchUsers).mockResolvedValue([]);
     vi.mocked(agentsApi.fetchAgents).mockResolvedValue([deployBot]);
     const controller = await mountAgents();
 
+    expect(usersApi.fetchUsers).not.toHaveBeenCalled();
     expect(rowOf(controller, "usr_deploy").owner).toBe("lead@dopbase.com");
   });
 
