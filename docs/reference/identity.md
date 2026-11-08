@@ -283,7 +283,9 @@ principal as `user`, `agent` or `group`. The database stores agents apart from
 people as well, so it refuses a session, a passcode or a single sign-on link
 for an agent, and an agent's owner is always a person. Agents added in 0.2.0
 have ids that start with `agt_`. Agents restored from 0.1.x keep their `usr_`
-id, so their tokens and audit history still match.
+id, so their tokens and audit history still match. Ask the people endpoints
+about an agent's id, or the agent endpoints about a person's, and you get the
+same answer as for an id that doesn't exist.
 
 AI agents have capabilities of their own. People capabilities don't reach
 them:
