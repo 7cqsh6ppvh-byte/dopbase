@@ -31,11 +31,6 @@ impl PrincipalType {
       _ => None,
     }
   }
-
-  /// A person or an AI agent, stored as an account.
-  pub fn is_account(self) -> bool {
-    self != Self::Group
-  }
 }
 
 /// What a grant covers.

@@ -208,17 +208,16 @@ pub async fn disabled_by(
   Ok(by.flatten())
 }
 
-/// `Some(owner)` when `id` is an AI agent, `None` for a person or a
+/// The owner of `id` when it is an AI agent; `None` for a person or a
 /// missing account. Every agent has an owner.
 pub async fn agent(
   pool: &SqlitePool,
   id: &str,
-) -> Result<Option<Option<String>>, sqlx::Error> {
-  let owner: Option<String> = sqlx::query_scalar("SELECT owner_id FROM agents WHERE id = $1")
+) -> Result<Option<String>, sqlx::Error> {
+  sqlx::query_scalar("SELECT owner_id FROM agents WHERE id = $1")
     .bind(id)
     .fetch_optional(pool)
-    .await?;
-  Ok(owner.map(Some))
+    .await
 }
 
 /// What only one kind of account has.
