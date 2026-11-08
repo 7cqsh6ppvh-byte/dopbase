@@ -6,6 +6,11 @@ All notable changes to Dopbase are documented in this file.
 
 ### Added
 
+- `dopbase restore`, the **Backups** upload and restore during setup take
+  0.1.x backups and upgrade them on the way in. The responses add an optional
+  `upgrade` report of rows left out and values changed, which the CLI and Admin
+  UI show. See [Upgrade to 0.2.0](docs/self-hosting/upgrade-to-0-2.md).
+
 - `dopbase admin passcode <email>` signs an account in to the Admin UI
   without a password. Run it on the server machine while the server runs; it
   prints a one-time passcode and a `/launch#identity=…&passcode=…` link that
@@ -14,7 +19,8 @@ All notable changes to Dopbase are documented in this file.
   accounts, and anyone but root while single sign-on is required are refused.
   `POST /api/v1/auth/launch` trades the passcode for a browser session, and
   every failure answers `401` `PASSCODE_INVALID`. Failed tries are limited per
-  email and client address. Tries while no passcode is live don't count
+  email and client address, IPv6 clients share one budget per /64, and tries
+  sent at once can't get past it. Tries while no passcode is live don't count
   against the email, so someone who only knows the email can't lock its owner
   out. They count against the client address instead: after five, that
   address's further tries are refused without a database write or audit
@@ -43,7 +49,8 @@ All notable changes to Dopbase are documented in this file.
   manager. `agents.manage` lists the people who could own an agent, so it can
   hand one over without `users.view`, but creating an agent takes
   `agents.view`, because its creator owns it. An agent that `agents.manage`
-  disables stays off until `agents.manage` enables it again.
+  disables stays off until `agents.manage` enables it again. `ownerId` on
+  `POST /api/v1/users` answers `400` `OWNER_NOT_SETTABLE`.
 - An agent's owner gives it access without being a project manager, only where
   they reach and up to their own level there. Accounts carry `ownerEmail`.
 - Roles and grants. A role holds capabilities and caps the access its grants
@@ -115,6 +122,22 @@ All notable changes to Dopbase are documented in this file.
   first.
 
 ### Changed
+
+- **Breaking:** 0.2.0 stores its data in a new schema and won't start on a
+  0.1.x data directory. Back up on 0.1.x, then run `dopbase restore` on a fresh
+  0.2.0. Everyone signs in again afterwards.
+- **Breaking:** Backups are written as `DOPBASE_BACKUP_V3`, which 0.1.x can't
+  restore.
+- **Breaking:** Restore during setup checks the setup token before it reads the
+  file. Send it in `X-Dopbase-Setup-Token` or as the form field before `file`;
+  otherwise it answers `400` `SETUP_TOKEN_REQUIRED`.
+- **Breaking:** Runner tokens always expire: 90 days by default, a year at
+  most. `--expires-in never` and `expiresIn: "never"` answer `400`
+  `EXPIRY_INVALID`. Runner tokens restored from 0.1.x expire within 365 days.
+- Timestamps in API responses look like `2026-11-08T09:30:00.000Z`, with
+  milliseconds and `Z` instead of `+00:00`.
+- Uploading and restoring a backup get 15 minutes before they time out,
+  instead of 30 seconds.
 
 - Example emails in CLI help, the sign-in and setup placeholders, and the docs
   use `dopbase.com` addresses, such as `root@dopbase.com`.
@@ -294,6 +317,17 @@ All notable changes to Dopbase are documented in this file.
 
 ### Fixed
 
+- Protecting an environment with Manage inherited from the project committed
+  the change and then answered 404. It's now refused with `409`
+  `ENVIRONMENT_PROTECT_LOCKOUT` and nothing changes.
+- Changing someone's role records the all-projects grant it adds or removes as
+  `grant.set` or `grant.removed`.
+- The Status page's backup-age check counts `dopbase init` and project and
+  environment deletes as changes since the last backup.
+- The factory reset preview counts AI agents and their tokens the way the
+  Status page does.
+- Restoring a backup keeps the restoring account's last sign-in time.
+
 - `dopbase client connect local` works again while `dopbase server start`
   runs in the foreground. Any foreground server used to block every switch,
   including a switch to that server. Now Ctrl+C is only needed when you leave
@@ -333,6 +367,34 @@ All notable changes to Dopbase are documented in this file.
   you have read still only reads.
 
 ### Security
+
+- Wrong passwords sent all at once can't get past the 5-try limit. The same
+  holds for password confirmation, factory reset, CLI login codes, single
+  sign-on callbacks and the setup token.
+- Wrong setup tokens count per client address, 5 in 15 minutes, with 50
+  shared by everyone, so one caller can no longer keep setup closed.
+- Personal tokens follow their role's token rules on every request, so taking
+  `tokens.personal` away or lowering the token level applies at once. An AI
+  agent's tokens stop when its owner is turned off or loses `agents.view`.
+- Runner tokens stop while the person who made them is turned off, and go
+  when they're deleted. Creating one needs a recent sign-in.
+- A new password, set by the account or by an admin, revokes the account's
+  personal tokens as well as its sessions.
+- Downloading the master key and restoring a backup need a recent sign-in from
+  CLI sessions as well as browser ones.
+- Linking a single sign-on identity needs a recent sign-in.
+- Adding someone to a group follows the rules for granting them access
+  directly, and nobody can add themselves.
+- Audit readers no longer see events of environments they can't reach, such
+  as a protected one inside a project they can read.
+- `PUT` on a secret and a merge import respect the 1,000-key and 2 MiB limits
+  per environment.
+- Restoring a backup keeps tokens revoked since the backup was made revoked.
+- `dopbase run` skips `GIT_CONFIG_*`, `GIT_SSH_COMMAND`, `PAGER`, `EDITOR`,
+  `PYTHONPATH` and similar names unless `--only` names them. See
+  [names that load code](docs/guide/run-an-application.md#names-that-load-code).
+- Creating, downloading, uploading or deleting a backup, and downloading the
+  master key, fail when the audit record can't be written.
 
 - Transferring an AI agent revokes its tokens, so a copy the old owner kept
   stops working instead of reaching through the new owner's access.
