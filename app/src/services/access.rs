@@ -78,6 +78,20 @@ impl Reach {
     Ok(Self { data, catalog })
   }
 
+  /// Like [`Reach::load`], but knowing only `project_id` and its
+  /// environments. For checks on one project or one of its environments,
+  /// which then skip reading every project and environment. Anything
+  /// outside that project reads as hidden.
+  pub async fn load_project(
+    conn: &mut SqliteConnection,
+    identity: &AuthIdentity,
+    project_id: &str,
+  ) -> Result<Self, sqlx::Error> {
+    let data = authx::data_access(conn, identity).await?;
+    let catalog = Catalog::load_project(conn, project_id).await?;
+    Ok(Self { data, catalog })
+  }
+
   /// The reach of an account by itself, as its role and grants give it,
   /// with no token limit. For judging other accounts.
   pub async fn of_account(
@@ -102,11 +116,7 @@ impl Reach {
     &self,
     environment_id: &str,
   ) -> Option<EnvironmentTarget<'_>> {
-    self
-      .catalog
-      .environments()
-      .into_iter()
-      .find(|target| target.environment_id == environment_id)
+    self.catalog.find_environment(environment_id)
   }
 
   /// The level on an environment; `None` when it doesn't exist.

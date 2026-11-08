@@ -71,13 +71,25 @@ fn check(
   Ok(environment)
 }
 
-/// The caller's reach, on a connection of its own.
+/// The caller's reach over every project, on a connection of its own.
 pub(crate) async fn reach(
   state: &AppState,
   identity: &AuthIdentity,
 ) -> Result<Reach, HttpError> {
   let mut conn = state.db.pool().acquire().await?;
   Ok(Reach::load(&mut conn, identity).await?)
+}
+
+/// The caller's reach over one environment's project, on a connection of
+/// its own. Enough to judge that environment, without reading every
+/// project and environment on each request.
+async fn reach_for(
+  state: &AppState,
+  identity: &AuthIdentity,
+  environment: &EnvironmentResponse,
+) -> Result<Reach, HttpError> {
+  let mut conn = state.db.pool().acquire().await?;
+  Ok(Reach::load_project(&mut conn, identity, &environment.project_id).await?)
 }
 
 /// The environment, when the caller's level on it is at least `needed`.
@@ -88,11 +100,13 @@ pub async fn authorize(
   needed: Level,
 ) -> Result<EnvironmentResponse, HttpError> {
   let environment = show(state, id).await?;
-  check(environment, &reach(state, identity).await?, needed)
+  let reach = reach_for(state, identity, &environment).await?;
+  check(environment, &reach, needed)
 }
 
 /// Like [`authorize`], on the caller's write transaction, so a grant
-/// revoked a moment ago is seen.
+/// revoked a moment ago is seen. The [`Reach`] it returns knows only this
+/// environment's project; anything else reads as hidden.
 pub(crate) async fn authorize_in(
   conn: &mut sqlx::SqliteConnection,
   identity: &AuthIdentity,
@@ -102,7 +116,7 @@ pub(crate) async fn authorize_in(
   let environment = repository::find_id(&mut *conn, id)
     .await?
     .ok_or_else(not_found)?;
-  let reach = Reach::load(conn, identity).await?;
+  let reach = Reach::load_project(conn, identity, &environment.project_id).await?;
   let environment = check(environment, &reach, needed)?;
   Ok((environment, reach))
 }
@@ -186,7 +200,8 @@ pub async fn resolve(
     return Err(scope_refused(reference));
   }
   let environment = environment.ok_or_else(not_found)?;
-  let environment = check(environment, &reach(state, identity).await?, Level::Metadata)?;
+  let reach = reach_for(state, identity, &environment).await?;
+  let environment = check(environment, &reach, Level::Metadata)?;
   counted(state, environment).await
 }
 pub async fn create(
@@ -255,7 +270,7 @@ pub async fn update(
   // Protecting stops grants inherited from the project. A caller whose
   // Manage came from the project would lose the environment the moment
   // this commits, so the change is refused and nothing is written.
-  let after = Reach::load(&mut tx, identity).await?;
+  let after = Reach::load_project(&mut tx, identity, &environment.project_id).await?;
   let level = after.environment(id).unwrap_or(Level::None);
   if level == Level::None {
     return Err(HttpError::conflict(

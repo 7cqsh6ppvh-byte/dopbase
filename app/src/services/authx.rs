@@ -746,6 +746,28 @@ impl Catalog {
     })
   }
 
+  /// One project and its environments, for a decision about that project
+  /// alone. Anything outside it reads as missing, so a question about
+  /// another project is refused rather than answered wrongly.
+  pub async fn load_project(
+    conn: &mut SqliteConnection,
+    project_id: &str,
+  ) -> Result<Self, sqlx::Error> {
+    let projects = sqlx::query_scalar("SELECT id FROM projects WHERE id = $1")
+      .bind(project_id)
+      .fetch_all(&mut *conn)
+      .await?;
+    let environments =
+      sqlx::query_as("SELECT project_id, id, protected FROM environments WHERE project_id = $1")
+        .bind(project_id)
+        .fetch_all(&mut *conn)
+        .await?;
+    Ok(Self {
+      projects,
+      environments,
+    })
+  }
+
   pub fn environments(&self) -> Vec<EnvironmentTarget<'_>> {
     self
       .environments
@@ -758,6 +780,24 @@ impl Catalog {
         },
       )
       .collect()
+  }
+
+  /// One environment as a decision target, without building the list.
+  pub fn find_environment(
+    &self,
+    environment_id: &str,
+  ) -> Option<EnvironmentTarget<'_>> {
+    self
+      .environments
+      .iter()
+      .find(|(_, id, _)| id == environment_id)
+      .map(
+        |(project_id, environment_id, protected)| EnvironmentTarget {
+          project_id,
+          environment_id,
+          protected: *protected,
+        },
+      )
   }
 
   pub fn environments_of<'a>(

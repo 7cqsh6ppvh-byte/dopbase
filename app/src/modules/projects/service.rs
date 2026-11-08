@@ -75,8 +75,10 @@ pub async fn authorize(
   let mut project = repository::find(state.db.pool(), reference)
     .await?
     .ok_or_else(not_found)?;
-  project.level = reach(state, identity)
-    .await?
+  let mut conn = state.db.pool().acquire().await?;
+  let reach = Reach::load_project(&mut conn, identity, &project.id).await?;
+  drop(conn);
+  project.level = reach
     .require_project(&project.id, needed)
     .map_err(|refusal| refusal.into_http(Resource::Project))?;
   Ok(project)
