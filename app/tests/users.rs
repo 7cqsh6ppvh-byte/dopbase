@@ -259,13 +259,13 @@ async fn accounts_keep_their_role_row_and_starting_grant_in_step() {
     let pool = state.db.pool().clone();
     async move {
       let row: (i64, Option<String>, Option<String>) =
-        sqlx::query_as("SELECT is_root, role_id, created_by FROM users WHERE id = ?")
+        sqlx::query_as("SELECT is_root, role_id, created_by FROM accounts WHERE id = ?")
           .bind(&id)
           .fetch_one(&pool)
           .await
           .unwrap();
       let grants: Vec<(String, String)> =
-        sqlx::query_as("SELECT scope, level FROM grants WHERE user_id = ?")
+        sqlx::query_as("SELECT scope, level FROM grants WHERE account_id = ?")
           .bind(&id)
           .fetch_all(&pool)
           .await
@@ -273,7 +273,7 @@ async fn accounts_keep_their_role_row_and_starting_grant_in_step() {
       (row, grants)
     }
   };
-  let root_id: String = sqlx::query_scalar("SELECT id FROM users WHERE is_root = 1")
+  let root_id: String = sqlx::query_scalar("SELECT id FROM accounts WHERE is_root = 1")
     .fetch_one(state.db.pool())
     .await
     .unwrap();
@@ -435,10 +435,10 @@ async fn members_and_agents_cannot_create_projects() {
   let (status, agent, _) = call(
     &router,
     "POST",
-    "/api/v1/users",
+    "/api/v1/agents",
     Some(&root_cookie),
     Some(&root_csrf),
-    Some(json!({"email":"build-agent","role":"ai_agent"})),
+    Some(json!({"name":"build-agent"})),
   )
   .await;
   assert_eq!(status, 201);
@@ -446,7 +446,7 @@ async fn members_and_agents_cannot_create_projects() {
   let (status, token, _) = call(
     &router,
     "POST",
-    &format!("/api/v1/users/{agent_id}/tokens"),
+    &format!("/api/v1/agents/{agent_id}/tokens"),
     Some(&root_cookie),
     Some(&root_csrf),
     Some(json!({"name":"default","level":"metadata"})),
@@ -506,24 +506,24 @@ async fn ai_agent_accounts_hold_expiring_tokens_within_their_role() {
     call(
       &router,
       "POST",
-      "/api/v1/users",
+      "/api/v1/agents",
       Some(&cookie),
       Some(csrf),
       Some(body),
     )
   };
   // Agents have a name, never a password, and the creator as owner.
-  let (status, _, _) =
-    create(json!({"email":"build-agent","role":"ai_agent","password":"correct-horse-123"})).await;
-  assert_eq!(status, 400);
-  let (status, _, _) = create(json!({"email":"agent@dopbase.com","role":"ai_agent"})).await;
+  let (status, body, _) =
+    create(json!({"name":"build-agent","password":"correct-horse-123"})).await;
+  assert_eq!(status, 422, "{body}");
+  let (status, _, _) = create(json!({"name":"agent@dopbase.com"})).await;
   assert_eq!(status, 422);
-  let (status, account, _) = create(json!({"email":"build-agent","role":"ai_agent"})).await;
+  let (status, account, _) = create(json!({"name":"build-agent"})).await;
   assert_eq!(status, 201);
-  assert_eq!(account["data"]["role"], "ai_agent");
+  assert_eq!(account["data"]["roleId"], "rol_ai_agent");
   assert_eq!(account["data"]["ownerId"], root_id);
   let id = account["data"]["id"].as_str().unwrap();
-  let path = format!("/api/v1/users/{id}/tokens");
+  let path = format!("/api/v1/agents/{id}/tokens");
   let token = |body: Value| {
     call(
       &router,

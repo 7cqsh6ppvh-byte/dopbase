@@ -116,20 +116,20 @@ impl SessionKind {
 }
 
 /// SQL for an account's legacy role label (`root`, `admin`, `member` or
-/// `ai_agent`), read from `is_root`, the role id and the role's sign-in.
+/// `ai_agent`), read from `is_root`, the role id and the account's kind.
 /// The column it was stored in is gone; API responses still carry the
-/// label. Takes the alias of the `users` table in the query.
+/// label. Takes the alias of the `accounts` table in the query.
 #[macro_export]
 macro_rules! legacy_role_sql {
-  ($users:literal) => {
+  ($accounts:literal) => {
     concat!(
       "(CASE WHEN ",
-      $users,
+      $accounts,
       ".is_root = 1 THEN 'root' WHEN ",
-      $users,
-      ".role_id = 'rol_admin' THEN 'admin' WHEN EXISTS (SELECT 1 FROM roles legacy_role WHERE legacy_role.id = ",
-      $users,
-      ".role_id AND legacy_role.sign_in = 'token_only') THEN 'ai_agent' ELSE 'member' END)"
+      $accounts,
+      ".kind = 'agent' THEN 'ai_agent' WHEN ",
+      $accounts,
+      ".role_id = 'rol_admin' THEN 'admin' ELSE 'member' END)"
     )
   };
 }

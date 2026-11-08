@@ -2,6 +2,7 @@ use super::{model::*, service};
 use crate::{
   http::{HttpResponse, HttpResponseFormat},
   models::AuthIdentity,
+  modules::accounts::Kind,
   state::AppState,
 };
 use axum::{
@@ -11,10 +12,10 @@ use axum::{
 
 /// List users
 ///
-/// Return the accounts you may see, ordered by role and email: people with
-/// users.view, every AI agent with agents.view_all, the agents you own with
-/// agents.view, and with agents.manage the people who could own an agent.
-/// Requires an Admin UI session.
+/// Return the people you may see, ordered by role and email: everyone with
+/// users.view, and with agents.manage the people who could own an AI agent.
+/// AI agents are listed by `GET /api/v1/agents`. Requires an Admin UI
+/// session.
 #[utoipa::path(
   get,
   path = crate::constants::api::users::COLLECTION,
@@ -31,7 +32,7 @@ pub async fn list(
   identity: AuthIdentity,
 ) -> Result<HttpResponse<Vec<UserResponse>>, crate::http::HttpError> {
   Ok(HttpResponse::ok(
-    service::list(&state, &identity).await?,
+    service::list(&state, &identity, Kind::User).await?,
     "USERS_FETCHED",
   ))
 }
@@ -86,16 +87,16 @@ pub async fn get(
   Path(id): Path<String>,
 ) -> Result<HttpResponse<UserResponse>, crate::http::HttpError> {
   Ok(HttpResponse::ok(
-    service::get(&state, &identity, &id).await?,
+    service::get(&state, &identity, &id, Kind::User).await?,
     "USER_FETCHED",
   ))
 }
 
 /// Create a user
 ///
-/// Add a person, which needs users.manage, or an AI agent, which needs
-/// agents.view and is owned by whoever creates it. Requires
-/// an Admin UI session with recent authentication and the CSRF header.
+/// Add a person, which needs users.manage. AI agents are added with
+/// `POST /api/v1/agents`. Requires an Admin UI session with recent
+/// authentication and the CSRF header.
 #[utoipa::path(
   post,
   path = crate::constants::api::users::COLLECTION,
@@ -104,7 +105,7 @@ pub async fn get(
   request_body = CreateUserRequest,
   responses(
     (status = 201, description = "User created", body = inline(HttpResponseFormat<UserResponse>)),
-    (status = 400, description = "`ownerId` was sent. A new AI agent belongs to whoever creates it; change the owner afterwards with `PATCH`", body = crate::http::ErrorBody),
+    (status = 400, description = "The role signs in with tokens only (AI agents are added at /api/v1/agents), or `ownerId` was sent", body = crate::http::ErrorBody),
     (status = 401, description = "Authentication is required", body = crate::http::ErrorBody),
     (status = 403, description = "Administrator browser session with recent authentication and CSRF token is required, or root role requested", body = crate::http::ErrorBody),
     (status = 409, description = "An account with this email already exists", body = crate::http::ErrorBody),
@@ -118,7 +119,7 @@ pub async fn create(
   axum::Json(request): axum::Json<CreateUserRequest>,
 ) -> Result<HttpResponse<UserResponse>, crate::http::HttpError> {
   Ok(HttpResponse::created(
-    service::create(&state, &identity, &headers, request).await?,
+    service::create(&state, &identity, &headers, request, Kind::User).await?,
     "USER_CREATED",
   ))
 }
@@ -153,7 +154,7 @@ pub async fn update(
   axum::Json(request): axum::Json<UpdateUserRequest>,
 ) -> Result<HttpResponse<UserResponse>, crate::http::HttpError> {
   Ok(HttpResponse::ok(
-    service::update(&state, &identity, &headers, &id, request).await?,
+    service::update(&state, &identity, &headers, &id, request, Kind::User).await?,
     "USER_UPDATED",
   ))
 }
@@ -183,7 +184,7 @@ pub async fn delete(
   identity: AuthIdentity,
   Path(id): Path<String>,
 ) -> Result<HttpResponse<serde_json::Value>, crate::http::HttpError> {
-  service::delete(&state, &identity, &headers, &id).await?;
+  service::delete(&state, &identity, &headers, &id, Kind::User).await?;
   Ok(HttpResponse::done("USER_DELETED"))
 }
 
@@ -244,7 +245,15 @@ pub async fn disable(
   Path(id): Path<String>,
 ) -> Result<HttpResponse<UserResponse>, crate::http::HttpError> {
   Ok(HttpResponse::ok(
-    service::set_status(&state, &identity, &headers, &id, UserStatus::Disabled).await?,
+    service::set_status(
+      &state,
+      &identity,
+      &headers,
+      &id,
+      UserStatus::Disabled,
+      Kind::User,
+    )
+    .await?,
     "USER_DISABLED",
   ))
 }
@@ -275,7 +284,15 @@ pub async fn enable(
   Path(id): Path<String>,
 ) -> Result<HttpResponse<UserResponse>, crate::http::HttpError> {
   Ok(HttpResponse::ok(
-    service::set_status(&state, &identity, &headers, &id, UserStatus::Active).await?,
+    service::set_status(
+      &state,
+      &identity,
+      &headers,
+      &id,
+      UserStatus::Active,
+      Kind::User,
+    )
+    .await?,
     "USER_ENABLED",
   ))
 }

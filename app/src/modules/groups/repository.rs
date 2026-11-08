@@ -1,7 +1,7 @@
 use super::model::{AccountRef, GroupMember, GroupResponse};
 use sqlx::{SqliteConnection, SqlitePool};
 
-const SELECT: &str = "SELECT g.id, g.name, g.description, (SELECT COUNT(*) FROM group_members m WHERE m.group_id = g.id) AS member_count, c.id AS created_by_id, c.email AS created_by_email, g.created_at, g.updated_at FROM groups g LEFT JOIN users c ON c.id = g.created_by";
+const SELECT: &str = "SELECT g.id, g.name, g.description, (SELECT COUNT(*) FROM group_members m WHERE m.group_id = g.id) AS member_count, COALESCE(c.id, cg.id) AS created_by_id, COALESCE(c.email, cg.name) AS created_by_email, g.created_at, g.updated_at FROM groups g LEFT JOIN users c ON c.id = g.created_by LEFT JOIN agents cg ON cg.id = g.created_by";
 
 /// An account that may be gone, from a LEFT JOIN on admins.
 fn account_ref(
@@ -71,7 +71,7 @@ pub async fn members(
   conn: &mut SqliteConnection,
   id: &str,
 ) -> Result<Vec<GroupMember>, sqlx::Error> {
-  let rows: Vec<MemberRow> = sqlx::query_as("SELECT a.id, a.email, m.created_at AS added_at, b.id AS added_by_id, b.email AS added_by_email FROM group_members m JOIN users a ON a.id = m.user_id LEFT JOIN users b ON b.id = m.added_by WHERE m.group_id = $1 ORDER BY a.email")
+  let rows: Vec<MemberRow> = sqlx::query_as("SELECT m.account_id AS id, COALESCE(a.email, ag.name) AS email, m.created_at AS added_at, b.id AS added_by_id, b.email AS added_by_email FROM group_members m LEFT JOIN users a ON a.id = m.account_id LEFT JOIN agents ag ON ag.id = m.account_id LEFT JOIN users b ON b.id = m.added_by WHERE m.group_id = $1 ORDER BY COALESCE(a.email, ag.name)")
     .bind(id)
     .fetch_all(conn)
     .await?;
@@ -90,7 +90,7 @@ pub async fn members(
 
 /// Every group's members as (group id, member), each group's by email.
 pub async fn all_members(pool: &SqlitePool) -> Result<Vec<(String, AccountRef)>, sqlx::Error> {
-  let rows: Vec<(String, String, String)> = sqlx::query_as("SELECT m.group_id, a.id, a.email FROM group_members m JOIN users a ON a.id = m.user_id ORDER BY a.email")
+  let rows: Vec<(String, String, String)> = sqlx::query_as("SELECT m.group_id, m.account_id, COALESCE(a.email, ag.name) FROM group_members m LEFT JOIN users a ON a.id = m.account_id LEFT JOIN agents ag ON ag.id = m.account_id ORDER BY COALESCE(a.email, ag.name)")
     .fetch_all(pool)
     .await?;
   Ok(
@@ -163,7 +163,7 @@ pub async fn add_member(
   now: &str,
 ) -> Result<bool, sqlx::Error> {
   Ok(
-    sqlx::query("INSERT INTO group_members(group_id,user_id,added_by,created_at) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING")
+    sqlx::query("INSERT INTO group_members(group_id,account_id,added_by,created_at) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING")
       .bind(group_id)
       .bind(user_id)
       .bind(added_by)
@@ -182,7 +182,7 @@ pub async fn remove_member(
   user_id: &str,
 ) -> Result<bool, sqlx::Error> {
   Ok(
-    sqlx::query("DELETE FROM group_members WHERE group_id = $1 AND user_id = $2")
+    sqlx::query("DELETE FROM group_members WHERE group_id = $1 AND account_id = $2")
       .bind(group_id)
       .bind(user_id)
       .execute(conn)

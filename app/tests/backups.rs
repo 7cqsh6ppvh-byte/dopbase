@@ -144,9 +144,10 @@ async fn backup_and_restore_lifecycle() {
 
   // Groups and grants are part of the snapshot.
   for statement in [
-    "INSERT INTO users(id,email,role_id,created_at,updated_at) VALUES('usr_teammate','teammate@dopbase.com','rol_member','t','t')",
+    "INSERT INTO accounts(id,kind,role_id,created_at,updated_at) VALUES('usr_teammate','user','rol_member','t','t')",
+    "INSERT INTO users(id,email) VALUES('usr_teammate','teammate@dopbase.com')",
     "INSERT INTO groups(id,name,created_at,updated_at) VALUES('grp_backend','Backend','t','t')",
-    "INSERT INTO group_members(group_id,user_id,created_at) VALUES('grp_backend','usr_teammate','t')",
+    "INSERT INTO group_members(group_id,account_id,created_at) VALUES('grp_backend','usr_teammate','t')",
   ] {
     sqlx::query(statement)
       .execute(state.db.pool())
@@ -287,7 +288,7 @@ async fn backup_and_restore_lifecycle() {
   assert_eq!(verified["data"]["ok"], true, "{verified}");
 
   let access: (i64, i64, i64, i64) = sqlx::query_as(
-    "SELECT (SELECT COUNT(*) FROM group_members WHERE group_id='grp_backend'), (SELECT COUNT(*) FROM grants WHERE id='grt_backend'), (SELECT COUNT(*) FROM roles WHERE builtin=1), (SELECT COUNT(*) FROM users WHERE is_root=1)",
+    "SELECT (SELECT COUNT(*) FROM group_members WHERE group_id='grp_backend'), (SELECT COUNT(*) FROM grants WHERE id='grt_backend'), (SELECT COUNT(*) FROM roles WHERE builtin=1), (SELECT COUNT(*) FROM accounts WHERE is_root=1)",
   )
   .fetch_one(state.db.pool())
   .await
@@ -624,7 +625,7 @@ async fn bootstrap_restore_with_different_master_key() {
     .execute(state1.db.pool())
     .await
     .unwrap();
-  sqlx::query("INSERT INTO user_identities(id,user_id,provider_id,issuer,subject,linked_via,created_at) SELECT 'idn_backup',id,'sso_backup','https://idp.example.com','root-subject','manual',? FROM users WHERE is_root=1")
+  sqlx::query("INSERT INTO user_identities(id,user_id,provider_id,issuer,subject,linked_via,created_at) SELECT 'idn_backup',id,'sso_backup','https://idp.example.com','root-subject','manual',? FROM accounts WHERE is_root=1")
     .bind(&now)
     .execute(state1.db.pool())
     .await
@@ -1019,16 +1020,23 @@ async fn test_dashboard_upload_cross_key_rekeys_cleanly() {
 async fn restore_recovers_agent_and_expiring_runner_tokens() {
   let (_dir, state, router, token) = admin_setup().await;
   let now = Utc::now().to_rfc3339();
-  sqlx::query("INSERT INTO users(id,email,role_id,owner_id,created_at,updated_at) VALUES(?,?,'rol_ai_agent',(SELECT id FROM users WHERE is_root=1),?,?)")
+  sqlx::query("INSERT INTO accounts(id,kind,role_id,created_at,updated_at) VALUES(?,'agent','rol_ai_agent',?,?)")
     .bind("usr_backup_agent")
-    .bind("backup-agent")
     .bind(&now)
     .bind(&now)
     .execute(state.db.pool())
     .await
     .unwrap();
   sqlx::query(
-    "INSERT INTO personal_tokens(id,user_id,name,token_hash,scope,level,created_at,expires_at) VALUES(?,?,?,?,'all','metadata',?,?)",
+    "INSERT INTO agents(id,name,owner_id) VALUES(?,?,(SELECT id FROM accounts WHERE is_root=1))",
+  )
+  .bind("usr_backup_agent")
+  .bind("backup-agent")
+  .execute(state.db.pool())
+  .await
+  .unwrap();
+  sqlx::query(
+    "INSERT INTO personal_tokens(id,account_id,name,token_hash,scope,level,created_at,expires_at) VALUES(?,?,?,?,'all','metadata',?,?)",
   )
   .bind("ptk_backup_test")
   .bind("usr_backup_agent")
@@ -1068,7 +1076,7 @@ async fn restore_recovers_agent_and_expiring_runner_tokens() {
     .execute(state.db.pool())
     .await
     .unwrap();
-  sqlx::query("DELETE FROM users WHERE id='usr_backup_agent'")
+  sqlx::query("DELETE FROM accounts WHERE id='usr_backup_agent'")
     .execute(state.db.pool())
     .await
     .unwrap();
@@ -1085,11 +1093,11 @@ async fn restore_recovers_agent_and_expiring_runner_tokens() {
 
   // The agent comes back with its owner, who is still this root.
   let owner: Option<String> =
-    sqlx::query_scalar("SELECT owner_id FROM users WHERE id='usr_backup_agent'")
+    sqlx::query_scalar("SELECT owner_id FROM agents WHERE id='usr_backup_agent'")
       .fetch_one(state.db.pool())
       .await
       .unwrap();
-  let root: String = sqlx::query_scalar("SELECT id FROM users WHERE is_root=1")
+  let root: String = sqlx::query_scalar("SELECT id FROM accounts WHERE is_root=1")
     .fetch_one(state.db.pool())
     .await
     .unwrap();

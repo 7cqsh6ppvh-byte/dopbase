@@ -97,20 +97,15 @@ async fn build_status(
   let projects = count(pool, "SELECT COUNT(*) FROM projects", None).await;
   let environments = count(pool, "SELECT COUNT(*) FROM environments", None).await;
   let secrets = count(pool, "SELECT COUNT(*) FROM secrets", None).await;
-  let human_users = count(pool, "SELECT COUNT(*) FROM users a LEFT JOIN roles r ON r.id = a.role_id WHERE COALESCE(r.sign_in, 'interactive') = 'interactive'", None).await;
-  let ai_agents = count(
-    pool,
-    "SELECT COUNT(*) FROM users a JOIN roles r ON r.id = a.role_id WHERE r.sign_in = 'token_only'",
-    None,
-  )
-  .await;
+  let human_users = count(pool, "SELECT COUNT(*) FROM users", None).await;
+  let ai_agents = count(pool, "SELECT COUNT(*) FROM agents", None).await;
   let active_runner_tokens = count(
     pool,
     "SELECT COUNT(*) FROM runner_tokens WHERE revoked_at IS NULL AND (expires_at IS NULL OR expires_at > $1)",
     Some(&now),
   )
   .await;
-  let active_agent_tokens = count(pool, "SELECT COUNT(*) FROM personal_tokens t JOIN users a ON a.id = t.user_id JOIN roles r ON r.id = a.role_id WHERE r.sign_in = 'token_only' AND t.revoked_at IS NULL AND t.expires_at > $1", Some(&now)).await;
+  let active_agent_tokens = count(pool, "SELECT COUNT(*) FROM personal_tokens t JOIN agents a ON a.id = t.account_id WHERE t.revoked_at IS NULL AND t.expires_at > $1", Some(&now)).await;
   let backups = std::fs::read_dir(state.config.data_dir.join("backups"))
     .map(|entries| {
       entries
@@ -241,15 +236,15 @@ pub async fn preview(
     secrets: count(state.db.pool(), "secrets").await?,
     runner_tokens: count(state.db.pool(), "runner_tokens").await?,
     backups,
-    // The same counts the Status page shows: every token-only account, and
-    // the live tokens those accounts hold.
+    // The same counts the Status page shows: every AI agent, and the live
+    // tokens they hold.
     ai_agents: sqlx::query_scalar(
-      "SELECT COUNT(*) FROM users a JOIN roles r ON r.id = a.role_id WHERE r.sign_in = 'token_only'",
+      "SELECT COUNT(*) FROM agents",
     )
     .fetch_one(state.db.pool())
     .await?,
     agent_tokens: sqlx::query_scalar(
-      "SELECT COUNT(*) FROM personal_tokens t JOIN users a ON a.id = t.user_id JOIN roles r ON r.id = a.role_id WHERE r.sign_in = 'token_only' AND t.revoked_at IS NULL AND t.expires_at > $1",
+      "SELECT COUNT(*) FROM personal_tokens t JOIN agents a ON a.id = t.account_id WHERE t.revoked_at IS NULL AND t.expires_at > $1",
     )
     .bind(chrono::Utc::now().stamp())
     .fetch_one(state.db.pool())

@@ -748,9 +748,9 @@ async fn secret_reads_by_ai_agents_are_not_counted_as_people() {
   let (status_code, agent) = send(
     &router,
     "POST",
-    "/api/v1/users",
+    "/api/v1/agents",
     root.browser(),
-    Some(json!({"email":"deploy-bot","role":"ai_agent"})),
+    Some(json!({"name":"deploy-bot"})),
   )
   .await;
   assert_eq!(status_code, 201, "{agent}");
@@ -758,7 +758,7 @@ async fn secret_reads_by_ai_agents_are_not_counted_as_people() {
   let (status_code, body) = super::grants_access::grant(
     &router,
     &root,
-    ("user", agent_id),
+    ("agent", agent_id),
     ("environment", Some(dev.as_str())),
     "read",
   )
@@ -767,7 +767,7 @@ async fn secret_reads_by_ai_agents_are_not_counted_as_people() {
   let (status_code, token) = send(
     &router,
     "POST",
-    &format!("/api/v1/users/{agent_id}/tokens"),
+    &format!("/api/v1/agents/{agent_id}/tokens"),
     root.browser(),
     Some(json!({"name":"default","level":"read"})),
   )

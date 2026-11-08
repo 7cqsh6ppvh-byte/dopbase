@@ -186,7 +186,7 @@ async fn generated_setup_creates_one_root_and_audit_without_sessions_or_login() 
       .await
       .unwrap();
     let (id, email, hash, role): (String, String, String, String) =
-      sqlx::query_as("SELECT id,email,password_hash,CASE WHEN is_root = 1 THEN 'root' ELSE 'member' END FROM users")
+      sqlx::query_as("SELECT u.id,u.email,u.password_hash,CASE WHEN a.is_root = 1 THEN 'root' ELSE 'member' END FROM users u JOIN accounts a ON a.id = u.id")
         .fetch_one(db.pool())
         .await
         .unwrap();

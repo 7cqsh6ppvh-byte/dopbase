@@ -91,7 +91,7 @@ async fn principal_agent(
   principal_type: PrincipalType,
   principal_id: &str,
 ) -> Result<Option<Option<String>>, HttpError> {
-  if principal_type != PrincipalType::User {
+  if !principal_type.is_account() {
     return Ok(None);
   }
   Ok(users::repository::agent(state.db.pool(), principal_id).await?)
@@ -189,9 +189,13 @@ async fn principal_label(
     PrincipalType::Group => repository::group_name(conn, principal_id)
       .await?
       .ok_or_else(|| HttpError::not_found("GROUP_NOT_FOUND", "The group was not found.")),
-    // The same rule decides who may be added to a group.
-    PrincipalType::User => {
-      let account = users::authority::Account::load(conn, principal_id).await?;
+    // The same rule decides who may be added to a group. The type must
+    // match what the id is, so a person can't be granted as an agent or the
+    // other way round.
+    PrincipalType::User | PrincipalType::Agent => {
+      let account = users::authority::Account::load(conn, principal_id)
+        .await?
+        .filter(|account| account.agent == (principal_type == PrincipalType::Agent));
       users::authority::may_grant(identity, actor_id, account.as_ref(), level)?;
       Ok(account.map(|account| account.email).unwrap_or_default())
     }
@@ -410,7 +414,9 @@ pub async fn user_access(
     }
   }
   let mut conn = state.db.pool().acquire().await?;
-  let email: Option<String> = sqlx::query_scalar("SELECT email FROM users WHERE id = $1")
+  let email: Option<String> = sqlx::query_scalar(
+    "SELECT COALESCE(u.email, g.name) FROM accounts a LEFT JOIN users u ON u.id = a.id LEFT JOIN agents g ON g.id = a.id WHERE a.id = $1",
+  )
     .bind(id)
     .fetch_optional(&mut *conn)
     .await?;

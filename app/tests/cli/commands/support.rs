@@ -226,8 +226,8 @@ impl Fixture {
     };
     let account: Value = send(
       reqwest::Method::POST,
-      "/api/v1/users".into(),
-      json!({"email":"metadata-agent","role":"ai_agent"}),
+      "/api/v1/agents".into(),
+      json!({"name":"metadata-agent"}),
     )
     .await
     .unwrap()
@@ -240,7 +240,7 @@ impl Fixture {
     send(
       reqwest::Method::PUT,
       "/api/v1/grants".into(),
-      json!({"principalType":"user","principalId":id,"scopeType":"project","scope":"fixture","level":"metadata"}),
+      json!({"principalType":"agent","principalId":id,"scopeType":"project","scope":"fixture","level":"metadata"}),
     )
     .await
     .unwrap()
@@ -248,7 +248,7 @@ impl Fixture {
     .unwrap();
     let response: Value = send(
       reqwest::Method::POST,
-      format!("/api/v1/users/{id}/tokens"),
+      format!("/api/v1/agents/{id}/tokens"),
       json!({"name":"agent","level":"metadata"}),
     )
     .await

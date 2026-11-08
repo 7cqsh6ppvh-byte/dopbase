@@ -403,9 +403,9 @@ async fn joining_a_group_follows_the_rule_for_direct_grants() {
   let (status, agent) = send(
     &router,
     "POST",
-    "/api/v1/users",
+    "/api/v1/agents",
     bob.browser(),
-    Some(json!({"email":"ci-bot","role":"ai_agent"})),
+    Some(json!({"name":"ci-bot"})),
   )
   .await;
   assert_eq!(status, 201, "{agent}");

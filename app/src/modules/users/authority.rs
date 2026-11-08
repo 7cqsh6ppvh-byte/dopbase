@@ -30,7 +30,7 @@ pub struct Account {
   pub id: String,
   pub email: String,
   pub is_root: bool,
-  /// Its role signs in with tokens only.
+  /// An AI agent, stored in `agents`.
   pub agent: bool,
   pub owner_id: Option<String>,
   /// The deepest level its role allows.
@@ -46,7 +46,7 @@ impl Account {
     id: &str,
   ) -> Result<Option<Self>, sqlx::Error> {
     let row: Option<AccountRow> = sqlx::query_as(
-      "SELECT u.email, u.is_root, u.role_id, COALESCE(r.sign_in = 'token_only', FALSE), u.owner_id FROM users u LEFT JOIN roles r ON r.id = u.role_id WHERE u.id = $1",
+      "SELECT COALESCE(u.email, g.name), a.is_root, a.role_id, a.kind = 'agent', g.owner_id FROM accounts a LEFT JOIN users u ON u.id = a.id LEFT JOIN agents g ON g.id = a.id WHERE a.id = $1",
     )
     .bind(id)
     .fetch_optional(&mut *conn)

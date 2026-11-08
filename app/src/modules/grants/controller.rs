@@ -103,9 +103,9 @@ pub async fn project_access(
 
 /// User access
 ///
-/// List an account's groups and the grants that reach it, its own and its
-/// groups'. Anyone can read their own. A person's needs users.view; an AI
-/// agent's needs agents.view_all, or agents.view when you own it.
+/// List a person's groups and the grants that reach them, their own and
+/// their groups'. Anyone can read their own; another person's needs
+/// users.view. An AI agent's is at `/api/v1/agents/{id}/access`.
 #[utoipa::path(
   get,
   path = crate::constants::api::users::ACCESS,
@@ -124,6 +124,12 @@ pub async fn user_access(
   identity: AuthIdentity,
   Path(id): Path<String>,
 ) -> Result<HttpResponse<UserAccessResponse>, crate::http::HttpError> {
+  crate::modules::accounts::require_kind(
+    state.db.pool(),
+    &id,
+    crate::modules::accounts::Kind::User,
+  )
+  .await?;
   Ok(HttpResponse::ok(
     service::user_access(&state, &identity, &id).await?,
     "USER_ACCESS_FETCHED",

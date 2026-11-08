@@ -73,13 +73,14 @@ async fn seed(
   assert_eq!(status, 201);
   let now = Utc::now().to_rfc3339();
   for statement in [
-    "INSERT INTO users(id,email,password_hash,role_id,created_at,updated_at,last_sign_in_at) VALUES('usr_member','member@dopbase.com','hash','rol_member',$1,$1,$1)",
-    "INSERT INTO users(id,email,role_id,owner_id,created_at,updated_at) VALUES('usr_agent','build-agent','rol_ai_agent','usr_member',$1,$1)",
+    "INSERT INTO accounts(id,kind,role_id,created_at,updated_at) VALUES('usr_member','user','rol_member',$1,$1),('usr_agent','agent','rol_ai_agent',$1,$1)",
+    "INSERT INTO users(id,email,password_hash,last_sign_in_at) VALUES('usr_member','member@dopbase.com','hash',$1)",
+    "INSERT INTO agents(id,name,owner_id) VALUES('usr_agent','build-agent','usr_member')",
     "INSERT INTO roles(id,name,max_level,created_at,updated_at) VALUES('rol_custom','Contractor','read',$1,$1)",
     "INSERT INTO role_capabilities(role_id,capability) VALUES('rol_custom','tokens.personal')",
     "INSERT INTO groups(id,name,created_at,updated_at) VALUES('grp_ops','Ops',$1,$1)",
-    "INSERT INTO group_members(group_id,user_id,created_at) VALUES('grp_ops','usr_member',$1)",
-    "INSERT INTO personal_tokens(id,user_id,name,token_hash,scope,level,created_at,expires_at) VALUES('ptk_member','usr_member','laptop',x'0102','all','read',$1,'2999-01-01T00:00:00.000Z')",
+    "INSERT INTO group_members(group_id,account_id,created_at) VALUES('grp_ops','usr_member',$1)",
+    "INSERT INTO personal_tokens(id,account_id,name,token_hash,scope,level,created_at,expires_at) VALUES('ptk_member','usr_member','laptop',x'0102','all','read',$1,'2999-01-01T00:00:00.000Z')",
   ] {
     sqlx::query(statement)
       .bind(&now)
@@ -130,6 +131,9 @@ async fn backup_then_restore_gives_back_every_table() {
     before.push(rows(state.db.pool(), table).await);
   }
   let users_before = rows(state.db.pool(), "users").await;
+  let accounts_before = rows(state.db.pool(), "accounts").await;
+  let agents_before = rows(state.db.pool(), "agents").await;
+  assert_eq!(agents_before.len(), 1, "the snapshot holds an AI agent");
   let audit_before = rows(state.db.pool(), "audit_events").await;
 
   // Changes after the snapshot that the restore must undo.
@@ -169,6 +173,8 @@ async fn backup_then_restore_gives_back_every_table() {
     );
   }
   assert_eq!(rows(state.db.pool(), "users").await, users_before);
+  assert_eq!(rows(state.db.pool(), "accounts").await, accounts_before);
+  assert_eq!(rows(state.db.pool(), "agents").await, agents_before);
   // The snapshot's records come back unchanged. It was taken just before
   // its own `backup.created` record, and the restore adds one record.
   let audit_after = rows(state.db.pool(), "audit_events").await;
@@ -253,11 +259,12 @@ async fn the_restoring_account_keeps_every_column() {
   )
   .await;
   assert_eq!(status, 201);
-  sqlx::query("UPDATE users SET last_sign_in_at = '2031-01-01T00:00:00.000Z' WHERE is_root = 1")
+  sqlx::query("UPDATE users SET last_sign_in_at = '2031-01-01T00:00:00.000Z' WHERE id = (SELECT id FROM accounts WHERE is_root = 1)")
     .execute(state.db.pool())
     .await
     .unwrap();
   let before = rows(state.db.pool(), "users").await;
+  let accounts_before = rows(state.db.pool(), "accounts").await;
 
   let (status, body, _) = call(
     &router,
@@ -269,11 +276,13 @@ async fn the_restoring_account_keeps_every_column() {
   .await;
   assert_eq!(status, 200, "{body}");
   assert_eq!(rows(state.db.pool(), "users").await, before);
-  let kept: Option<String> =
-    sqlx::query_scalar("SELECT last_sign_in_at FROM users WHERE is_root = 1")
-      .fetch_one(state.db.pool())
-      .await
-      .unwrap();
+  assert_eq!(rows(state.db.pool(), "accounts").await, accounts_before);
+  let kept: Option<String> = sqlx::query_scalar(
+    "SELECT u.last_sign_in_at FROM users u JOIN accounts a ON a.id = u.id WHERE a.is_root = 1",
+  )
+  .fetch_one(state.db.pool())
+  .await
+  .unwrap();
   assert_eq!(kept.as_deref(), Some("2031-01-01T00:00:00.000Z"));
   // The session that ran the restore still works.
   let (status, _, _) = call(&router, "GET", "/api/v1/projects", Some(&token), None).await;

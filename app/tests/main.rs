@@ -1517,6 +1517,8 @@ async fn disabled_web_ui_blocks_pages_and_assets_but_keeps_cli_api_and_optional_
   }
 }
 
+#[path = "modules/agents/agents.rs"]
+mod agents;
 #[path = "modules/audit/scope.rs"]
 mod audit_scope;
 #[path = "modules/auth/cli_device.rs"]
@@ -1555,8 +1557,6 @@ mod sso_presets;
 mod tokens_names;
 #[path = "modules/tokens/personal/tokens.rs"]
 mod tokens_personal_tokens;
-#[path = "modules/users/agents.rs"]
-mod users_agents;
 #[path = "modules/users/lifecycle.rs"]
 mod users_lifecycle;
 #[path = "modules/users/limit.rs"]

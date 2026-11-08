@@ -78,22 +78,17 @@ pub(super) async fn metadata_agent_token(
       body
     }
   };
-  let agent = send(
-    "POST",
-    "/api/v1/users".into(),
-    json!({"email":name,"role":"ai_agent"}),
-  )
-  .await;
+  let agent = send("POST", "/api/v1/agents".into(), json!({"name":name})).await;
   let id = agent["data"]["id"].as_str().unwrap();
   send(
     "PUT",
     "/api/v1/grants".into(),
-    json!({"principalType":"user","principalId":id,"scopeType":"project","scope":project,"level":"metadata"}),
+    json!({"principalType":"agent","principalId":id,"scopeType":"project","scope":project,"level":"metadata"}),
   )
   .await;
   let token = send(
     "POST",
-    format!("/api/v1/users/{id}/tokens"),
+    format!("/api/v1/agents/{id}/tokens"),
     json!({"name":"default","level":"metadata"}),
   )
   .await;

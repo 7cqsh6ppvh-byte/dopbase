@@ -12,24 +12,25 @@ async fn seeded() -> DbClient {
   let db = DbClient::connect("sqlite::memory:").await.unwrap();
   MIGRATOR.run(db.pool()).await.unwrap();
   for statement in [
-    "INSERT INTO users (id, email, password_hash, is_root, role_id, created_at, updated_at) VALUES ('usr_root', 'root@dopbase.com', 'h', 1, NULL, $1, $1), ('usr_alice', 'alice@dopbase.com', 'h', 0, 'rol_member', $1, $1), ('usr_bob', 'bob@dopbase.com', NULL, 0, 'rol_admin', $1, $1)",
-    "INSERT INTO users (id, email, password_hash, is_root, role_id, owner_id, created_at, updated_at) VALUES ('usr_bot', 'deploy-bot', NULL, 0, 'rol_ai_agent', 'usr_alice', $1, $1)",
+    "INSERT INTO accounts (id, kind, is_root, role_id, created_at, updated_at) VALUES ('usr_root', 'user', 1, NULL, $1, $1), ('usr_alice', 'user', 0, 'rol_member', $1, $1), ('usr_bob', 'user', 0, 'rol_admin', $1, $1), ('agt_bot', 'agent', 0, 'rol_ai_agent', $1, $1)",
+    "INSERT INTO users (id, email, password_hash) VALUES ('usr_root', 'root@dopbase.com', 'h'), ('usr_alice', 'alice@dopbase.com', 'h'), ('usr_bob', 'bob@dopbase.com', NULL)",
+    "INSERT INTO agents (id, name, owner_id) VALUES ('agt_bot', 'deploy-bot', 'usr_alice')",
     "INSERT INTO groups (id, name, created_by, created_at, updated_at) VALUES ('grp_backend', 'Backend', 'usr_bob', $1, $1)",
-    "INSERT INTO group_members (group_id, user_id, added_by, created_at) VALUES ('grp_backend', 'usr_alice', 'usr_bob', $1)",
+    "INSERT INTO group_members (group_id, account_id, added_by, created_at) VALUES ('grp_backend', 'usr_alice', 'usr_bob', $1)",
     "INSERT INTO projects (id, name, created_at, updated_at) VALUES ('prj_api', 'api', $1, $1), ('prj_web', 'web', $1, $1)",
     "INSERT INTO environments (id, project_id, name, protected, created_at, updated_at) VALUES ('env_api_dev', 'prj_api', 'dev', 0, $1, $1), ('env_api_prod', 'prj_api', 'prod', 1, $1, $1), ('env_web_dev', 'prj_web', 'dev', 0, $1, $1)",
-    "INSERT INTO grants (id, user_id, group_id, scope, project_id, environment_id, level, granted_by, created_at, updated_at) VALUES \
+    "INSERT INTO grants (id, account_id, group_id, scope, project_id, environment_id, level, granted_by, created_at, updated_at) VALUES \
        ('grt_1', 'usr_alice', NULL, 'project', 'prj_api', NULL, 'write', 'usr_bob', $1, $1), \
        ('grt_2', 'usr_alice', NULL, 'environment', 'prj_api', 'env_api_prod', 'read', 'usr_bob', $1, $1), \
        ('grt_3', NULL, 'grp_backend', 'all', NULL, NULL, 'metadata', 'usr_root', $1, $1), \
        ('grt_4', NULL, 'grp_backend', 'environment', 'prj_web', 'env_web_dev', 'read', 'usr_bob', $1, $1), \
-       ('grt_5', 'usr_bot', NULL, 'environment', 'prj_api', 'env_api_dev', 'read', 'usr_alice', $1, $1), \
+       ('grt_5', 'agt_bot', NULL, 'environment', 'prj_api', 'env_api_dev', 'read', 'usr_alice', $1, $1), \
        ('grt_6', 'usr_bob', NULL, 'project', 'prj_web', NULL, 'project_manager', 'usr_root', $1, $1)",
-    "INSERT INTO personal_tokens (id, user_id, name, token_hash, scope, project_id, environment_id, level, created_by, created_at, expires_at) VALUES \
+    "INSERT INTO personal_tokens (id, account_id, name, token_hash, scope, project_id, environment_id, level, created_by, created_at, expires_at) VALUES \
        ('ptk_web', 'usr_alice', 'web-ci', x'01', 'project', 'prj_web', NULL, 'read', 'usr_alice', $1, $1), \
        ('ptk_dev', 'usr_alice', 'api-dev', x'02', 'environment', 'prj_api', 'env_api_dev', 'write', 'usr_alice', $1, $1), \
        ('ptk_audit', 'usr_bob', 'audit', x'03', 'audit', NULL, NULL, 'none', 'usr_bob', $1, $1), \
-       ('ptk_bot', 'usr_bot', 'bot', x'04', 'all', NULL, NULL, 'metadata', 'usr_alice', $1, $1)",
+       ('ptk_bot', 'agt_bot', 'bot', x'04', 'all', NULL, NULL, 'metadata', 'usr_alice', $1, $1)",
   ] {
     sqlx::query(statement)
       .bind(T)
@@ -50,36 +51,59 @@ async fn count(
 #[tokio::test]
 async fn the_baseline_refuses_every_write_it_should() {
   let db = seeded().await;
+  // Accounts with no person or agent row yet, so the uniqueness cases below
+  // fail on the email or name alone.
+  sqlx::query("INSERT INTO accounts (id, kind, role_id, created_at, updated_at) VALUES ('usr_dup', 'user', 'rol_member', 't', 't'), ('agt_dup', 'agent', 'rol_ai_agent', 't', 't')")
+    .execute(db.pool())
+    .await
+    .unwrap();
   let refused = [
     // A second all-projects grant for a group.
     "INSERT INTO grants (id, group_id, scope, level, created_at, updated_at) VALUES ('bad1', 'grp_backend', 'all', 'read', 't', 't')",
     // Both a user and a group.
-    "INSERT INTO grants (id, user_id, group_id, scope, project_id, level, created_at, updated_at) VALUES ('bad2', 'usr_bob', 'grp_backend', 'project', 'prj_api', 'read', 't', 't')",
+    "INSERT INTO grants (id, account_id, group_id, scope, project_id, level, created_at, updated_at) VALUES ('bad2', 'usr_bob', 'grp_backend', 'project', 'prj_api', 'read', 't', 't')",
     // Neither.
     "INSERT INTO grants (id, scope, project_id, level, created_at, updated_at) VALUES ('bad3', 'project', 'prj_api', 'read', 't', 't')",
     // An environment named under the wrong project.
-    "INSERT INTO grants (id, user_id, scope, project_id, environment_id, level, created_at, updated_at) VALUES ('bad4', 'usr_bob', 'environment', 'prj_web', 'env_api_dev', 'read', 't', 't')",
+    "INSERT INTO grants (id, account_id, scope, project_id, environment_id, level, created_at, updated_at) VALUES ('bad4', 'usr_bob', 'environment', 'prj_web', 'env_api_dev', 'read', 't', 't')",
     // A user that doesn't exist.
-    "INSERT INTO grants (id, user_id, scope, project_id, level, created_at, updated_at) VALUES ('bad5', 'usr_ghost', 'project', 'prj_api', 'read', 't', 't')",
+    "INSERT INTO grants (id, account_id, scope, project_id, level, created_at, updated_at) VALUES ('bad5', 'usr_ghost', 'project', 'prj_api', 'read', 't', 't')",
     // Project manager on one environment.
-    "INSERT INTO grants (id, user_id, scope, project_id, environment_id, level, created_at, updated_at) VALUES ('bad6', 'usr_bob', 'environment', 'prj_api', 'env_api_dev', 'project_manager', 't', 't')",
+    "INSERT INTO grants (id, account_id, scope, project_id, environment_id, level, created_at, updated_at) VALUES ('bad6', 'usr_bob', 'environment', 'prj_api', 'env_api_dev', 'project_manager', 't', 't')",
     // A project grant with no project.
-    "INSERT INTO grants (id, user_id, scope, level, created_at, updated_at) VALUES ('bad7', 'usr_bob', 'project', 'read', 't', 't')",
+    "INSERT INTO grants (id, account_id, scope, level, created_at, updated_at) VALUES ('bad7', 'usr_bob', 'project', 'read', 't', 't')",
     // Widening a project grant to all projects by clearing its project.
     "UPDATE grants SET project_id = NULL WHERE id = 'grt_6'",
     // A personal token whose environment belongs to another project.
-    "INSERT INTO personal_tokens (id, user_id, name, token_hash, scope, project_id, environment_id, level, created_at, expires_at) VALUES ('bad8', 'usr_bob', 'x', x'09', 'environment', 'prj_web', 'env_api_dev', 'read', 't', 't')",
+    "INSERT INTO personal_tokens (id, account_id, name, token_hash, scope, project_id, environment_id, level, created_at, expires_at) VALUES ('bad8', 'usr_bob', 'x', x'09', 'environment', 'prj_web', 'env_api_dev', 'read', 't', 't')",
     // A second root.
-    "INSERT INTO users (id, email, is_root, created_at, updated_at) VALUES ('usr_root2', 'root2@dopbase.com', 1, 't', 't')",
+    "INSERT INTO accounts (id, kind, is_root, created_at, updated_at) VALUES ('usr_root2', 'user', 1, 't', 't')",
+    // Root is a person, never an AI agent.
+    "INSERT INTO accounts (id, kind, is_root, created_at, updated_at) VALUES ('agt_root', 'agent', 1, 't', 't')",
     // Case-insensitive uniqueness without COLLATE NOCASE.
-    "INSERT INTO users (id, email, role_id, created_at, updated_at) VALUES ('usr_dup', 'ALICE@dopbase.com', 'rol_member', 't', 't')",
+    "INSERT INTO users (id, email) VALUES ('usr_dup', 'ALICE@dopbase.com')",
+    "INSERT INTO agents (id, name, owner_id) VALUES ('agt_dup', 'Deploy-Bot', 'usr_alice')",
     "INSERT INTO groups (id, name, created_at, updated_at) VALUES ('grp_dup', 'backend', 't', 't')",
+    // A person row for an AI agent's account, and an agent row for a
+    // person's: each kind keeps to its own table.
+    "INSERT INTO users (id, email) VALUES ('agt_bot', 'bot@dopbase.com')",
+    "INSERT INTO agents (id, name, owner_id) VALUES ('usr_bob', 'bob-bot', 'usr_alice')",
+    // A person row with no account at all.
+    "INSERT INTO users (id, email) VALUES ('usr_ghost', 'ghost@dopbase.com')",
+    // An AI agent owned by another AI agent, or by nobody.
+    "UPDATE agents SET owner_id = 'agt_bot' WHERE id = 'agt_bot'",
+    "UPDATE agents SET owner_id = NULL WHERE id = 'agt_bot'",
+    // Only people sign in: no session, SSO link or passcode for an agent.
+    "INSERT INTO sessions (id, user_id, kind, token_hash, created_at, last_used_at, recent_auth_at, idle_expires_at, absolute_expires_at) VALUES ('ses_bot', 'agt_bot', 'cli', x'0b', 't', 't', 't', 't', 't')",
+    "INSERT INTO passcodes (id, user_id, purpose, code_hash, created_at, expires_at) VALUES ('psc_bot', 'agt_bot', 'launch', x'0c', 't', 't')",
+    // A runner token made by an AI agent.
+    "INSERT INTO runner_tokens (id, environment_id, name, token_hash, created_by, created_at) VALUES ('tok_bot', 'env_api_dev', 'bot', x'0d', 'agt_bot', 't')",
     // An owner who still owns an AI agent.
-    "DELETE FROM users WHERE id = 'usr_alice'",
+    "DELETE FROM accounts WHERE id = 'usr_alice'",
     // A role in use.
     "DELETE FROM roles WHERE id = 'rol_ai_agent'",
     // A personal token that never expires.
-    "INSERT INTO personal_tokens (id, user_id, name, token_hash, scope, level, created_at) VALUES ('bad9', 'usr_bob', 'y', x'0a', 'all', 'read', 't')",
+    "INSERT INTO personal_tokens (id, account_id, name, token_hash, scope, level, created_at) VALUES ('bad9', 'usr_bob', 'y', x'0a', 'all', 'read', 't')",
   ];
   for statement in refused {
     assert!(
@@ -103,9 +127,9 @@ async fn the_baseline_refuses_every_write_it_should() {
 async fn upserts_keep_the_grant_and_move_only_its_update_time() {
   let db = seeded().await;
   let (id, level, created_at, updated_at): (String, String, String, String) = sqlx::query_as(
-    "INSERT INTO grants (id, user_id, scope, project_id, level, granted_by, created_at, updated_at) \
+    "INSERT INTO grants (id, account_id, scope, project_id, level, granted_by, created_at, updated_at) \
      VALUES ('grt_new', 'usr_alice', 'project', 'prj_api', 'manage', 'usr_bob', $1, $1) \
-     ON CONFLICT (user_id, project_id) WHERE scope = 'project' \
+     ON CONFLICT (account_id, project_id) WHERE scope = 'project' \
      DO UPDATE SET level = excluded.level, granted_by = excluded.granted_by, updated_at = excluded.updated_at \
      RETURNING id, level, created_at, updated_at",
   )
@@ -123,9 +147,9 @@ async fn upserts_keep_the_grant_and_move_only_its_update_time() {
     ("grt_1", "manage", T, "2026-11-07T10:00:00.000Z")
   );
   let (id, level): (String, String) = sqlx::query_as(
-    "INSERT INTO grants (id, user_id, scope, project_id, environment_id, level, granted_by, created_at, updated_at) \
+    "INSERT INTO grants (id, account_id, scope, project_id, environment_id, level, granted_by, created_at, updated_at) \
      VALUES ('grt_new2', 'usr_alice', 'environment', 'prj_api', 'env_api_prod', 'none', 'usr_bob', $1, $1) \
-     ON CONFLICT (user_id, environment_id) \
+     ON CONFLICT (account_id, environment_id) \
      DO UPDATE SET level = excluded.level, granted_by = excluded.granted_by, updated_at = excluded.updated_at \
      RETURNING id, level",
   )
@@ -214,20 +238,25 @@ async fn deletes_cascade_where_the_old_triggers_did() {
 
   // Once the agent moves to root, alice can go, and what she made stays
   // with nobody named as its maker.
-  sqlx::query("UPDATE users SET owner_id = 'usr_root' WHERE id = 'usr_bot'")
+  sqlx::query("UPDATE agents SET owner_id = 'usr_root' WHERE id = 'agt_bot'")
     .execute(db.pool())
     .await
     .unwrap();
-  sqlx::query("DELETE FROM users WHERE id = 'usr_alice'")
+  sqlx::query("DELETE FROM accounts WHERE id = 'usr_alice'")
     .execute(db.pool())
     .await
     .unwrap();
   assert_eq!(
     count(
       &db,
-      "SELECT COUNT(*) FROM grants WHERE user_id = 'usr_alice'"
+      "SELECT COUNT(*) FROM grants WHERE account_id = 'usr_alice'"
     )
     .await,
+    0
+  );
+  // Deleting the account took its person row with it.
+  assert_eq!(
+    count(&db, "SELECT COUNT(*) FROM users WHERE id = 'usr_alice'").await,
     0
   );
   assert_eq!(
@@ -237,6 +266,21 @@ async fn deletes_cascade_where_the_old_triggers_did() {
     )
     .await,
     1
+  );
+
+  // Deleting an AI agent's account takes its agent row, grants and tokens.
+  sqlx::query("DELETE FROM accounts WHERE id = 'agt_bot'")
+    .execute(db.pool())
+    .await
+    .unwrap();
+  assert_eq!(count(&db, "SELECT COUNT(*) FROM agents").await, 0);
+  assert_eq!(
+    count(
+      &db,
+      "SELECT COUNT(*) FROM personal_tokens WHERE account_id = 'agt_bot'"
+    )
+    .await,
+    0
   );
 
   let dangling: Vec<(String,)> = sqlx::query_as("SELECT \"table\" FROM pragma_foreign_key_check")

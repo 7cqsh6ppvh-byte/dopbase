@@ -104,7 +104,7 @@ pub(super) async fn initialization_required(config: &ServerConfig) -> Result<boo
     if !has_admins {
       return Ok::<bool, sqlx::Error>(true);
     }
-    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users")
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM accounts")
       .fetch_one(&mut connection)
       .await?;
     Ok(count == 0)

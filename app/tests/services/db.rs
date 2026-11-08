@@ -59,11 +59,13 @@ async fn creates_owner_only_database_file() {
 
 #[tokio::test]
 async fn migrations_apply_rollback_and_reapply() {
-  const TABLES: [&str; 21] = [
+  const TABLES: [&str; 23] = [
     "instance_metadata",
     "roles",
     "role_capabilities",
+    "accounts",
     "users",
+    "agents",
     "sessions",
     "sso_providers",
     "user_identities",
@@ -83,13 +85,14 @@ async fn migrations_apply_rollback_and_reapply() {
     "audit_chain_anchor",
   ];
   const TRIGGERS: [&str; 1] = ["audit_events_sealed_immutable"];
-  const INDEXES: [&str; 8] = [
+  const INDEXES: [&str; 9] = [
     "users_email_uq",
-    "users_root_uq",
+    "accounts_root_uq",
+    "agents_name_uq",
     "sessions_idle_idx",
     "audit_events_created_idx",
     "audit_events_action_idx",
-    "grants_user_all_uq",
+    "grants_account_all_uq",
     "grants_group_environment_uq",
     "personal_tokens_environment_idx",
   ];
@@ -147,7 +150,13 @@ async fn foreign_keys_cascade_dependent_records() {
     .unwrap();
   MIGRATOR.run(db.pool()).await.unwrap();
 
-  sqlx::query("INSERT INTO users(id,email,password_hash,is_root,role_id,created_at,updated_at) VALUES('usr_test','admin@dopbase.com','hash',0,'rol_member','now','now')").execute(db.pool()).await.unwrap();
+  sqlx::query("INSERT INTO accounts(id,kind,is_root,role_id,created_at,updated_at) VALUES('usr_test','user',0,'rol_member','now','now')").execute(db.pool()).await.unwrap();
+  sqlx::query(
+    "INSERT INTO users(id,email,password_hash) VALUES('usr_test','admin@dopbase.com','hash')",
+  )
+  .execute(db.pool())
+  .await
+  .unwrap();
   sqlx::query("INSERT INTO sessions(id,user_id,kind,token_hash,created_at,last_used_at,recent_auth_at,idle_expires_at,absolute_expires_at) VALUES('ses_test','usr_test','cli',X'01','now','now','now','later','later')").execute(db.pool()).await.unwrap();
   sqlx::query(
     "INSERT INTO projects(id,name,created_at,updated_at) VALUES('prj_test','project','now','now')",
@@ -168,7 +177,7 @@ async fn foreign_keys_cascade_dependent_records() {
       .unwrap();
   assert!(expiry.is_none());
 
-  sqlx::query("DELETE FROM users WHERE id = 'usr_test'")
+  sqlx::query("DELETE FROM accounts WHERE id = 'usr_test'")
     .execute(db.pool())
     .await
     .unwrap();

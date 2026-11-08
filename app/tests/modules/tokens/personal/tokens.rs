@@ -7,10 +7,16 @@ async fn token(
   user: &str,
   body: Value,
 ) -> (u16, Value) {
+  // AI agents' tokens live under /agents, everyone else's under /users.
+  let kind = if user.starts_with("agt_") {
+    "agents"
+  } else {
+    "users"
+  };
   send(
     router,
     "POST",
-    &format!("/api/v1/users/{user}/tokens"),
+    &format!("/api/v1/{kind}/{user}/tokens"),
     by.browser(),
     Some(body),
   )
@@ -128,14 +134,14 @@ async fn a_personal_token_reaches_its_account_s_live_access_within_its_scope() {
   assert_eq!(status, 404);
 
   // A disabled account's tokens stop working.
-  sqlx::query("UPDATE users SET status = 'disabled' WHERE id = ?")
+  sqlx::query("UPDATE accounts SET status = 'disabled' WHERE id = ?")
     .bind(&member.id)
     .execute(state.db.pool())
     .await
     .unwrap();
   let (status, _) = send(&router, "GET", "/api/v1/projects", As::Token(&ci), None).await;
   assert_eq!(status, 401);
-  sqlx::query("UPDATE users SET status = 'active' WHERE id = ?")
+  sqlx::query("UPDATE accounts SET status = 'active' WHERE id = ?")
     .bind(&member.id)
     .execute(state.db.pool())
     .await
@@ -183,9 +189,9 @@ async fn an_ai_agent_never_reaches_more_than_its_owner() {
   let (status, body) = send(
     &router,
     "POST",
-    "/api/v1/users",
+    "/api/v1/agents",
     owner.browser(),
-    Some(json!({"email":"review-bot","role":"ai_agent"})),
+    Some(json!({"name":"review-bot"})),
   )
   .await;
   assert_eq!(status, 201, "{body}");
@@ -193,7 +199,7 @@ async fn an_ai_agent_never_reaches_more_than_its_owner() {
   let agent = body["data"]["id"].as_str().unwrap().to_owned();
   // Root gives the agent read on everything; the owner manages all
   // projects, so the agent reads both.
-  grant(&router, &root, ("user", &agent), ("all", None), "read").await;
+  grant(&router, &root, ("agent", &agent), ("all", None), "read").await;
   let (status, body) = token(
     &router,
     &owner,
@@ -271,7 +277,7 @@ async fn an_ai_agent_never_reaches_more_than_its_owner() {
   .await;
   assert_eq!(status, 409, "{body}");
   assert!(body["error"]["OWNS_AI_AGENTS"].is_string());
-  sqlx::query("UPDATE users SET status = 'disabled' WHERE id = ?")
+  sqlx::query("UPDATE accounts SET status = 'disabled' WHERE id = ?")
     .bind(&owner.id)
     .execute(state.db.pool())
     .await
@@ -286,7 +292,7 @@ async fn an_ai_agent_never_reaches_more_than_its_owner() {
   let (status, body) = send(
     &router,
     "PATCH",
-    &format!("/api/v1/users/{agent}"),
+    &format!("/api/v1/agents/{agent}"),
     root.browser(),
     Some(json!({"ownerId":auditor.id})),
   )
@@ -297,7 +303,7 @@ async fn an_ai_agent_never_reaches_more_than_its_owner() {
   let (status, body) = send(
     &router,
     "PATCH",
-    &format!("/api/v1/users/{agent}"),
+    &format!("/api/v1/agents/{agent}"),
     root.browser(),
     Some(json!({"ownerId":deputy.id})),
   )
@@ -309,7 +315,7 @@ async fn an_ai_agent_never_reaches_more_than_its_owner() {
   let (status, body) = send(
     &router,
     "PATCH",
-    &format!("/api/v1/users/{agent}"),
+    &format!("/api/v1/agents/{agent}"),
     root.browser(),
     Some(json!({"ownerId":root.id})),
   )
@@ -350,9 +356,9 @@ async fn a_root_owned_ai_agent_writes_where_it_is_granted_write() {
   let (status, body) = send(
     &router,
     "POST",
-    "/api/v1/users",
+    "/api/v1/agents",
     root.browser(),
-    Some(json!({"email":"solo-bot","role":"ai_agent"})),
+    Some(json!({"name":"solo-bot"})),
   )
   .await;
   assert_eq!(status, 201, "{body}");
@@ -361,7 +367,7 @@ async fn a_root_owned_ai_agent_writes_where_it_is_granted_write() {
   grant(
     &router,
     &root,
-    ("user", &agent),
+    ("agent", &agent),
     ("project", Some("payments")),
     "write",
   )
@@ -437,9 +443,9 @@ async fn replacing_an_agent_s_token_revokes_its_other_live_tokens_in_one_step() 
   let (_, body) = send(
     &router,
     "POST",
-    "/api/v1/users",
+    "/api/v1/agents",
     owner.browser(),
-    Some(json!({"email":"deploy-bot","role":"ai_agent"})),
+    Some(json!({"name":"deploy-bot"})),
   )
   .await;
   let agent = body["data"]["id"].as_str().unwrap().to_owned();

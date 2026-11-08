@@ -338,6 +338,43 @@ pub mod users {
   }
 }
 
+pub mod agents {
+  pub const COLLECTION: &str = api_path!("/agents");
+  pub const ITEM: &str = api_path!("/agents/{id}");
+  pub const DISABLE: &str = api_path!("/agents/{id}/disable");
+  pub const ENABLE: &str = api_path!("/agents/{id}/enable");
+  pub const ACCESS: &str = api_path!("/agents/{id}/access");
+  pub const TOKENS: &str = api_path!("/agents/{id}/tokens");
+  pub const TOKEN_REVOKE: &str = api_path!("/agents/{id}/tokens/{token_id}/revoke");
+
+  pub fn item(id: &str) -> String {
+    super::render(ITEM, &[("id", id)])
+  }
+
+  pub fn disable(id: &str) -> String {
+    super::render(DISABLE, &[("id", id)])
+  }
+
+  pub fn enable(id: &str) -> String {
+    super::render(ENABLE, &[("id", id)])
+  }
+
+  pub fn access(id: &str) -> String {
+    super::render(ACCESS, &[("id", id)])
+  }
+
+  pub fn tokens(id: &str) -> String {
+    super::render(TOKENS, &[("id", id)])
+  }
+
+  pub fn token_revoke(
+    id: &str,
+    token_id: &str,
+  ) -> String {
+    super::render(TOKEN_REVOKE, &[("id", id), ("token_id", token_id)])
+  }
+}
+
 pub mod roles {
   pub const COLLECTION: &str = api_path!("/roles");
   pub const ITEM: &str = api_path!("/roles/{id}");

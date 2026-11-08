@@ -5,8 +5,8 @@ pub async fn admin_by_email(
 ) -> Result<Option<(String, String, String, String)>, sqlx::Error> {
   sqlx::query_as(concat!(
     "SELECT u.id, u.email, COALESCE(u.password_hash, ''), ",
-    crate::legacy_role_sql!("u"),
-    " FROM users u WHERE lower(u.email) = lower($1)"
+    crate::legacy_role_sql!("a"),
+    " FROM users u JOIN accounts a ON a.id = u.id WHERE lower(u.email) = lower($1)"
   ))
   .bind(email)
   .fetch_optional(pool)
@@ -147,11 +147,15 @@ pub async fn set_password_hash(
   hash: &str,
   now: &str,
 ) -> Result<(), sqlx::Error> {
-  sqlx::query("UPDATE users SET password_hash=$1,updated_at=$2 WHERE id=$3")
+  sqlx::query("UPDATE users SET password_hash=$1 WHERE id=$2")
     .bind(hash)
+    .bind(admin_id)
+    .execute(&mut *conn)
+    .await?;
+  sqlx::query("UPDATE accounts SET updated_at=$1 WHERE id=$2")
     .bind(now)
     .bind(admin_id)
-    .execute(conn)
+    .execute(&mut *conn)
     .await?;
   Ok(())
 }
@@ -164,8 +168,8 @@ pub async fn account(
 ) -> Result<Option<(String, String)>, sqlx::Error> {
   sqlx::query_as(concat!(
     "SELECT u.email, ",
-    crate::legacy_role_sql!("u"),
-    " FROM users u WHERE u.id = $1 AND u.status = 'active'"
+    crate::legacy_role_sql!("a"),
+    " FROM users u JOIN accounts a ON a.id = u.id WHERE u.id = $1 AND a.status = 'active'"
   ))
   .bind(admin_id)
   .fetch_optional(conn)

@@ -12,7 +12,7 @@ use crate::{
   },
   http::HttpError,
   models::{AdminRole, AuthIdentity},
-  modules::{common, grants, grants::model::GroupRef, tokens},
+  modules::{accounts::Kind, common, grants, grants::model::GroupRef, tokens},
   services::{
     authx::{self, Access, Capability, Catalog, Level},
     features::Feature,
@@ -205,23 +205,28 @@ async fn require_agent_control(
   require_within(state, identity, id).await
 }
 
-/// The account someone means to change. Without users.manage only AI
-/// agents can be theirs to change, so a person, root, and a missing id all
-/// get the same refusal and ids can't be probed.
+/// The account of `kind` someone means to change. An account of the other
+/// kind counts as missing. Without users.manage only AI agents can be
+/// theirs to change, so a person, root, and a missing id all get the same
+/// refusal and ids can't be probed.
 async fn changeable(
   state: &AppState,
   identity: &AuthIdentity,
   id: &str,
+  kind: Kind,
 ) -> Result<Account, HttpError> {
   let (_, access) = caller(identity)?;
   let manages_people = access.has(Capability::UsersManage);
-  match repository::account(state.db.pool(), id).await? {
+  let account = repository::account(state.db.pool(), id)
+    .await?
+    .filter(|account| account.agent == kind.is_agent());
+  match account {
     Some(account) if account.agent || manages_people => Ok(account),
     _ if !manages_people => Err(HttpError::forbidden(
       AUTHORIZATION_DENIED,
       "Your role does not allow this operation.",
     )),
-    _ => Err(user_not_found()),
+    _ => Err(kind.not_found()),
   }
 }
 
@@ -306,7 +311,22 @@ async fn require_room(
 }
 
 fn user_not_found() -> HttpError {
-  HttpError::not_found("USER_NOT_FOUND", "The user was not found.")
+  Kind::User.not_found()
+}
+
+/// The answer when a person's email or an AI agent's name is already used.
+fn taken(agent: bool) -> HttpError {
+  if agent {
+    HttpError::conflict(
+      "AGENT_NAME_TAKEN",
+      "An AI agent with this name already exists.",
+    )
+  } else {
+    HttpError::conflict(
+      "EMAIL_ALREADY_EXISTS",
+      "An account with this email already exists.",
+    )
+  }
 }
 
 /// The all-projects grant a new or changed account starts with. Only root
@@ -359,9 +379,11 @@ async fn fetch_user(
   user(row, groups)
 }
 
+/// The accounts of `kind` the caller may see.
 pub async fn list(
   state: &AppState,
   identity: &AuthIdentity,
+  kind: Kind,
 ) -> Result<Vec<UserResponse>, HttpError> {
   let (actor_id, access) = require_any_browser(identity, &ACCOUNT_VIEWERS)?;
   let mut groups: HashMap<String, Vec<GroupRef>> = HashMap::new();
@@ -371,7 +393,7 @@ pub async fn list(
   repository::list(state.db.pool())
     .await?
     .into_iter()
-    .filter(|row| sees(access, actor_id, row))
+    .filter(|row| row.agent == kind.is_agent() && sees(access, actor_id, row))
     .map(|row| {
       let mine = groups.remove(&row.id).unwrap_or_default();
       user(row, mine)
@@ -397,28 +419,44 @@ pub async fn get(
   state: &AppState,
   identity: &AuthIdentity,
   id: &str,
+  kind: Kind,
 ) -> Result<UserResponse, HttpError> {
   let (actor_id, access) = require_any_browser(identity, &ACCOUNT_VIEWERS)?;
-  // An account the caller may not see doesn't exist for them.
+  // An account the caller may not see, or of the other kind, doesn't exist
+  // for them.
   let row = repository::find(state.db.pool(), id)
     .await?
-    .filter(|row| sees(access, actor_id, row))
-    .ok_or_else(user_not_found)?;
+    .filter(|row| row.agent == kind.is_agent() && sees(access, actor_id, row))
+    .ok_or_else(|| kind.not_found())?;
   let groups = grants::repository::groups_of(state.db.pool(), id).await?;
   user(row, groups)
 }
 
+/// Adds a person (`kind` user) or an AI agent (`kind` agent). The role
+/// must fit the kind: people get roles that sign in, agents roles that use
+/// tokens only.
 pub async fn create(
   state: &AppState,
   identity: &AuthIdentity,
   headers: &HeaderMap,
   request: CreateUserRequest,
+  kind: Kind,
 ) -> Result<UserResponse, HttpError> {
   require_mutation(identity, headers)?;
   require_recent_browser_auth(identity)?;
   require_any_browser(identity, &[Capability::UsersManage, Capability::AgentsView])?;
   let chosen = choose_role(state, request.role, request.role_id.as_deref()).await?;
   let agent = chosen.token_only;
+  if agent != kind.is_agent() {
+    return Err(HttpError::bad_request(
+      "ROLE_INVALID",
+      if agent {
+        "AI agents are added from /api/v1/agents."
+      } else {
+        "An AI agent needs a role that signs in with tokens only."
+      },
+    ));
+  }
   // Whoever creates an AI agent owns it, so it takes agents.view, which an
   // owner needs to run it; agents.manage alone doesn't. People are added
   // with users.manage.
@@ -433,7 +471,7 @@ pub async fn create(
   if request.owner_id.is_some() {
     return Err(HttpError::bad_request(
       "OWNER_NOT_SETTABLE",
-      "A new AI agent belongs to whoever creates it. Change its owner afterwards with ownerId on PATCH /api/v1/users/{id}.",
+      "A new AI agent belongs to whoever creates it. Change its owner afterwards with ownerId on PATCH /api/v1/agents/{id}.",
     ));
   }
   // The feature checks come after the caller's own, so someone who may not
@@ -489,7 +527,11 @@ pub async fn create(
       )])));
     }
   };
-  let id = token::public_id("usr_");
+  let id = token::public_id(if agent {
+    crate::constants::tokens::AGENT_ID_PREFIX
+  } else {
+    crate::constants::tokens::ADMIN_ID_PREFIX
+  });
   let now = Utc::now().stamp();
   let (actor_id, actor_email) = actor(identity);
   require_assignable(state, identity, &chosen.id).await?;
@@ -514,12 +556,7 @@ pub async fn create(
   match inserted {
     Ok(true) => {}
     Ok(false) => return Err(user_limit_reached(limit.unwrap_or_default())),
-    Err(error) if error.to_string().contains("UNIQUE") => {
-      return Err(HttpError::conflict(
-        "EMAIL_ALREADY_EXISTS",
-        "An account with this email already exists.",
-      ));
-    }
+    Err(error) if error.to_string().contains("UNIQUE") => return Err(taken(agent)),
     Err(error) => return Err(error.into()),
   }
   if let Some(level) = starting_grant(identity, &chosen.id) {
@@ -560,11 +597,12 @@ pub async fn update(
   headers: &HeaderMap,
   id: &str,
   request: UpdateUserRequest,
+  kind: Kind,
 ) -> Result<UserResponse, HttpError> {
   require_mutation(identity, headers)?;
   require_recent_browser_auth(identity)?;
   require_any_browser(identity, &ACCOUNT_CHANGERS)?;
-  let account = changeable(state, identity, id).await?;
+  let account = changeable(state, identity, id, kind).await?;
   let Account {
     email: old_email,
     is_root,
@@ -673,10 +711,7 @@ pub async fn update(
   .await;
   if let Err(error) = updated {
     if error.to_string().contains("UNIQUE") {
-      return Err(HttpError::conflict(
-        "EMAIL_ALREADY_EXISTS",
-        "An account with this email already exists.",
-      ));
+      return Err(taken(agent));
     }
     return Err(error.into());
   }
@@ -762,6 +797,7 @@ pub async fn delete(
   identity: &AuthIdentity,
   headers: &HeaderMap,
   id: &str,
+  kind: Kind,
 ) -> Result<(), HttpError> {
   require_mutation(identity, headers)?;
   require_recent_browser_auth(identity)?;
@@ -773,7 +809,7 @@ pub async fn delete(
       "You cannot delete your own account.",
     ));
   }
-  let account = changeable(state, identity, id).await?;
+  let account = changeable(state, identity, id, kind).await?;
   if account.is_root {
     return Err(HttpError::forbidden(
       "ROOT_PROTECTED",
@@ -819,6 +855,10 @@ pub async fn unlink_sso(
   require_recent_browser_auth(identity)?;
   require_capability_browser(identity, Capability::UsersManage)?;
   let target = fetch_user(state, id).await?;
+  // AI agents never sign in, so they have no single sign-on to unlink.
+  if target.role == AdminRole::AiAgent {
+    return Err(user_not_found());
+  }
   let (actor_id, _) = actor(identity);
   // Only root changes root.
   if target.role == AdminRole::Root && id != actor_id {
@@ -843,6 +883,7 @@ pub async fn set_status(
   headers: &HeaderMap,
   id: &str,
   status: UserStatus,
+  kind: Kind,
 ) -> Result<UserResponse, HttpError> {
   require_mutation(identity, headers)?;
   require_recent_browser_auth(identity)?;
@@ -859,7 +900,7 @@ pub async fn set_status(
       },
     ));
   }
-  let account = changeable(state, identity, id).await?;
+  let account = changeable(state, identity, id, kind).await?;
   if account.is_root {
     return Err(HttpError::forbidden(
       "ROOT_PROTECTED",

@@ -412,7 +412,7 @@ async fn assert_upgraded(
   }
   // Grants became keys; the one naming a deleted environment is gone.
   let grants: Vec<(String, Option<String>, Option<String>, String)> = sqlx::query_as(
-    "SELECT id, user_id, group_id, scope FROM grants WHERE id IN ('grt_project','grt_env','grt_gone') ORDER BY id",
+    "SELECT id, account_id, group_id, scope FROM grants WHERE id IN ('grt_project','grt_env','grt_gone') ORDER BY id",
   )
   .fetch_all(state.db.pool())
   .await
@@ -434,6 +434,24 @@ async fn assert_upgraded(
       ),
     ]
   );
+  // The AI agent moved out of the people table: its name is in `agents`,
+  // with its owner, and only people are left in `users`.
+  let agent: (String, String, String) = sqlx::query_as(
+    "SELECT a.kind, g.name, g.owner_id FROM accounts a JOIN agents g ON g.id = a.id WHERE a.id = 'usr_agent'",
+  )
+  .fetch_one(state.db.pool())
+  .await
+  .unwrap();
+  assert_eq!(
+    agent,
+    ("agent".into(), "build-agent".into(), "usr_member".into())
+  );
+  let agent_as_person: i64 =
+    sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE id = 'usr_agent'")
+      .fetch_one(state.db.pool())
+      .await
+      .unwrap();
+  assert_eq!(agent_as_person, 0);
   // The layout moved onto the environment, timestamps took one shape.
   let (layout, updated): (Option<String>, String) =
     sqlx::query_as("SELECT env_layout, updated_at FROM environments WHERE id = 'env_prod'")
@@ -559,14 +577,16 @@ async fn restore_on_a_running_instance_upgrades_a_0_1_x_backup() {
   .await;
   assert_eq!(status, 200, "{restored}");
   // The admin who restored stays; the backup's root gives way.
-  let roots: Vec<String> = sqlx::query_scalar("SELECT email FROM users WHERE is_root = 1")
-    .fetch_all(state.db.pool())
-    .await
-    .unwrap();
+  let roots: Vec<String> = sqlx::query_scalar(
+    "SELECT u.email FROM users u JOIN accounts a ON a.id = u.id WHERE a.is_root = 1",
+  )
+  .fetch_all(state.db.pool())
+  .await
+  .unwrap();
   assert_eq!(roots, ["admin@dopbase.com"]);
   // The agent's owner was the backup's member, who came across.
   let owner: Option<String> =
-    sqlx::query_scalar("SELECT owner_id FROM users WHERE id = 'usr_agent'")
+    sqlx::query_scalar("SELECT owner_id FROM agents WHERE id = 'usr_agent'")
       .fetch_one(state.db.pool())
       .await
       .unwrap();
@@ -711,11 +731,12 @@ async fn a_backup_from_0_1_9_is_upgraded_too() {
   assert_eq!(revealed["data"]["value"], "from-0.1.9");
   // The 0.1.x role migration gave the member their access, and it came
   // across as a real all-projects grant.
-  let member_grant: String =
-    sqlx::query_scalar("SELECT level FROM grants WHERE user_id = 'usr_member' AND scope = 'all'")
-      .fetch_one(state.db.pool())
-      .await
-      .unwrap();
+  let member_grant: String = sqlx::query_scalar(
+    "SELECT level FROM grants WHERE account_id = 'usr_member' AND scope = 'all'",
+  )
+  .fetch_one(state.db.pool())
+  .await
+  .unwrap();
   assert_eq!(member_grant, "write");
   state.db.close().await;
 }

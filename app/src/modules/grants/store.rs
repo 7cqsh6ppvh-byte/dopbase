@@ -139,7 +139,7 @@ pub async fn set_all_projects(
   now: &str,
 ) -> Result<(), HttpError> {
   let current: Option<String> =
-    sqlx::query_scalar("SELECT id FROM grants WHERE user_id = $1 AND scope = 'all'")
+    sqlx::query_scalar("SELECT id FROM grants WHERE account_id = $1 AND scope = 'all'")
       .bind(user_id)
       .fetch_optional(&mut *conn)
       .await?;

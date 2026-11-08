@@ -131,7 +131,19 @@ async fn mint_launch_passcode(
       .bind(email)
       .fetch_optional(db.pool())
       .await?;
-  let (admin_id, email) = account.context("no account exists with that email")?;
+  let Some((admin_id, email)) = account else {
+    // AI agents have a name, not an email, so say why one can't sign in
+    // rather than claim it doesn't exist.
+    let agent: Option<String> =
+      sqlx::query_scalar("SELECT name FROM agents WHERE lower(name) = lower($1)")
+        .bind(email)
+        .fetch_optional(db.pool())
+        .await?;
+    if let Some(name) = agent {
+      bail!("{name} is an AI agent and signs in with tokens only, so it can't use a passcode");
+    }
+    bail!("no account exists with that email");
+  };
   let mut connection = db.pool().acquire().await?;
   let access = authx::load_access(&mut connection, &admin_id, &config.features).await?;
   drop(connection);
@@ -228,7 +240,7 @@ async fn factory_reset_offline(
   let db = crate::services::db::DbClient::connect(&config.database_url).await?;
 
   let root: Option<(String, String)> =
-    sqlx::query_as("SELECT email, COALESCE(password_hash, '') FROM users WHERE is_root = 1")
+    sqlx::query_as("SELECT u.email, COALESCE(u.password_hash, '') FROM users u JOIN accounts a ON a.id = u.id WHERE a.is_root = 1")
       .fetch_optional(db.pool())
       .await?;
   let (root_email, root_password_hash) =
@@ -566,8 +578,12 @@ async fn reset_password_in(
   check_schema(db).await?;
   let now = chrono::Utc::now().stamp();
   let mut tx = crate::services::change::Change::begin(db.pool()).await?;
-  let updated = sqlx::query("UPDATE users SET password_hash=$1,updated_at=$2 WHERE id=$3")
+  let updated = sqlx::query("UPDATE users SET password_hash=$1 WHERE id=$2")
     .bind(hash)
+    .bind(&admin_id)
+    .execute(&mut *tx)
+    .await?;
+  sqlx::query("UPDATE accounts SET updated_at=$1 WHERE id=$2")
     .bind(&now)
     .bind(&admin_id)
     .execute(&mut *tx)
@@ -580,11 +596,13 @@ async fn reset_password_in(
     .execute(&mut *tx)
     .await?;
   // Tokens made under the old password stop working with it.
-  sqlx::query("UPDATE personal_tokens SET revoked_at=$1 WHERE user_id=$2 AND revoked_at IS NULL")
-    .bind(&now)
-    .bind(&admin_id)
-    .execute(&mut *tx)
-    .await?;
+  sqlx::query(
+    "UPDATE personal_tokens SET revoked_at=$1 WHERE account_id=$2 AND revoked_at IS NULL",
+  )
+  .bind(&now)
+  .bind(&admin_id)
+  .execute(&mut *tx)
+  .await?;
   crate::modules::common::audit(
     &mut tx,
     "system",

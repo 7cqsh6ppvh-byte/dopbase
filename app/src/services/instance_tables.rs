@@ -6,10 +6,12 @@ use sqlx::SqliteConnection;
 /// Every table with instance data, parents before children. Insert in this
 /// order and delete in reverse. `instance_metadata` is left out: it holds
 /// the instance's own key check, not data.
-pub const INSTANCE_TABLES: [&str; 20] = [
+pub const INSTANCE_TABLES: [&str; 22] = [
   "roles",
   "role_capabilities",
+  "accounts",
   "users",
+  "agents",
   "sessions",
   "sso_providers",
   "user_identities",
@@ -37,13 +39,6 @@ pub async fn wipe(connection: &mut SqliteConnection) -> Result<(), sqlx::Error> 
       "roles" => "DELETE FROM roles WHERE builtin = 0",
       "role_capabilities" => {
         "DELETE FROM role_capabilities WHERE role_id IN (SELECT id FROM roles WHERE builtin = 0)"
-      }
-      // An owner can't go while it owns an AI agent, so agents go first.
-      "users" => {
-        sqlx::query("DELETE FROM users WHERE owner_id IS NOT NULL")
-          .execute(&mut *connection)
-          .await?;
-        "DELETE FROM users"
       }
       table => {
         sqlx::query(&format!("DELETE FROM {table}"))
