@@ -1021,9 +1021,12 @@ mod guided {
 // refused before anything opens it for writing, and no file is added.
 #[tokio::test]
 async fn a_0_1_x_directory_with_a_wal_file_is_refused_without_new_files() {
-  let directory = TempDir::new().unwrap();
-  let database = directory.path().join("dopbase.db");
-  let db = app::services::db::DbClient::connect(&format!("sqlite://{}", database.display()))
+  // Build the 0.1.x database elsewhere and copy in only the main file. A
+  // pooled connection can finish closing after `close()` returns, and the
+  // last close deletes the -wal file next to it, so it must not be ours.
+  let staging = TempDir::new().unwrap();
+  let staged = staging.path().join("dopbase.db");
+  let db = app::services::db::DbClient::connect(&format!("sqlite://{}", staged.display()))
     .await
     .unwrap();
   app::services::legacy_schema::LEGACY_MIGRATOR
@@ -1032,9 +1035,11 @@ async fn a_0_1_x_directory_with_a_wal_file_is_refused_without_new_files() {
     .unwrap();
   db.checkpoint().await.unwrap();
   db.close().await;
+  let directory = TempDir::new().unwrap();
+  let database = directory.path().join("dopbase.db");
   // Everything is in the main file now. Leave the empty -wal file a 0.1.x
   // shutdown often leaves, and no -shm.
-  fs::remove_file(directory.path().join("dopbase.db-shm")).ok();
+  fs::copy(&staged, &database).unwrap();
   fs::write(directory.path().join("dopbase.db-wal"), b"").unwrap();
   let before = fs::read(&database).unwrap();
   for args in [

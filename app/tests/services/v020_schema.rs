@@ -311,9 +311,13 @@ fn files(directory: &std::path::Path) -> Vec<(String, Vec<u8>)> {
 // writing: not one file is added, removed or changed, -wal and -shm included.
 #[tokio::test]
 async fn a_stopped_0_1_x_data_directory_is_refused_without_new_files() {
-  let directory = tempfile::TempDir::new().unwrap();
-  let url = format!("sqlite://{}", directory.path().join("dopbase.db").display());
-  let db = DbClient::connect(&url).await.unwrap();
+  // Build the 0.1.x database elsewhere: a pooled connection can finish
+  // closing after `close()` returns and touch the side files next to it.
+  let staging = tempfile::TempDir::new().unwrap();
+  let staged = staging.path().join("dopbase.db");
+  let db = DbClient::connect(&format!("sqlite://{}", staged.display()))
+    .await
+    .unwrap();
   app::services::legacy_schema::LEGACY_MIGRATOR
     .run(db.pool())
     .await
@@ -321,10 +325,10 @@ async fn a_stopped_0_1_x_data_directory_is_refused_without_new_files() {
   db.checkpoint().await.unwrap();
   db.close().await;
   // A cleanly stopped directory: the checkpoint folded the WAL into the
-  // main file, so the side files can go.
-  for side in ["dopbase.db-wal", "dopbase.db-shm"] {
-    std::fs::remove_file(directory.path().join(side)).ok();
-  }
+  // main file, so only the main file comes across.
+  let directory = tempfile::TempDir::new().unwrap();
+  std::fs::copy(&staged, directory.path().join("dopbase.db")).unwrap();
+  let url = format!("sqlite://{}", directory.path().join("dopbase.db").display());
   let before = files(directory.path());
   assert!(
     before.iter().all(|(name, _)| !name.ends_with("-wal")),
