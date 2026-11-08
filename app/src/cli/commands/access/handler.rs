@@ -76,9 +76,21 @@ pub(crate) async fn execute(
     return Ok(0);
   }
   let user = args.user.unwrap_or_else(|| "me".into());
-  let data = api
+  let data = match api
     .request(Method::GET, &api_paths::users::access(&user), None)
-    .await?;
+    .await
+  {
+    Ok(data) => data,
+    // People and AI agents have their own endpoints, and an id doesn't say
+    // which it is (agents from 0.1.x keep a `usr_` id), so an id that isn't
+    // a person's is tried as an agent's.
+    Err(error) if user != "me" && client::coded_message(&error, "USER_NOT_FOUND").is_some() => {
+      api
+        .request(Method::GET, &api_paths::agents::access(&user), None)
+        .await?
+    }
+    Err(error) => return Err(error),
+  };
   if json_output {
     output::print_json(&data)?;
     return Ok(0);

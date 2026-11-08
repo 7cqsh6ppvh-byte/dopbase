@@ -11,6 +11,15 @@ async fn access_shows_an_account_its_grants_and_a_token_its_limit() {
   let project = fixture.json(&["access", "--project", "fixture"]).await;
   assert_eq!(project["environments"][0]["name"], "local");
 
+  // `--user` takes an AI agent's id as well as a person's, though agents
+  // have their own endpoint.
+  let agent = fixture.agent_token().await;
+  let agent_id = agent["token"]["userId"].as_str().unwrap().to_owned();
+  let report = fixture.json(&["access", "--user", &agent_id]).await;
+  assert_eq!(report["userId"], agent_id.as_str(), "{report}");
+  assert_eq!(report["email"], "metadata-agent", "{report}");
+  assert_eq!(report["grants"][0]["scopeLabel"], "fixture", "{report}");
+
   fixture.sign_in_member().await;
   let member = fixture.json(&["access"]).await;
   assert_eq!(member["email"], "member@dopbase.com");
@@ -47,7 +56,6 @@ async fn access_shows_an_account_its_grants_and_a_token_its_limit() {
   assert!(through_token.get("ownerEmail").is_none(), "{through_token}");
 
   // An AI agent's report names its owner.
-  let agent = fixture.agent_token().await;
   let mut command = fixture.command();
   command
     .env("DOPBASE_TOKEN", agent["plaintextToken"].as_str().unwrap())
