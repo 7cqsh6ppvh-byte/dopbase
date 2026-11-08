@@ -31,8 +31,8 @@ All notable changes to Dopbase are documented in this file.
   `rbac_roles` in `server.toml`) turn on single sign-on, people and group
   management, and custom roles. `GET /api/v1/auth/session` lists them in
   `features`; a feature that's off answers `403` `FEATURE_DISABLED`. Without
-  RBAC, admins can still set someone a new password. Grants carry
-  `principalAgent`, which is true for an AI agent.
+  RBAC, admins can still set someone a new password. A grant to an AI agent
+  has `principalType` `agent`.
 - `DOPBASE_RBAC_MAX_USERS` (`rbac_max_users` in `server.toml`) caps how many
   active people an instance holds while RBAC is on. Root, AI agents and
   disabled accounts don't count, and `0` or leaving it unset means no limit.
@@ -50,7 +50,7 @@ All notable changes to Dopbase are documented in this file.
   hand one over without `users.view`, but creating an agent takes
   `agents.view`, because its creator owns it. An agent that `agents.manage`
   disables stays off until `agents.manage` enables it again. `ownerId` on
-  `POST /api/v1/users` answers `400` `OWNER_NOT_SETTABLE`.
+  `POST /api/v1/agents` answers `400` `OWNER_NOT_SETTABLE`.
 - An agent's owner gives it access without being a project manager, only where
   they reach and up to their own level there. Accounts carry `ownerEmail`.
 - Roles and grants. A role holds capabilities and caps the access its grants
@@ -95,7 +95,7 @@ All notable changes to Dopbase are documented in this file.
 - **AI agents** page for token-only accounts used by bots and CI, with an
   owner, **Transfer owner** and **New token**, which replaces the agent's
   token in one step (`"replaceExisting": true` on
-  `POST /api/v1/users/{id}/tokens`).
+  `POST /api/v1/agents/{id}/tokens`).
 - A page for each person and each group, with tabs for their access, groups
   or members, and tokens. Access shows where every grant comes from.
 - Disable an account without deleting it: it is signed out and its tokens
@@ -173,8 +173,20 @@ All notable changes to Dopbase are documented in this file.
   (built-in roles with `users.manage` that cover it) and the closest built-in
   role, with a warning for broad roles.
 - Members can create AI agents. `users.view` and `users.manage` no longer
-  reach agents, `GET /api/v1/users` lists only the agents you may see, and a
+  reach agents, `GET /api/v1/agents` lists only the agents you may see, and a
   new owner needs `agents.view` instead of `users.view`.
+- **Breaking:** People and AI agents are stored and served apart. Every
+  account has a row in `accounts`, plus one in `users` for a person or in
+  `agents` for an AI agent. `/api/v1/users` now lists, adds and changes
+  people only, and answers `400` `ROLE_INVALID` for a role that uses tokens
+  only. AI agents use `GET` and `POST /api/v1/agents`, `GET`, `PATCH` and
+  `DELETE /api/v1/agents/{id}`, and `/disable`, `/enable`, `/access` and
+  `/tokens` under it. An agent has a `name` instead of an `email`, new ones get
+  an `agt_` id, and an id of the other kind answers `404`. Grants take
+  `principalType` `agent` for an AI agent. The database itself now refuses a
+  session, passcode or single sign-on link for an agent, and an agent owned by
+  anything but a person. Restoring a 0.1.x backup sorts its accounts into the
+  new tables.
 - The role editor no longer lists `grants.manage`, which Dopbase doesn't check
   yet. A role that has it keeps it.
 - **Breaking:** Refused admin requests say `Your role does not allow this operation.`
@@ -305,8 +317,10 @@ All notable changes to Dopbase are documented in this file.
 
 ### Removed
 
-- **Breaking:** `/api/v1/service-accounts`. Use `POST /api/v1/users` with
-  `"role": "ai_agent"`, and `/api/v1/users/{id}/tokens`.
+- **Breaking:** `/api/v1/service-accounts`. Use `POST /api/v1/agents` and
+  `/api/v1/agents/{id}/tokens`.
+- **Breaking:** `principalAgent` on grants (use `principalType` `agent`),
+  and `ownerId` and `ownerEmail` on users, which moved to AI agents.
 - **Breaking:** `databaseHealth` and `keyAvailability` from
   `GET /api/v1/status`. They were always `healthy` and `available`.
 - The project rail. Use the Projects tree instead.
@@ -356,7 +370,7 @@ All notable changes to Dopbase are documented in this file.
   **Projects** / payment / Give access, and each part links back.
 - `dopbase access` on an AI agent names its owner. Where the owner has less
   access than a grant gives, it shows the level the agent really gets, with the
-  granted level in brackets. `GET /api/v1/users/{id}/access` adds `ownerEmail`
+  granted level in brackets. `GET /api/v1/agents/{id}/access` adds `ownerEmail`
   and, on each such grant, `ownerLevel`.
 - `dopbase status` calls an AI agent's token an AI agent token, not a personal
   token, and shows the agent's name and owner.
