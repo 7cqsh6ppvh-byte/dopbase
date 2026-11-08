@@ -1,5 +1,7 @@
-export const MAX_TOKEN_EXPIRY_HOURS = 26280;
 export const MAX_TOKEN_EXPIRY_DAYS = 1095;
+/** Runner tokens last 90 days unless asked otherwise, and a year at most. */
+export const RUNNER_TOKEN_DEFAULT_EXPIRY = "90d";
+export const RUNNER_TOKEN_MAX_DAYS = 365;
 
 export const tokenExpiryOptions = [
   { value: "never", label: "No expiry" },
@@ -46,17 +48,13 @@ export function tokenExpiresIn(
   choice: string,
   amount: string,
   unit: string,
+  maxDays = MAX_TOKEN_EXPIRY_DAYS,
 ): string {
   if (choice !== "custom") {
     if (!presetExpiries.has(choice)) throw new Error("Choose a valid expiry.");
     return choice;
   }
-  const max =
-    unit === "h"
-      ? MAX_TOKEN_EXPIRY_HOURS
-      : unit === "d"
-        ? MAX_TOKEN_EXPIRY_DAYS
-        : 0;
+  const max = unit === "h" ? maxDays * 24 : unit === "d" ? maxDays : 0;
   if (!/^[0-9]+$/.test(amount) || !max) {
     throw new Error("Enter a whole number of hours or days.");
   }

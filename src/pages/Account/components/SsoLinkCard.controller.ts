@@ -62,8 +62,18 @@ export function useSsoLinkCardController() {
     error.value = null;
     linking.value = true;
     try {
-      window.location.assign(await startSsoLink());
+      // Linking adds a way into the account, so the server asks for a
+      // recent sign-in first.
+      let target = "";
+      await runWithReauth(async () => {
+        target = await startSsoLink();
+      });
+      window.location.assign(target);
     } catch (cause) {
+      if (cause instanceof DOMException && cause.name === "AbortError") {
+        linking.value = false;
+        return;
+      }
       error.value =
         cause instanceof ApiError
           ? cause.message

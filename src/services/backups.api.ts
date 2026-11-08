@@ -1,15 +1,44 @@
 import { apiRequest } from "./http.client";
 
+/** What restoring a Dopbase 0.1.x backup changed on the way in. */
+export interface UpgradeReport {
+  upgradedFrom: string;
+  tables: Record<string, number>;
+  dropped: { table: string; rows: number; reason: string }[];
+  changed: { table: string; rows: number; reason: string }[];
+  archivedAuditRecords: number;
+  auditArchive?: string | null;
+}
+
 export interface BackupItem {
   key: string;
   size: number;
   createdAt: string;
+  /** Set when the uploaded file came from 0.1.x and was upgraded. */
+  upgrade?: UpgradeReport;
 }
 
 interface RawBackupItem {
   key: string;
   size: number;
   created_at: string;
+  upgrade?: UpgradeReport;
+}
+
+/** One sentence on what upgrading a 0.1.x backup did. */
+export function upgradeSummary(report: UpgradeReport): string {
+  const count = (notes: UpgradeReport["dropped"]) =>
+    notes.reduce((total, note) => total + note.rows, 0);
+  const parts = [
+    `${count(report.dropped)} rows left out`,
+    `${count(report.changed)} values changed`,
+  ];
+  if (report.archivedAuditRecords > 0) {
+    parts.push(
+      `${report.archivedAuditRecords} audit records from before the hash chain archived`,
+    );
+  }
+  return `It was made by Dopbase 0.1.x and upgraded: ${parts.join(", ")}. Restoring it signs everyone out.`;
 }
 
 export async function fetchBackups(
@@ -34,6 +63,7 @@ export async function createBackup(name?: string): Promise<BackupItem> {
     key: result.data.key,
     size: result.data.size,
     createdAt: result.data.created_at,
+    upgrade: result.data.upgrade,
   };
 }
 
@@ -62,6 +92,7 @@ export async function uploadBackup(
     key: result.data.key,
     size: result.data.size,
     createdAt: result.data.created_at,
+    upgrade: result.data.upgrade,
   };
 }
 

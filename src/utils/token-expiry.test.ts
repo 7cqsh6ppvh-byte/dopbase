@@ -9,6 +9,15 @@ describe("tokenExpiresIn", () => {
     expect(() => tokenExpiresIn("10y", "", "h")).toThrow();
   });
 
+  it("caps runner tokens at a year", () => {
+    expect(tokenExpiresIn("custom", "365", "d", 365)).toBe("365d");
+    expect(tokenExpiresIn("custom", "8760", "h", 365)).toBe("8760h");
+    expect(() => tokenExpiresIn("custom", "366", "d", 365)).toThrow(
+      "Enter a value from 1 to 365 days.",
+    );
+    expect(() => tokenExpiresIn("custom", "8761", "h", 365)).toThrow();
+  });
+
   it("rejects invalid custom durations", () => {
     for (const amount of [
       "",
