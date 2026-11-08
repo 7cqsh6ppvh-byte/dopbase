@@ -2,7 +2,7 @@ use super::{model::*, service};
 use crate::{
   http::{HttpResponse, HttpResponseFormat},
   models::AuthIdentity,
-  modules::accounts::{self, Kind},
+  modules::accounts::Kind,
   state::AppState,
 };
 use axum::{
@@ -33,9 +33,8 @@ pub async fn list(
   identity: AuthIdentity,
   Path(id): Path<String>,
 ) -> Result<HttpResponse<Vec<PersonalTokenResponse>>, crate::http::HttpError> {
-  accounts::require_kind(state.db.pool(), &id, Kind::User).await?;
   Ok(HttpResponse::ok(
-    service::list(&state, &identity, &id).await?,
+    service::list(&state, &identity, &id, Kind::User).await?,
     "PERSONAL_TOKENS_FETCHED",
   ))
 }
@@ -70,9 +69,8 @@ pub async fn create(
   Path(id): Path<String>,
   axum::Json(request): axum::Json<CreatePersonalTokenRequest>,
 ) -> Result<HttpResponse<CreatedPersonalTokenResponse>, crate::http::HttpError> {
-  accounts::require_kind(state.db.pool(), &id, Kind::User).await?;
   Ok(HttpResponse::created(
-    service::create(&state, &identity, &headers, &id, request).await?,
+    service::create(&state, &identity, &headers, &id, request, Kind::User).await?,
     "PERSONAL_TOKEN_CREATED",
   ))
 }
@@ -105,9 +103,8 @@ pub async fn revoke(
   identity: AuthIdentity,
   Path((id, token_id)): Path<(String, String)>,
 ) -> Result<HttpResponse<PersonalTokenResponse>, crate::http::HttpError> {
-  accounts::require_kind(state.db.pool(), &id, Kind::User).await?;
   Ok(HttpResponse::ok(
-    service::revoke(&state, &identity, &headers, &id, &token_id).await?,
+    service::revoke(&state, &identity, &headers, &id, &token_id, Kind::User).await?,
     "PERSONAL_TOKEN_REVOKED",
   ))
 }

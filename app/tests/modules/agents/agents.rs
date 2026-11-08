@@ -826,6 +826,35 @@ async fn an_agent_owner_cant_probe_other_accounts() {
       );
     }
   }
+
+  // Access and tokens answer an id of the other kind as they answer a
+  // missing one, so they don't tell her which ids are AI agents either.
+  let roots_bot = agent(&router, &root, "root-bot").await;
+  for (other_kind, missing) in [
+    (
+      format!("/api/v1/users/{roots_bot}"),
+      "/api/v1/users/usr_missing",
+    ),
+    (
+      format!("/api/v1/agents/{}", sam.id),
+      "/api/v1/agents/agt_missing",
+    ),
+  ] {
+    for tail in ["access", "tokens"] {
+      let path = format!("{other_kind}/{tail}");
+      let (status, response) = send(&router, "GET", &path, maya.browser(), None).await;
+      let (missing_status, missing_response) = send(
+        &router,
+        "GET",
+        &format!("{missing}/{tail}"),
+        maya.browser(),
+        None,
+      )
+      .await;
+      assert_eq!(status, missing_status, "{path}: {response}");
+      assert_eq!(response["error"], missing_response["error"], "{path}");
+    }
+  }
   state.db.close().await;
 }
 
@@ -884,6 +913,25 @@ async fn people_and_agents_stay_on_their_own_endpoints() {
   )
   .await;
   assert_eq!(status, 404, "{body}");
+
+  // `me` on the agent endpoints is never a person, so a person can't read
+  // or make their own tokens there.
+  for (method, path, request) in [
+    ("GET", "/api/v1/agents/me/access", None),
+    ("GET", "/api/v1/agents/me/tokens", None),
+    (
+      "POST",
+      "/api/v1/agents/me/tokens",
+      Some(json!({"name":"through-agents"})),
+    ),
+  ] {
+    let (status, body) = send(&router, method, path, root.browser(), request).await;
+    assert_eq!(status, 404, "{method} {path}: {body}");
+    assert!(
+      body["error"]["AGENT_NOT_FOUND"].is_string(),
+      "{method} {path}: {body}"
+    );
+  }
 
   // People are added at /users and AI agents at /agents, never the other
   // way round.

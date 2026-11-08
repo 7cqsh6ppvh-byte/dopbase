@@ -1,8 +1,7 @@
 //! Accounts: what people and AI agents share. Every account has one row in
 //! `accounts` and one row with the same id in `users` (a person) or `agents`
-//! (an AI agent).
-
-use sqlx::SqlitePool;
+//! (an AI agent). Reads go through the `account_profiles` view, which joins
+//! them.
 
 use crate::http::HttpError;
 
@@ -23,14 +22,6 @@ impl Kind {
     }
   }
 
-  pub fn parse(value: &str) -> Option<Self> {
-    match value {
-      "user" => Some(Self::User),
-      "agent" => Some(Self::Agent),
-      _ => None,
-    }
-  }
-
   pub fn is_agent(self) -> bool {
     self == Self::Agent
   }
@@ -42,34 +33,19 @@ impl Kind {
       Self::Agent => HttpError::not_found("AGENT_NOT_FOUND", "The AI agent was not found."),
     }
   }
-}
 
-/// The kind of account `id` is, or `None` when there is no such account.
-pub async fn kind(
-  pool: &SqlitePool,
-  id: &str,
-) -> Result<Option<Kind>, sqlx::Error> {
-  let kind: Option<String> = sqlx::query_scalar("SELECT kind FROM accounts WHERE id = $1")
-    .bind(id)
-    .fetch_optional(pool)
-    .await?;
-  Ok(kind.as_deref().and_then(Kind::parse))
-}
-
-/// Refuses an id that names an account of the other kind, so
-/// `/users/{id}/…` never serves an AI agent and `/agents/{id}/…` never
-/// serves a person. `me` and ids that name no account pass, and the
-/// service answers for them as it always has.
-pub async fn require_kind(
-  pool: &SqlitePool,
-  id: &str,
-  expected: Kind,
-) -> Result<(), HttpError> {
-  if id == "me" {
-    return Ok(());
-  }
-  match kind(pool, id).await? {
-    Some(found) if found != expected => Err(expected.not_found()),
-    _ => Ok(()),
+  /// The kind `id` has to be for an endpoint of this kind to find it, or
+  /// `None` when any kind will do. Elsewhere an account of the other kind
+  /// counts as missing, so the answer is the one a missing id gets and says
+  /// nothing about which kind an id is.
+  ///
+  /// `me` on the people endpoints is whoever is calling, since every token
+  /// reads its own access and tokens there. On the agent endpoints `me` is
+  /// found only when the caller is an AI agent.
+  pub fn required_for(
+    self,
+    id: &str,
+  ) -> Option<Self> {
+    (id != "me" || self.is_agent()).then_some(self)
   }
 }

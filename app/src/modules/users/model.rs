@@ -46,12 +46,6 @@ pub struct UserResponse {
   pub has_password: bool,
   /// The account has a single sign-on identity linked.
   pub sso_linked: bool,
-  /// Always empty for a person; kept for the agents endpoints, which share
-  /// this shape internally.
-  #[serde(skip)]
-  pub owner_id: Option<String>,
-  #[serde(skip)]
-  pub owner_email: Option<String>,
   /// `active` or `disabled`.
   pub status: UserStatus,
   /// ISO 8601 time of the last password, single sign-on, or CLI browser

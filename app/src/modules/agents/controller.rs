@@ -3,7 +3,7 @@ use crate::{
   http::{HttpResponse, HttpResponseFormat},
   models::AuthIdentity,
   modules::{
-    accounts::{self, Kind},
+    accounts::Kind,
     grants::{self, model::UserAccessResponse},
     tokens::personal::{self, model::*},
     users::model::UserStatus,
@@ -247,9 +247,8 @@ pub async fn access(
   identity: AuthIdentity,
   Path(id): Path<String>,
 ) -> Result<HttpResponse<UserAccessResponse>, crate::http::HttpError> {
-  accounts::require_kind(state.db.pool(), &id, Kind::Agent).await?;
   Ok(HttpResponse::ok(
-    grants::service::user_access(&state, &identity, &id).await?,
+    grants::service::user_access(&state, &identity, &id, Kind::Agent).await?,
     "AGENT_ACCESS_FETCHED",
   ))
 }
@@ -275,9 +274,8 @@ pub async fn tokens(
   identity: AuthIdentity,
   Path(id): Path<String>,
 ) -> Result<HttpResponse<Vec<PersonalTokenResponse>>, crate::http::HttpError> {
-  accounts::require_kind(state.db.pool(), &id, Kind::Agent).await?;
   Ok(HttpResponse::ok(
-    personal::service::list(&state, &identity, &id).await?,
+    personal::service::list(&state, &identity, &id, Kind::Agent).await?,
     "PERSONAL_TOKENS_FETCHED",
   ))
 }
@@ -311,9 +309,8 @@ pub async fn create_token(
   Path(id): Path<String>,
   axum::Json(request): axum::Json<CreatePersonalTokenRequest>,
 ) -> Result<HttpResponse<CreatedPersonalTokenResponse>, crate::http::HttpError> {
-  accounts::require_kind(state.db.pool(), &id, Kind::Agent).await?;
   Ok(HttpResponse::created(
-    personal::service::create(&state, &identity, &headers, &id, request).await?,
+    personal::service::create(&state, &identity, &headers, &id, request, Kind::Agent).await?,
     "PERSONAL_TOKEN_CREATED",
   ))
 }
@@ -345,9 +342,8 @@ pub async fn revoke_token(
   identity: AuthIdentity,
   Path((id, token_id)): Path<(String, String)>,
 ) -> Result<HttpResponse<PersonalTokenResponse>, crate::http::HttpError> {
-  accounts::require_kind(state.db.pool(), &id, Kind::Agent).await?;
   Ok(HttpResponse::ok(
-    personal::service::revoke(&state, &identity, &headers, &id, &token_id).await?,
+    personal::service::revoke(&state, &identity, &headers, &id, &token_id, Kind::Agent).await?,
     "PERSONAL_TOKEN_REVOKED",
   ))
 }

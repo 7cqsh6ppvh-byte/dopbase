@@ -21,13 +21,11 @@ pub async fn list(
   state: &AppState,
   identity: &AuthIdentity,
 ) -> Result<Vec<AgentResponse>, HttpError> {
-  Ok(
-    accounts::list(state, identity, Kind::Agent)
-      .await?
-      .into_iter()
-      .map(AgentResponse::from)
-      .collect(),
-  )
+  accounts::list_accounts(state, identity, Kind::Agent)
+    .await?
+    .into_iter()
+    .map(AgentResponse::try_from)
+    .collect()
 }
 
 pub async fn get(
@@ -35,11 +33,9 @@ pub async fn get(
   identity: &AuthIdentity,
   id: &str,
 ) -> Result<AgentResponse, HttpError> {
-  Ok(
-    accounts::get(state, identity, id, Kind::Agent)
-      .await?
-      .into(),
-  )
+  accounts::get_account(state, identity, id, Kind::Agent)
+    .await?
+    .try_into()
 }
 
 pub async fn create(
@@ -56,11 +52,9 @@ pub async fn create(
     role,
     owner_id: request.owner_id,
   };
-  Ok(
-    accounts::create(state, identity, headers, request, Kind::Agent)
-      .await?
-      .into(),
-  )
+  accounts::create_account(state, identity, headers, request, Kind::Agent)
+    .await?
+    .try_into()
 }
 
 pub async fn update(
@@ -77,11 +71,9 @@ pub async fn update(
     role_id: request.role_id,
     owner_id: request.owner_id,
   };
-  Ok(
-    accounts::update(state, identity, headers, id, request, Kind::Agent)
-      .await?
-      .into(),
-  )
+  accounts::update_account(state, identity, headers, id, request, Kind::Agent)
+    .await?
+    .try_into()
 }
 
 pub async fn delete(
@@ -90,7 +82,7 @@ pub async fn delete(
   headers: &HeaderMap,
   id: &str,
 ) -> Result<(), HttpError> {
-  accounts::delete(state, identity, headers, id, Kind::Agent).await
+  accounts::delete_account(state, identity, headers, id, Kind::Agent).await
 }
 
 pub async fn set_status(
@@ -100,9 +92,7 @@ pub async fn set_status(
   id: &str,
   status: UserStatus,
 ) -> Result<AgentResponse, HttpError> {
-  Ok(
-    accounts::set_status(state, identity, headers, id, status, Kind::Agent)
-      .await?
-      .into(),
-  )
+  accounts::set_account_status(state, identity, headers, id, status, Kind::Agent)
+    .await?
+    .try_into()
 }

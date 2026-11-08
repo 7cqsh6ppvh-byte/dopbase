@@ -1,6 +1,9 @@
-use crate::modules::{
-  grants::model::GroupRef,
-  users::model::{UserResponse, UserStatus},
+use crate::{
+  http::HttpError,
+  modules::{
+    grants::model::GroupRef,
+    users::{model::UserStatus, service::AccountDetails},
+  },
 };
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -32,20 +35,28 @@ pub struct AgentResponse {
   pub updated_at: String,
 }
 
-impl From<UserResponse> for AgentResponse {
-  fn from(account: UserResponse) -> Self {
-    Self {
-      id: account.id,
-      name: account.email,
-      role_id: account.role_id.unwrap_or_default(),
-      role_name: account.role_name,
-      owner_id: account.owner_id.unwrap_or_default(),
-      owner_email: account.owner_email,
-      status: account.status,
-      groups: account.groups,
-      created_at: account.created_at,
-      updated_at: account.updated_at,
+impl TryFrom<AccountDetails> for AgentResponse {
+  type Error = HttpError;
+
+  /// Every agent has a role and an owner, so one without them is a bug,
+  /// not an empty field.
+  fn try_from(details: AccountDetails) -> Result<Self, HttpError> {
+    let AccountDetails { row, groups } = details;
+    if !row.agent {
+      return Err(HttpError::internal());
     }
+    Ok(Self {
+      status: UserStatus::parse(&row.status).ok_or_else(HttpError::internal)?,
+      role_id: row.role_id.ok_or_else(HttpError::internal)?,
+      owner_id: row.owner_id.ok_or_else(HttpError::internal)?,
+      id: row.id,
+      name: row.email,
+      role_name: row.role_name,
+      owner_email: row.owner_email,
+      groups,
+      created_at: row.created_at,
+      updated_at: row.updated_at,
+    })
   }
 }
 

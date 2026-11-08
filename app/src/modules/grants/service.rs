@@ -7,7 +7,7 @@ use crate::{
   },
   http::HttpError,
   models::AuthIdentity,
-  modules::{environments, projects, users},
+  modules::{accounts::Kind, environments, projects, users},
   services::{
     authx::{self, Capability, Level},
     features::Feature,
@@ -360,13 +360,15 @@ pub async fn project_access(
   })
 }
 
-/// Where an account's access comes from. Anyone can see their own. A
-/// person's needs users.view; an AI agent's needs agents.view_all, or
-/// agents.view when the caller owns it.
+/// Where an account of `kind` comes by its access. Anyone can see their
+/// own. A person's needs users.view; an AI agent's needs agents.view_all,
+/// or agents.view when the caller owns it. An account of the other kind
+/// gets the answer a missing one does.
 pub async fn user_access(
   state: &AppState,
   identity: &AuthIdentity,
   id: &str,
+  kind: Kind,
 ) -> Result<UserAccessResponse, HttpError> {
   // A personal token can ask about its own account only.
   let (actor_id, token) = match identity {
@@ -397,11 +399,17 @@ pub async fn user_access(
     ),
     _ => (require_person(identity)?.0, None),
   };
+  let required = kind.required_for(id);
   let id = if id == "me" { actor_id } else { id };
   if id != actor_id {
     // An AI agent's access shows to its owner and to agents.view_all;
-    // a person's to users.view.
-    match users::repository::agent(state.db.pool(), id).await? {
+    // a person's to users.view. Only the agent endpoints look for an agent,
+    // so on the people endpoints an agent's id takes a missing id's path.
+    let agent = match kind {
+      Kind::Agent => users::repository::agent(state.db.pool(), id).await?,
+      Kind::User => None,
+    };
+    match agent {
       Some(owner) if owner.as_deref() == Some(actor_id) => {
         require_capability(identity, Capability::AgentsView)?;
       }
@@ -415,16 +423,14 @@ pub async fn user_access(
   }
   let mut conn = state.db.pool().acquire().await?;
   let email: Option<String> = sqlx::query_scalar(
-    "SELECT COALESCE(u.email, g.name) FROM accounts a LEFT JOIN users u ON u.id = a.id LEFT JOIN agents g ON g.id = a.id WHERE a.id = $1",
+    "SELECT label FROM account_profiles WHERE id = $1 AND ($2 IS NULL OR kind = $2)",
   )
-    .bind(id)
-    .fetch_optional(&mut *conn)
-    .await?;
+  .bind(id)
+  .bind(required.map(Kind::as_str))
+  .fetch_optional(&mut *conn)
+  .await?;
   let Some(email) = email else {
-    return Err(HttpError::not_found(
-      "USER_NOT_FOUND",
-      "The user was not found.",
-    ));
+    return Err(kind.not_found());
   };
   let access = authx::load_access(&mut conn, id, &state.config.features).await?;
   let mut token = token;

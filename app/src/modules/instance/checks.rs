@@ -534,8 +534,8 @@ async fn tokens_expiring(
        FROM runner_tokens t JOIN environments e ON e.id = t.environment_id
       WHERE t.revoked_at IS NULL AND t.expires_at > $1 AND t.expires_at <= $2
      UNION ALL
-     SELECT t.name || ' · ' || COALESCE(u.email, g.name), t.expires_at, 'personal', NULL
-       FROM personal_tokens t LEFT JOIN users u ON u.id = t.account_id LEFT JOIN agents g ON g.id = t.account_id
+     SELECT t.name || ' · ' || a.label, t.expires_at, 'personal', NULL
+       FROM personal_tokens t JOIN account_profiles a ON a.id = t.account_id
       WHERE t.revoked_at IS NULL AND t.expires_at > $3 AND t.expires_at <= $4
      ORDER BY 2",
   )

@@ -17,6 +17,7 @@ DROP TABLE IF EXISTS sso_flows;
 DROP TABLE IF EXISTS user_identities;
 DROP TABLE IF EXISTS sso_providers;
 DROP TABLE IF EXISTS sessions;
+DROP VIEW IF EXISTS account_profiles;
 DROP TABLE IF EXISTS agents;
 DROP TABLE IF EXISTS users;
 DROP TABLE IF EXISTS accounts;

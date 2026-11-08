@@ -200,7 +200,7 @@ pub async fn resolve(
   }
 
   let personal: Option<PersonalTokenRow> = sqlx::query_as(
-      "SELECT t.id AS token_id, t.name AS token_name, t.scope, t.project_id, t.environment_id, t.level, a.id AS admin_id, COALESCE(u.email, g.name) AS email, g.owner_id, t.created_at, t.last_used_at, r.token_scope, r.token_max_level, r.token_max_ttl_days FROM personal_tokens t JOIN accounts a ON a.id = t.account_id LEFT JOIN users u ON u.id = a.id LEFT JOIN agents g ON g.id = a.id LEFT JOIN roles r ON r.id = a.role_id WHERE t.token_hash = $1 AND t.revoked_at IS NULL AND t.expires_at > $2",
+      "SELECT t.id AS token_id, t.name AS token_name, t.scope, t.project_id, t.environment_id, t.level, a.id AS admin_id, a.label AS email, a.owner_id, t.created_at, t.last_used_at, r.token_scope, r.token_max_level, r.token_max_ttl_days FROM personal_tokens t JOIN account_profiles a ON a.id = t.account_id LEFT JOIN roles r ON r.id = a.role_id WHERE t.token_hash = $1 AND t.revoked_at IS NULL AND t.expires_at > $2",
     )
     .bind(&hash)
     .bind(now.stamp())

@@ -1,6 +1,6 @@
 use super::{
   model::*,
-  repository::{self, Account, NewUser, UserRow},
+  repository::{self, Account, NewDetails, NewUser, UserRow},
 };
 use crate::utils::time::Stamp;
 use crate::{
@@ -217,10 +217,7 @@ async fn changeable(
 ) -> Result<Account, HttpError> {
   let (_, access) = caller(identity)?;
   let manages_people = access.has(Capability::UsersManage);
-  let account = repository::account(state.db.pool(), id)
-    .await?
-    .filter(|account| account.agent == kind.is_agent());
-  match account {
+  match repository::account(state.db.pool(), id, kind).await? {
     Some(account) if account.agent || manages_people => Ok(account),
     _ if !manages_people => Err(HttpError::forbidden(
       AUTHORIZATION_DENIED,
@@ -310,10 +307,6 @@ async fn require_room(
   Ok(())
 }
 
-fn user_not_found() -> HttpError {
-  Kind::User.not_found()
-}
-
 /// The answer when a person's email or an AI agent's name is already used.
 fn taken(agent: bool) -> HttpError {
   if agent {
@@ -345,10 +338,16 @@ fn parse_role(value: &str) -> Result<AdminRole, HttpError> {
   AdminRole::parse(value).ok_or_else(HttpError::internal)
 }
 
-fn user(
-  row: UserRow,
-  groups: Vec<GroupRef>,
-) -> Result<UserResponse, HttpError> {
+/// A person or an AI agent with its groups, as the shared account rules
+/// return it. The people and agent endpoints each shape it their own way.
+pub(crate) struct AccountDetails {
+  pub(crate) row: UserRow,
+  pub(crate) groups: Vec<GroupRef>,
+}
+
+/// A person, as `/api/v1/users` shows them.
+fn person(details: AccountDetails) -> Result<UserResponse, HttpError> {
+  let AccountDetails { row, groups } = details;
   Ok(UserResponse {
     role: parse_role(&row.role)?,
     status: UserStatus::parse(&row.status).ok_or_else(HttpError::internal)?,
@@ -362,43 +361,56 @@ fn user(
     updated_at: row.updated_at,
     has_password: row.has_password,
     sso_linked: row.sso_linked,
-    owner_id: row.owner_id,
-    owner_email: row.owner_email,
     counts_toward_limit: row.counts_toward_limit,
   })
 }
 
-async fn fetch_user(
+fn people(accounts: Vec<AccountDetails>) -> Result<Vec<UserResponse>, HttpError> {
+  accounts.into_iter().map(person).collect()
+}
+
+async fn fetch_account(
   state: &AppState,
   id: &str,
-) -> Result<UserResponse, HttpError> {
-  let row = repository::find(state.db.pool(), id)
+  kind: Kind,
+) -> Result<AccountDetails, HttpError> {
+  let row = repository::find(state.db.pool(), id, kind)
     .await?
-    .ok_or_else(|| HttpError::not_found("USER_NOT_FOUND", "The user was not found."))?;
+    .ok_or_else(|| kind.not_found())?;
   let groups = grants::repository::groups_of(state.db.pool(), id).await?;
-  user(row, groups)
+  Ok(AccountDetails { row, groups })
 }
 
 /// The accounts of `kind` the caller may see.
-pub async fn list(
+pub(crate) async fn list_accounts(
   state: &AppState,
   identity: &AuthIdentity,
   kind: Kind,
-) -> Result<Vec<UserResponse>, HttpError> {
+) -> Result<Vec<AccountDetails>, HttpError> {
   let (actor_id, access) = require_any_browser(identity, &ACCOUNT_VIEWERS)?;
   let mut groups: HashMap<String, Vec<GroupRef>> = HashMap::new();
-  for (user_id, group) in repository::memberships(state.db.pool()).await? {
+  for (user_id, group) in repository::memberships(state.db.pool(), kind).await? {
     groups.entry(user_id).or_default().push(group);
   }
-  repository::list(state.db.pool())
-    .await?
-    .into_iter()
-    .filter(|row| row.agent == kind.is_agent() && sees(access, actor_id, row))
-    .map(|row| {
-      let mine = groups.remove(&row.id).unwrap_or_default();
-      user(row, mine)
-    })
-    .collect()
+  Ok(
+    repository::list(state.db.pool(), kind)
+      .await?
+      .into_iter()
+      .filter(|row| sees(access, actor_id, row))
+      .map(|row| {
+        let groups = groups.remove(&row.id).unwrap_or_default();
+        AccountDetails { row, groups }
+      })
+      .collect(),
+  )
+}
+
+/// The people the caller may see.
+pub async fn list(
+  state: &AppState,
+  identity: &AuthIdentity,
+) -> Result<Vec<UserResponse>, HttpError> {
+  people(list_accounts(state, identity, Kind::User).await?)
 }
 
 pub async fn identities(
@@ -415,33 +427,41 @@ pub async fn identities(
   )
 }
 
-pub async fn get(
+pub(crate) async fn get_account(
   state: &AppState,
   identity: &AuthIdentity,
   id: &str,
   kind: Kind,
-) -> Result<UserResponse, HttpError> {
+) -> Result<AccountDetails, HttpError> {
   let (actor_id, access) = require_any_browser(identity, &ACCOUNT_VIEWERS)?;
   // An account the caller may not see, or of the other kind, doesn't exist
   // for them.
-  let row = repository::find(state.db.pool(), id)
+  let row = repository::find(state.db.pool(), id, kind)
     .await?
-    .filter(|row| row.agent == kind.is_agent() && sees(access, actor_id, row))
+    .filter(|row| sees(access, actor_id, row))
     .ok_or_else(|| kind.not_found())?;
   let groups = grants::repository::groups_of(state.db.pool(), id).await?;
-  user(row, groups)
+  Ok(AccountDetails { row, groups })
+}
+
+pub async fn get(
+  state: &AppState,
+  identity: &AuthIdentity,
+  id: &str,
+) -> Result<UserResponse, HttpError> {
+  person(get_account(state, identity, id, Kind::User).await?)
 }
 
 /// Adds a person (`kind` user) or an AI agent (`kind` agent). The role
 /// must fit the kind: people get roles that sign in, agents roles that use
 /// tokens only.
-pub async fn create(
+pub(crate) async fn create_account(
   state: &AppState,
   identity: &AuthIdentity,
   headers: &HeaderMap,
   request: CreateUserRequest,
   kind: Kind,
-) -> Result<UserResponse, HttpError> {
+) -> Result<AccountDetails, HttpError> {
   require_mutation(identity, headers)?;
   require_recent_browser_auth(identity)?;
   require_any_browser(identity, &[Capability::UsersManage, Capability::AgentsView])?;
@@ -542,11 +562,19 @@ pub async fn create(
     &mut tx,
     NewUser {
       id: &id,
-      email: &email,
-      password_hash: &hash,
+      details: if agent {
+        // The person who creates an AI agent answers for it.
+        NewDetails::Agent {
+          name: &email,
+          owner_id: actor_id,
+        }
+      } else {
+        NewDetails::Person {
+          email: &email,
+          password_hash: &hash,
+        }
+      },
       role_id: &chosen.id,
-      // The person who creates an AI agent answers for it.
-      owner_id: agent.then_some(actor_id),
       created_by: actor_id,
       now: &now,
       limit,
@@ -588,17 +616,27 @@ pub async fn create(
   )
   .await?;
   tx.commit().await?;
-  fetch_user(state, &id).await
+  fetch_account(state, &id, kind).await
 }
 
-pub async fn update(
+/// Adds a person.
+pub async fn create(
+  state: &AppState,
+  identity: &AuthIdentity,
+  headers: &HeaderMap,
+  request: CreateUserRequest,
+) -> Result<UserResponse, HttpError> {
+  person(create_account(state, identity, headers, request, Kind::User).await?)
+}
+
+pub(crate) async fn update_account(
   state: &AppState,
   identity: &AuthIdentity,
   headers: &HeaderMap,
   id: &str,
   request: UpdateUserRequest,
   kind: Kind,
-) -> Result<UserResponse, HttpError> {
+) -> Result<AccountDetails, HttpError> {
   require_mutation(identity, headers)?;
   require_recent_browser_auth(identity)?;
   require_any_browser(identity, &ACCOUNT_CHANGERS)?;
@@ -703,6 +741,7 @@ pub async fn update(
   let updated = repository::update(
     &mut tx,
     id,
+    kind,
     &email,
     password_hash.as_deref(),
     new_role.as_ref().map(|role| role.id.as_str()),
@@ -789,10 +828,20 @@ pub async fn update(
   )
   .await?;
   tx.commit().await?;
-  fetch_user(state, id).await
+  fetch_account(state, id, kind).await
 }
 
-pub async fn delete(
+pub async fn update(
+  state: &AppState,
+  identity: &AuthIdentity,
+  headers: &HeaderMap,
+  id: &str,
+  request: UpdateUserRequest,
+) -> Result<UserResponse, HttpError> {
+  person(update_account(state, identity, headers, id, request, Kind::User).await?)
+}
+
+pub(crate) async fn delete_account(
   state: &AppState,
   identity: &AuthIdentity,
   headers: &HeaderMap,
@@ -842,6 +891,15 @@ pub async fn delete(
   Ok(())
 }
 
+pub async fn delete(
+  state: &AppState,
+  identity: &AuthIdentity,
+  headers: &HeaderMap,
+  id: &str,
+) -> Result<(), HttpError> {
+  delete_account(state, identity, headers, id, Kind::User).await
+}
+
 /// Remove a user's single sign-on link, for example after their identity
 /// was recreated at the provider. A verified email links them again on the
 /// next sign-in. Root's link can only be removed by root.
@@ -854,11 +912,8 @@ pub async fn unlink_sso(
   require_mutation(identity, headers)?;
   require_recent_browser_auth(identity)?;
   require_capability_browser(identity, Capability::UsersManage)?;
-  let target = fetch_user(state, id).await?;
-  // AI agents never sign in, so they have no single sign-on to unlink.
-  if target.role == AdminRole::AiAgent {
-    return Err(user_not_found());
-  }
+  // AI agents never sign in, so only people have a link to remove.
+  let target = person(fetch_account(state, id, Kind::User).await?)?;
   let (actor_id, _) = actor(identity);
   // Only root changes root.
   if target.role == AdminRole::Root && id != actor_id {
@@ -871,20 +926,20 @@ pub async fn unlink_sso(
     require_within(state, identity, id).await?;
   }
   crate::modules::sso::service::unlink(state, identity, id, &target.email).await?;
-  fetch_user(state, id).await
+  person(fetch_account(state, id, Kind::User).await?)
 }
 
 /// Disable an account, or enable it again. A disabled account can't sign
 /// in, its sessions end, and its tokens are refused until it is enabled.
 /// Asking for the status it already has changes nothing.
-pub async fn set_status(
+pub(crate) async fn set_account_status(
   state: &AppState,
   identity: &AuthIdentity,
   headers: &HeaderMap,
   id: &str,
   status: UserStatus,
   kind: Kind,
-) -> Result<UserResponse, HttpError> {
+) -> Result<AccountDetails, HttpError> {
   require_mutation(identity, headers)?;
   require_recent_browser_auth(identity)?;
   require_any_browser(identity, &ACCOUNT_CHANGERS)?;
@@ -958,5 +1013,16 @@ pub async fn set_status(
     .await?;
   }
   tx.commit().await?;
-  fetch_user(state, id).await
+  fetch_account(state, id, kind).await
+}
+
+/// Disables or enables a person.
+pub async fn set_status(
+  state: &AppState,
+  identity: &AuthIdentity,
+  headers: &HeaderMap,
+  id: &str,
+  status: UserStatus,
+) -> Result<UserResponse, HttpError> {
+  person(set_account_status(state, identity, headers, id, status, Kind::User).await?)
 }

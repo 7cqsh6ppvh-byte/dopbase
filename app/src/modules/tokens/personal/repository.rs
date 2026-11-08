@@ -178,8 +178,9 @@ pub async fn live_except(
 pub struct Holder {
   pub email: String,
   pub is_root: bool,
+  /// `user` for a person, `agent` for an AI agent.
+  pub kind: String,
   pub owner_id: Option<String>,
-  pub sign_in: Option<String>,
   pub token_scope: Option<String>,
   pub token_max_level: Option<String>,
   pub token_default_ttl_days: Option<i64>,
@@ -190,7 +191,7 @@ pub async fn holder(
   pool: &SqlitePool,
   user_id: &str,
 ) -> Result<Option<Holder>, sqlx::Error> {
-  sqlx::query_as("SELECT COALESCE(u.email, g.name) AS email, a.is_root, g.owner_id, r.sign_in, r.token_scope, r.token_max_level, r.token_default_ttl_days, r.token_max_ttl_days FROM accounts a LEFT JOIN users u ON u.id = a.id LEFT JOIN agents g ON g.id = a.id LEFT JOIN roles r ON r.id = a.role_id WHERE a.id = $1")
+  sqlx::query_as("SELECT a.label AS email, a.is_root, a.kind, a.owner_id, r.token_scope, r.token_max_level, r.token_default_ttl_days, r.token_max_ttl_days FROM account_profiles a LEFT JOIN roles r ON r.id = a.role_id WHERE a.id = $1")
     .bind(user_id)
     .fetch_optional(pool)
     .await

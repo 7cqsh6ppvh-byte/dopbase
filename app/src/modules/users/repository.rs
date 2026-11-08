@@ -1,6 +1,6 @@
 use sqlx::{SqliteConnection, SqlitePool};
 
-use crate::modules::grants::model::GroupRef;
+use crate::modules::{accounts::Kind, grants::model::GroupRef};
 
 /// Whether an account takes a spot under the people limit: an active
 /// person, never root or an AI agent. `$a` aliases `accounts`, so the count
@@ -19,16 +19,16 @@ macro_rules! counts_toward_limit {
   };
 }
 
-/// One account of either kind: `accounts` as `a`, with its `users` row as
-/// `u` or its `agents` row as `g`, and its role as `r`.
-const ACCOUNT_FROM: &str = "accounts a LEFT JOIN users u ON u.id = a.id LEFT JOIN agents g ON g.id = a.id LEFT JOIN roles r ON r.id = a.role_id";
+/// One account of either kind from `account_profiles` as `a`, with its
+/// role as `r`.
+const ACCOUNT_FROM: &str = "account_profiles a LEFT JOIN roles r ON r.id = a.role_id";
 
 /// A person's email or an agent's name goes in `email`, so people and
 /// agents share one row shape inside the module.
 const USER_COLUMNS: &str = concat!(
-  "a.id,COALESCE(u.email, g.name) AS email,",
+  "a.id,a.label AS email,",
   crate::legacy_role_sql!("a"),
-  " AS role,a.role_id,CASE WHEN a.is_root = 1 THEN 'Root' ELSE COALESCE(r.name, '') END AS role_name,a.created_at,a.updated_at,u.password_hash IS NOT NULL AS has_password,EXISTS(SELECT 1 FROM user_identities i WHERE i.user_id=a.id) AS sso_linked,g.owner_id,(SELECT o.email FROM users o WHERE o.id = g.owner_id) AS owner_email,a.kind = 'agent' AS agent,(a.status = 'active' AND a.kind = 'user' AND (a.is_root = 1 OR (r.sign_in = 'interactive' AND EXISTS(SELECT 1 FROM role_capabilities c WHERE c.role_id = a.role_id AND c.capability = 'agents.view')))) AS can_own,a.status,u.last_sign_in_at,",
+  " AS role,a.role_id,CASE WHEN a.is_root = 1 THEN 'Root' ELSE COALESCE(r.name, '') END AS role_name,a.created_at,a.updated_at,a.password_hash IS NOT NULL AS has_password,EXISTS(SELECT 1 FROM user_identities i WHERE i.user_id=a.id) AS sso_linked,a.owner_id,(SELECT o.email FROM users o WHERE o.id = a.owner_id) AS owner_email,a.kind = 'agent' AS agent,(a.status = 'active' AND a.kind = 'user' AND (a.is_root = 1 OR (r.sign_in = 'interactive' AND EXISTS(SELECT 1 FROM role_capabilities c WHERE c.role_id = a.role_id AND c.capability = 'agents.view')))) AS can_own,a.status,a.last_sign_in_at,",
   counts_toward_limit!("a"),
   " AS counts_toward_limit"
 );
@@ -56,11 +56,16 @@ pub struct UserRow {
   pub counts_toward_limit: bool,
 }
 
-/// Root first, then by role rank, each by email or name.
-pub async fn list(pool: &SqlitePool) -> Result<Vec<UserRow>, sqlx::Error> {
+/// The accounts of `kind`: root first, then by role rank, each by email or
+/// name.
+pub async fn list(
+  pool: &SqlitePool,
+  kind: Kind,
+) -> Result<Vec<UserRow>, sqlx::Error> {
   sqlx::query_as(&format!(
-    "SELECT {USER_COLUMNS} FROM {ACCOUNT_FROM} ORDER BY a.is_root DESC, r.rank, COALESCE(u.email, g.name)"
+    "SELECT {USER_COLUMNS} FROM {ACCOUNT_FROM} WHERE a.kind = $1 ORDER BY a.is_root DESC, r.rank, a.label"
   ))
+  .bind(kind.as_str())
   .fetch_all(pool)
   .await
 }
@@ -72,24 +77,31 @@ pub async fn identities(pool: &SqlitePool) -> Result<Vec<(String, String)>, sqlx
     .await
 }
 
+/// The account `id` when it is of `kind`.
 pub async fn find(
   pool: &SqlitePool,
   id: &str,
+  kind: Kind,
 ) -> Result<Option<UserRow>, sqlx::Error> {
   sqlx::query_as(&format!(
-    "SELECT {USER_COLUMNS} FROM {ACCOUNT_FROM} WHERE a.id=$1"
+    "SELECT {USER_COLUMNS} FROM {ACCOUNT_FROM} WHERE a.id=$1 AND a.kind=$2"
   ))
   .bind(id)
+  .bind(kind.as_str())
   .fetch_optional(pool)
   .await
 }
 
-/// Every group membership as (account id, group), each account's by group
-/// name.
-pub async fn memberships(pool: &SqlitePool) -> Result<Vec<(String, GroupRef)>, sqlx::Error> {
+/// Every group membership of the accounts of `kind` as (account id,
+/// group), each account's by group name.
+pub async fn memberships(
+  pool: &SqlitePool,
+  kind: Kind,
+) -> Result<Vec<(String, GroupRef)>, sqlx::Error> {
   let rows: Vec<(String, String, String)> = sqlx::query_as(
-    "SELECT m.account_id, g.id, g.name FROM group_members m JOIN groups g ON g.id = m.group_id ORDER BY g.name",
+    "SELECT m.account_id, g.id, g.name FROM group_members m JOIN groups g ON g.id = m.group_id JOIN accounts a ON a.id = m.account_id WHERE a.kind = $1 ORDER BY g.name",
   )
+  .bind(kind.as_str())
   .fetch_all(pool)
   .await?;
   Ok(
@@ -168,12 +180,15 @@ pub struct Account {
   pub status: String,
 }
 
+/// The account `id` when it is of `kind`.
 pub async fn account(
   pool: &SqlitePool,
   id: &str,
+  kind: Kind,
 ) -> Result<Option<Account>, sqlx::Error> {
-  sqlx::query_as("SELECT COALESCE(u.email, g.name) AS email, a.is_root, a.role_id, a.kind = 'agent' AS agent, g.owner_id, a.status FROM accounts a LEFT JOIN users u ON u.id = a.id LEFT JOIN agents g ON g.id = a.id WHERE a.id = $1")
+  sqlx::query_as("SELECT label AS email, is_root, role_id, kind = 'agent' AS agent, owner_id, status FROM account_profiles WHERE id = $1 AND kind = $2")
     .bind(id)
+    .bind(kind.as_str())
     .fetch_optional(pool)
     .await
 }
@@ -205,16 +220,33 @@ pub async fn agent(
   Ok(owner.map(Some))
 }
 
+/// What only one kind of account has.
+pub enum NewDetails<'a> {
+  Person {
+    email: &'a str,
+    /// Empty for someone without a password; stored as NULL.
+    password_hash: &'a str,
+  },
+  Agent {
+    name: &'a str,
+    /// The person who answers for the agent.
+    owner_id: &'a str,
+  },
+}
+
+impl NewDetails<'_> {
+  fn kind(&self) -> Kind {
+    match self {
+      Self::Person { .. } => Kind::User,
+      Self::Agent { .. } => Kind::Agent,
+    }
+  }
+}
+
 pub struct NewUser<'a> {
   pub id: &'a str,
-  /// A person's email, or an AI agent's name.
-  pub email: &'a str,
-  /// Empty for an account without a password; stored as NULL.
-  pub password_hash: &'a str,
+  pub details: NewDetails<'a>,
   pub role_id: &'a str,
-  /// The person who answers for an AI agent. `Some` makes the account an
-  /// agent; `None` makes it a person.
-  pub owner_id: Option<&'a str>,
   pub created_by: &'a str,
   pub now: &'a str,
   /// The people limit to respect, for a person. `None` for AI agents and
@@ -231,11 +263,6 @@ pub async fn insert(
   conn: &mut SqliteConnection,
   user: NewUser<'_>,
 ) -> Result<bool, sqlx::Error> {
-  let kind = if user.owner_id.is_some() {
-    "agent"
-  } else {
-    "user"
-  };
   // The count sits in the same statement as the write, so two requests at
   // once can't both take the last spot.
   let query = format!(
@@ -243,7 +270,7 @@ pub async fn insert(
   );
   let added = sqlx::query(&query)
     .bind(user.id)
-    .bind(kind)
+    .bind(user.details.kind().as_str())
     .bind(user.role_id)
     .bind(user.created_by)
     .bind(user.now)
@@ -257,20 +284,23 @@ pub async fn insert(
   if !added {
     return Ok(false);
   }
-  match user.owner_id {
-    Some(owner_id) => {
-      sqlx::query("INSERT INTO agents(id,name,owner_id) VALUES($1,$2,$3)")
+  match user.details {
+    NewDetails::Person {
+      email,
+      password_hash,
+    } => {
+      sqlx::query("INSERT INTO users(id,email,password_hash) VALUES($1,$2,NULLIF($3, ''))")
         .bind(user.id)
-        .bind(user.email)
-        .bind(owner_id)
+        .bind(email)
+        .bind(password_hash)
         .execute(&mut *conn)
         .await?;
     }
-    None => {
-      sqlx::query("INSERT INTO users(id,email,password_hash) VALUES($1,$2,NULLIF($3, ''))")
+    NewDetails::Agent { name, owner_id } => {
+      sqlx::query("INSERT INTO agents(id,name,owner_id) VALUES($1,$2,$3)")
         .bind(user.id)
-        .bind(user.email)
-        .bind(user.password_hash)
+        .bind(name)
+        .bind(owner_id)
         .execute(&mut *conn)
         .await?;
     }
@@ -280,11 +310,12 @@ pub async fn insert(
 
 /// Sets a person's email or an agent's name to `email`. Leaves the
 /// password unchanged when `password_hash` is `None`, and the role when
-/// `role_id` is `None`. Fails with a unique violation when the email or
-/// name is taken.
+/// `role_id` is `None`. An agent has no password. Fails with a unique
+/// violation when the email or name is taken.
 pub async fn update(
   conn: &mut SqliteConnection,
   id: &str,
+  kind: Kind,
   email: &str,
   password_hash: Option<&str>,
   role_id: Option<&str>,
@@ -296,20 +327,25 @@ pub async fn update(
     .bind(id)
     .execute(&mut *conn)
     .await?;
-  // Only one of these finds the account.
-  sqlx::query(
-    "UPDATE users SET email=$1,password_hash=COALESCE(NULLIF($2, ''),password_hash) WHERE id=$3",
-  )
-  .bind(email)
-  .bind(password_hash)
-  .bind(id)
-  .execute(&mut *conn)
-  .await?;
-  sqlx::query("UPDATE agents SET name=$1 WHERE id=$2")
-    .bind(email)
-    .bind(id)
-    .execute(&mut *conn)
-    .await?;
+  match kind {
+    Kind::User => {
+      sqlx::query(
+        "UPDATE users SET email=$1,password_hash=COALESCE(NULLIF($2, ''),password_hash) WHERE id=$3",
+      )
+      .bind(email)
+      .bind(password_hash)
+      .bind(id)
+      .execute(&mut *conn)
+      .await?;
+    }
+    Kind::Agent => {
+      sqlx::query("UPDATE agents SET name=$1 WHERE id=$2")
+        .bind(email)
+        .bind(id)
+        .execute(&mut *conn)
+        .await?;
+    }
+  }
   Ok(())
 }
 

@@ -136,6 +136,20 @@ CREATE TABLE agents (
 CREATE UNIQUE INDEX agents_name_uq ON agents (lower(name));
 CREATE INDEX agents_owner_idx ON agents (owner_id);
 
+-- Every account with its person or AI agent details, for reading. `label`
+-- is a person's email or an agent's name. An account that has lost its
+-- `users` or `agents` row is left out, so one bad row can't break a list or
+-- a sign-in; the Status page reports it instead.
+CREATE VIEW account_profiles AS
+  SELECT a.id, a.kind, a.is_root, a.role_id, a.status, a.disabled_by,
+         a.created_by, a.created_at, a.updated_at,
+         COALESCE(u.email, g.name) AS label,
+         u.email, u.password_hash, u.last_sign_in_at, g.owner_id
+    FROM accounts a
+    LEFT JOIN users u ON u.id = a.id
+    LEFT JOIN agents g ON g.id = a.id
+   WHERE u.id IS NOT NULL OR g.id IS NOT NULL;
+
 ------------------------------------------------------------------------
 -- Sign-in
 ------------------------------------------------------------------------

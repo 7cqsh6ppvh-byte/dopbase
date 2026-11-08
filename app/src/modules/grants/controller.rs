@@ -124,14 +124,8 @@ pub async fn user_access(
   identity: AuthIdentity,
   Path(id): Path<String>,
 ) -> Result<HttpResponse<UserAccessResponse>, crate::http::HttpError> {
-  crate::modules::accounts::require_kind(
-    state.db.pool(),
-    &id,
-    crate::modules::accounts::Kind::User,
-  )
-  .await?;
   Ok(HttpResponse::ok(
-    service::user_access(&state, &identity, &id).await?,
+    service::user_access(&state, &identity, &id, crate::modules::accounts::Kind::User).await?,
     "USER_ACCESS_FETCHED",
   ))
 }

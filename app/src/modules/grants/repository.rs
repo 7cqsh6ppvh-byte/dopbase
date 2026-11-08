@@ -7,14 +7,12 @@ use sqlx::{SqliteConnection, SqlitePool};
 /// scope label falls back to the project name, then to empty for all
 /// projects.
 const SELECT: &str = "SELECT g.id, g.account_id, g.group_id, g.scope, g.project_id, g.environment_id, g.level, \
-  COALESCE(u.email, ag.name, gr.name, '') AS principal_label, \
+  COALESCE(acc.label, gr.name, '') AS principal_label, \
   COALESCE(acc.kind = 'agent', FALSE) AS principal_agent, \
   COALESCE(p.name || '/' || e.name, p.name, '') AS scope_label, \
   g.granted_by, g.created_at \
   FROM grants g \
-  LEFT JOIN accounts acc ON acc.id = g.account_id \
-  LEFT JOIN users u ON u.id = g.account_id \
-  LEFT JOIN agents ag ON ag.id = g.account_id \
+  LEFT JOIN account_profiles acc ON acc.id = g.account_id \
   LEFT JOIN groups gr ON gr.id = g.group_id \
   LEFT JOIN projects p ON p.id = g.project_id \
   LEFT JOIN environments e ON e.id = g.environment_id";

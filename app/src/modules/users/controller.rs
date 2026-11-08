@@ -2,7 +2,6 @@ use super::{model::*, service};
 use crate::{
   http::{HttpResponse, HttpResponseFormat},
   models::AuthIdentity,
-  modules::accounts::Kind,
   state::AppState,
 };
 use axum::{
@@ -32,7 +31,7 @@ pub async fn list(
   identity: AuthIdentity,
 ) -> Result<HttpResponse<Vec<UserResponse>>, crate::http::HttpError> {
   Ok(HttpResponse::ok(
-    service::list(&state, &identity, Kind::User).await?,
+    service::list(&state, &identity).await?,
     "USERS_FETCHED",
   ))
 }
@@ -87,7 +86,7 @@ pub async fn get(
   Path(id): Path<String>,
 ) -> Result<HttpResponse<UserResponse>, crate::http::HttpError> {
   Ok(HttpResponse::ok(
-    service::get(&state, &identity, &id, Kind::User).await?,
+    service::get(&state, &identity, &id).await?,
     "USER_FETCHED",
   ))
 }
@@ -119,7 +118,7 @@ pub async fn create(
   axum::Json(request): axum::Json<CreateUserRequest>,
 ) -> Result<HttpResponse<UserResponse>, crate::http::HttpError> {
   Ok(HttpResponse::created(
-    service::create(&state, &identity, &headers, request, Kind::User).await?,
+    service::create(&state, &identity, &headers, request).await?,
     "USER_CREATED",
   ))
 }
@@ -154,7 +153,7 @@ pub async fn update(
   axum::Json(request): axum::Json<UpdateUserRequest>,
 ) -> Result<HttpResponse<UserResponse>, crate::http::HttpError> {
   Ok(HttpResponse::ok(
-    service::update(&state, &identity, &headers, &id, request, Kind::User).await?,
+    service::update(&state, &identity, &headers, &id, request).await?,
     "USER_UPDATED",
   ))
 }
@@ -184,7 +183,7 @@ pub async fn delete(
   identity: AuthIdentity,
   Path(id): Path<String>,
 ) -> Result<HttpResponse<serde_json::Value>, crate::http::HttpError> {
-  service::delete(&state, &identity, &headers, &id, Kind::User).await?;
+  service::delete(&state, &identity, &headers, &id).await?;
   Ok(HttpResponse::done("USER_DELETED"))
 }
 
@@ -245,15 +244,7 @@ pub async fn disable(
   Path(id): Path<String>,
 ) -> Result<HttpResponse<UserResponse>, crate::http::HttpError> {
   Ok(HttpResponse::ok(
-    service::set_status(
-      &state,
-      &identity,
-      &headers,
-      &id,
-      UserStatus::Disabled,
-      Kind::User,
-    )
-    .await?,
+    service::set_status(&state, &identity, &headers, &id, UserStatus::Disabled).await?,
     "USER_DISABLED",
   ))
 }
@@ -284,15 +275,7 @@ pub async fn enable(
   Path(id): Path<String>,
 ) -> Result<HttpResponse<UserResponse>, crate::http::HttpError> {
   Ok(HttpResponse::ok(
-    service::set_status(
-      &state,
-      &identity,
-      &headers,
-      &id,
-      UserStatus::Active,
-      Kind::User,
-    )
-    .await?,
+    service::set_status(&state, &identity, &headers, &id, UserStatus::Active).await?,
     "USER_ENABLED",
   ))
 }
