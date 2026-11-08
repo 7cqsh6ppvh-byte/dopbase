@@ -1,7 +1,7 @@
 use super::model::{AccountRef, GroupMember, GroupResponse};
 use sqlx::{SqliteConnection, SqlitePool};
 
-const SELECT: &str = "SELECT g.id, g.name, g.description, (SELECT COUNT(*) FROM group_members m WHERE m.group_id = g.id) AS member_count, c.id AS created_by_id, c.email AS created_by_email, g.created_at, g.updated_at FROM groups g LEFT JOIN admins c ON c.id = g.created_by";
+const SELECT: &str = "SELECT g.id, g.name, g.description, (SELECT COUNT(*) FROM group_members m WHERE m.group_id = g.id) AS member_count, c.id AS created_by_id, c.email AS created_by_email, g.created_at, g.updated_at FROM groups g LEFT JOIN users c ON c.id = g.created_by";
 
 /// An account that may be gone, from a LEFT JOIN on admins.
 fn account_ref(
@@ -51,7 +51,7 @@ pub async fn find(
   conn: &mut SqliteConnection,
   id: &str,
 ) -> Result<Option<GroupResponse>, sqlx::Error> {
-  let row: Option<GroupRow> = sqlx::query_as(&format!("{SELECT} WHERE g.id = ?"))
+  let row: Option<GroupRow> = sqlx::query_as(&format!("{SELECT} WHERE g.id = $1"))
     .bind(id)
     .fetch_optional(conn)
     .await?;
@@ -71,7 +71,7 @@ pub async fn members(
   conn: &mut SqliteConnection,
   id: &str,
 ) -> Result<Vec<GroupMember>, sqlx::Error> {
-  let rows: Vec<MemberRow> = sqlx::query_as("SELECT a.id, a.email, m.created_at AS added_at, b.id AS added_by_id, b.email AS added_by_email FROM group_members m JOIN admins a ON a.id = m.user_id LEFT JOIN admins b ON b.id = m.added_by WHERE m.group_id = ? ORDER BY a.email")
+  let rows: Vec<MemberRow> = sqlx::query_as("SELECT a.id, a.email, m.created_at AS added_at, b.id AS added_by_id, b.email AS added_by_email FROM group_members m JOIN users a ON a.id = m.user_id LEFT JOIN users b ON b.id = m.added_by WHERE m.group_id = $1 ORDER BY a.email")
     .bind(id)
     .fetch_all(conn)
     .await?;
@@ -90,7 +90,7 @@ pub async fn members(
 
 /// Every group's members as (group id, member), each group's by email.
 pub async fn all_members(pool: &SqlitePool) -> Result<Vec<(String, AccountRef)>, sqlx::Error> {
-  let rows: Vec<(String, String, String)> = sqlx::query_as("SELECT m.group_id, a.id, a.email FROM group_members m JOIN admins a ON a.id = m.user_id ORDER BY a.email")
+  let rows: Vec<(String, String, String)> = sqlx::query_as("SELECT m.group_id, a.id, a.email FROM group_members m JOIN users a ON a.id = m.user_id ORDER BY a.email")
     .fetch_all(pool)
     .await?;
   Ok(
@@ -111,7 +111,7 @@ pub async fn insert(
   now: &str,
 ) -> Result<(), sqlx::Error> {
   sqlx::query(
-    "INSERT INTO groups(id,name,description,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?)",
+    "INSERT INTO groups(id,name,description,created_by,created_at,updated_at) VALUES($1,$2,$3,$4,$5,$6)",
   )
   .bind(id)
   .bind(name)
@@ -132,7 +132,7 @@ pub async fn update(
   description: &str,
   now: &str,
 ) -> Result<(), sqlx::Error> {
-  sqlx::query("UPDATE groups SET name = ?, description = ?, updated_at = ? WHERE id = ?")
+  sqlx::query("UPDATE groups SET name = $1, description = $2, updated_at = $3 WHERE id = $4")
     .bind(name)
     .bind(description)
     .bind(now)
@@ -147,7 +147,7 @@ pub async fn delete(
   conn: &mut SqliteConnection,
   id: &str,
 ) -> Result<(), sqlx::Error> {
-  sqlx::query("DELETE FROM groups WHERE id = ?")
+  sqlx::query("DELETE FROM groups WHERE id = $1")
     .bind(id)
     .execute(conn)
     .await?;
@@ -163,7 +163,7 @@ pub async fn add_member(
   now: &str,
 ) -> Result<bool, sqlx::Error> {
   Ok(
-    sqlx::query("INSERT INTO group_members(group_id,user_id,added_by,created_at) VALUES(?,?,?,?) ON CONFLICT DO NOTHING")
+    sqlx::query("INSERT INTO group_members(group_id,user_id,added_by,created_at) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING")
       .bind(group_id)
       .bind(user_id)
       .bind(added_by)
@@ -182,7 +182,7 @@ pub async fn remove_member(
   user_id: &str,
 ) -> Result<bool, sqlx::Error> {
   Ok(
-    sqlx::query("DELETE FROM group_members WHERE group_id = ? AND user_id = ?")
+    sqlx::query("DELETE FROM group_members WHERE group_id = $1 AND user_id = $2")
       .bind(group_id)
       .bind(user_id)
       .execute(conn)
@@ -190,15 +190,4 @@ pub async fn remove_member(
       .rows_affected()
       == 1,
   )
-}
-
-/// The email and root flag of an account.
-pub async fn account(
-  conn: &mut SqliteConnection,
-  id: &str,
-) -> Result<Option<(String, bool)>, sqlx::Error> {
-  sqlx::query_as("SELECT email, is_root = 1 FROM admins WHERE id = ?")
-    .bind(id)
-    .fetch_optional(conn)
-    .await
 }

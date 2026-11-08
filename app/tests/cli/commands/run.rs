@@ -840,6 +840,45 @@ fn select_blocks_code_loading_names_unless_only_names_them() {
   assert!(selection.dangerous.is_empty() && selection.blocked.is_empty());
 }
 
+// Security audit N4: these names make Git, SSH or a pager run a command
+// with no file on disk, so a stored secret could run code on CI.
+#[test]
+fn select_blocks_names_that_make_tools_run_commands() {
+  let stored = entries(&[
+    "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_KEY_0",
+    "GIT_CONFIG_VALUE_0",
+    "GIT_SSH_COMMAND",
+    "GIT_ASKPASS",
+    "SSH_ASKPASS",
+    "PAGER",
+    "GIT_PAGER",
+    "EDITOR",
+    "VISUAL",
+    "PYTHONPATH",
+    "API_KEY",
+  ]);
+  let selection = select(stored.clone(), &SelectionOptions::default(), |_| false).unwrap();
+  assert_eq!(injected(&selection), ["API_KEY"]);
+  assert_eq!(selection.blocked.len(), 11);
+  assert!(
+    selection
+      .blocked
+      .iter()
+      .any(|key| key == "GIT_CONFIG_COUNT")
+  );
+
+  // `--only` still lets a person who means it pass one through, with a
+  // warning.
+  let options = SelectionOptions {
+    only: vec!["API_KEY".into(), "EDITOR".into()],
+    ..Default::default()
+  };
+  let selection = select(stored, &options, |_| false).unwrap();
+  assert_eq!(injected(&selection), ["EDITOR", "API_KEY"]);
+  assert_eq!(selection.dangerous, ["EDITOR"]);
+}
+
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn run_filters_secrets_before_the_child_starts() {

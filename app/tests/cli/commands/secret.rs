@@ -421,7 +421,7 @@ async fn reveal_asks_for_browser_confirmation_when_the_account_has_no_password()
   // Make the member an SSO-only account: no password, one linked identity.
   let pool = fixture.state.db.pool();
   let now = chrono::Utc::now().to_rfc3339();
-  sqlx::query("UPDATE admins SET password_hash='' WHERE email='member@dopbase.com'")
+  sqlx::query("UPDATE users SET password_hash=NULL WHERE email='member@dopbase.com'")
     .execute(pool)
     .await
     .unwrap();
@@ -432,7 +432,7 @@ async fn reveal_asks_for_browser_confirmation_when_the_account_has_no_password()
     .execute(pool)
     .await
     .unwrap();
-  sqlx::query("INSERT INTO admin_identities(id,admin_id,provider_id,issuer,subject,linked_via,created_at) SELECT 'idn_t',id,'sso_t','https://idp.example.com','member-subject','manual',? FROM admins WHERE email='member@dopbase.com'")
+  sqlx::query("INSERT INTO user_identities(id,user_id,provider_id,issuer,subject,linked_via,created_at) SELECT 'idn_t',id,'sso_t','https://idp.example.com','member-subject','manual',? FROM users WHERE email='member@dopbase.com'")
     .bind(&now)
     .execute(pool)
     .await

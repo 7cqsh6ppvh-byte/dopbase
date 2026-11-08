@@ -37,3 +37,7 @@ pub const MAX_SECRET_COLLECTION_BYTES: usize = 2 * 1024 * 1024;
 /// Upper bound for a stored `.env` editor layout (comments, ordering, and
 /// empty `KEY=` slots — never secret values).
 pub const MAX_ENV_LAYOUT_BYTES: usize = 64 * 1024;
+/// Lifetime of a runner token created without `expiresIn`, and the longest
+/// one it may ask for. Runner tokens always expire.
+pub const RUNNER_TOKEN_DEFAULT_DAYS: i64 = 90;
+pub const RUNNER_TOKEN_MAX_DAYS: i64 = 365;

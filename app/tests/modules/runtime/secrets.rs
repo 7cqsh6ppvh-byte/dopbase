@@ -178,6 +178,39 @@ async fn a_runner_token_fetches_its_own_environment_and_polls_with_etags() {
   state.db.close().await;
 }
 
+// Runtime reads must not take SQLite's write lock: a fleet of runners
+// polling would otherwise queue behind every writer.
+#[tokio::test]
+async fn an_unchanged_poll_answers_while_another_connection_holds_the_write_lock() {
+  let (_dir, state, router) = test_app().await;
+  let (root, env) = instance(&state, &router).await;
+  let dev = &env["payments/dev"];
+  assert_eq!(
+    set_secret(&router, &root, dev, "DATABASE_URL", "postgres://dev").await,
+    200
+  );
+  let (token, _) = runner(&router, &root, dev).await;
+  let (status, _, headers) = fetch(&router, &token, None).await;
+  assert_eq!(status, 200);
+  let tag = headers[header::ETAG].to_str().unwrap().to_owned();
+  // last_used_at is written at most once a minute and a 304 records no
+  // audit event, so the poll below writes nothing of its own.
+
+  let mut writer = state.db.pool().acquire().await.unwrap();
+  sqlx::query("BEGIN IMMEDIATE")
+    .execute(&mut *writer)
+    .await
+    .unwrap();
+  let poll = tokio::time::timeout(
+    std::time::Duration::from_secs(2),
+    fetch(&router, &token, Some(&tag)),
+  )
+  .await;
+  sqlx::query("ROLLBACK").execute(&mut *writer).await.unwrap();
+  let (status, _, _) = poll.expect("the poll waited for the write lock");
+  assert_eq!(status, 304);
+}
+
 #[tokio::test]
 async fn a_reference_only_checks_the_token_s_environment_and_reads_nothing_when_wrong() {
   let (_dir, state, router) = test_app().await;

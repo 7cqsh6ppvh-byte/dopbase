@@ -180,7 +180,7 @@ async fn group_members_reach_what_the_group_is_granted() {
   )
   .await;
   assert_eq!(status, 200);
-  let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM grants WHERE principal_type = 'group'")
+  let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM grants WHERE group_id IS NOT NULL")
     .fetch_one(state.db.pool())
     .await
     .unwrap();
@@ -360,5 +360,122 @@ async fn without_rbac_groups_stay_but_nobody_changes_them() {
     assert_eq!(body["data"][0]["name"], "Backend", "{body}");
   }
   let (status, body) = send(&router, "PUT", &member_path, root.browser(), None).await;
+  assert_eq!(status, 200, "{body}");
+}
+
+// Architecture audit B3 and security audit v1 M2: a group manager could add
+// themselves, or an AI agent a direct grant would refuse them, and so reach
+// what the group is granted.
+#[tokio::test]
+async fn joining_a_group_follows_the_rule_for_direct_grants() {
+  use super::grants_access::{grant, instance, person, send, sign_in};
+  let (_dir, state, router) = test_app().await;
+  let (root, _) = instance(&state, &router).await;
+  // Alice manages groups and payments but can't see people or agents.
+  let (status, role) = send(
+    &router,
+    "POST",
+    "/api/v1/roles",
+    root.browser(),
+    Some(json!({"name":"Group lead","capabilities":["groups.manage","agents.view"],"maxLevel":"project_manager"})),
+  )
+  .await;
+  assert_eq!(status, 201, "{role}");
+  let (status, body) = send(
+    &router,
+    "POST",
+    "/api/v1/users",
+    root.browser(),
+    Some(json!({"email":"alice@dopbase.com","password":"correct-horse-123","roleId":role["data"]["id"]})),
+  )
+  .await;
+  assert_eq!(status, 201, "{body}");
+  let alice = sign_in(&router, "alice@dopbase.com").await;
+  let bob = person(&router, &root, "bob@dopbase.com", "member").await;
+  grant(
+    &router,
+    &root,
+    ("user", &alice.id),
+    ("project", Some("payments")),
+    "project_manager",
+  )
+  .await;
+  let (status, agent) = send(
+    &router,
+    "POST",
+    "/api/v1/users",
+    bob.browser(),
+    Some(json!({"email":"ci-bot","role":"ai_agent"})),
+  )
+  .await;
+  assert_eq!(status, 201, "{agent}");
+  let agent_id = agent["data"]["id"].as_str().unwrap().to_owned();
+  let (status, group) = send(
+    &router,
+    "POST",
+    "/api/v1/groups",
+    alice.browser(),
+    Some(json!({"name":"payments-writers"})),
+  )
+  .await;
+  assert_eq!(status, 201, "{group}");
+  let group_id = group["data"]["group"]["id"].as_str().unwrap().to_owned();
+  let (status, body) = grant(
+    &router,
+    &alice,
+    ("group", &group_id),
+    ("project", Some("payments")),
+    "write",
+  )
+  .await;
+  assert_eq!(status, 200, "{body}");
+
+  let path = format!("/api/v1/groups/{group_id}/members");
+  // Not herself.
+  let (status, body) = send(
+    &router,
+    "PUT",
+    &format!("{path}/{}", alice.id),
+    alice.browser(),
+    None,
+  )
+  .await;
+  assert_eq!(status, 403, "{body}");
+  assert!(body["error"]["SELF_GRANT"].is_string(), "{body}");
+  // Not someone else's AI agent, which a direct grant would need
+  // agents.manage for.
+  let (status, body) = send(
+    &router,
+    "PUT",
+    &format!("{path}/{}", agent_id),
+    alice.browser(),
+    None,
+  )
+  .await;
+  assert_eq!(status, 422, "{body}");
+  // Not a person she can't list either.
+  let (status, body) = send(
+    &router,
+    "PUT",
+    &format!("{path}/{}", bob.id),
+    alice.browser(),
+    None,
+  )
+  .await;
+  assert_eq!(status, 422, "{body}");
+  let members: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM group_members")
+    .fetch_one(state.db.pool())
+    .await
+    .unwrap();
+  assert_eq!(members, 0);
+  // Root, who may grant to anyone, can add Bob.
+  let (status, body) = send(
+    &router,
+    "PUT",
+    &format!("{path}/{}", bob.id),
+    root.browser(),
+    None,
+  )
+  .await;
   assert_eq!(status, 200, "{body}");
 }

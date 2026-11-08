@@ -128,14 +128,14 @@ async fn a_personal_token_reaches_its_account_s_live_access_within_its_scope() {
   assert_eq!(status, 404);
 
   // A disabled account's tokens stop working.
-  sqlx::query("UPDATE admins SET status = 'disabled' WHERE id = ?")
+  sqlx::query("UPDATE users SET status = 'disabled' WHERE id = ?")
     .bind(&member.id)
     .execute(state.db.pool())
     .await
     .unwrap();
   let (status, _) = send(&router, "GET", "/api/v1/projects", As::Token(&ci), None).await;
   assert_eq!(status, 401);
-  sqlx::query("UPDATE admins SET status = 'active' WHERE id = ?")
+  sqlx::query("UPDATE users SET status = 'active' WHERE id = ?")
     .bind(&member.id)
     .execute(state.db.pool())
     .await
@@ -271,7 +271,7 @@ async fn an_ai_agent_never_reaches_more_than_its_owner() {
   .await;
   assert_eq!(status, 409, "{body}");
   assert!(body["error"]["OWNS_AI_AGENTS"].is_string());
-  sqlx::query("UPDATE admins SET status = 'disabled' WHERE id = ?")
+  sqlx::query("UPDATE users SET status = 'disabled' WHERE id = ?")
     .bind(&owner.id)
     .execute(state.db.pool())
     .await
@@ -614,4 +614,123 @@ async fn managing_without_seeing_people_treats_a_missing_account_like_one_out_of
     );
   }
   state.db.close().await;
+}
+
+// Security audit N2 and architecture audit B2: a token kept working after
+// its role stopped allowing it, at the level it was made with.
+#[tokio::test]
+async fn a_token_follows_its_role_on_every_use() {
+  let (_dir, state, router) = test_app().await;
+  let (root, env) = instance(&state, &router).await;
+  let dev = env["payments/dev"].clone();
+  let (status, role) = send(
+    &router,
+    "POST",
+    "/api/v1/roles",
+    root.browser(),
+    Some(json!({"name":"Contractor","capabilities":["tokens.personal"],"maxLevel":"write","tokenMaxLevel":"write"})),
+  )
+  .await;
+  assert_eq!(status, 201, "{role}");
+  let role_id = role["data"]["id"].as_str().unwrap().to_owned();
+  let contractor =
+    super::audit_scope::with_role(&router, &root, "carol@dopbase.com", &role_id).await;
+  grant(
+    &router,
+    &root,
+    ("user", &contractor.id),
+    ("project", Some("payments")),
+    "write",
+  )
+  .await;
+  let (status, body) = token(
+    &router,
+    &contractor,
+    "me",
+    json!({"name":"ci","scopeType":"all","level":"write","expiresIn":"30d"}),
+  )
+  .await;
+  assert_eq!(status, 201, "{body}");
+  let raw = plaintext(&body);
+  let write = |raw: String| {
+    let router = router.clone();
+    let path = format!("/api/v1/environments/{dev}/secrets/FROM_CI");
+    async move {
+      send(
+        &router,
+        "PUT",
+        &path,
+        As::Token(&raw),
+        Some(json!({"value":"v"})),
+      )
+      .await
+      .0
+    }
+  };
+  assert_eq!(write(raw.clone()).await, 200);
+
+  // Lowering the role's token level caps the token at once.
+  let (status, body) = send(
+    &router,
+    "PATCH",
+    &format!("/api/v1/roles/{role_id}"),
+    root.browser(),
+    Some(json!({"tokenMaxLevel":"read"})),
+  )
+  .await;
+  assert_eq!(status, 200, "{body}");
+  assert_eq!(write(raw.clone()).await, 403);
+  let (status, _) = send(
+    &router,
+    "GET",
+    &format!("/api/v1/environments/{dev}/secrets/runtime"),
+    As::Token(&raw),
+    None,
+  )
+  .await;
+  assert_eq!(status, 200, "reading is still within the role");
+
+  // Taking tokens away from the role ends the token.
+  let (status, body) = send(
+    &router,
+    "PATCH",
+    &format!("/api/v1/roles/{role_id}"),
+    root.browser(),
+    Some(json!({"capabilities":[],"tokenScope":"none"})),
+  )
+  .await;
+  assert_eq!(status, 200, "{body}");
+  let (status, body) = send(&router, "GET", "/api/v1/projects", As::Token(&raw), None).await;
+  assert_eq!(status, 401, "{body}");
+}
+
+// Security audit v1 M10: a password change signed sessions out but left
+// personal tokens working.
+#[tokio::test]
+async fn a_new_password_ends_the_tokens_made_under_the_old_one() {
+  let (_dir, state, router) = test_app().await;
+  let (root, _) = instance(&state, &router).await;
+  let member = person(&router, &root, "member@dopbase.com", "member").await;
+  let (status, body) = token(
+    &router,
+    &member,
+    "me",
+    json!({"name":"laptop","scopeType":"all","level":"read","expiresIn":"7d"}),
+  )
+  .await;
+  assert_eq!(status, 201, "{body}");
+  let raw = plaintext(&body);
+  let (status, _) = send(&router, "GET", "/api/v1/projects", As::Token(&raw), None).await;
+  assert_eq!(status, 200);
+  let (status, body) = send(
+    &router,
+    "PATCH",
+    &format!("/api/v1/users/{}", member.id),
+    root.browser(),
+    Some(json!({"password":"another-horse-789"})),
+  )
+  .await;
+  assert_eq!(status, 200, "{body}");
+  let (status, _) = send(&router, "GET", "/api/v1/projects", As::Token(&raw), None).await;
+  assert_eq!(status, 401);
 }

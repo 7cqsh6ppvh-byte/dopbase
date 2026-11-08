@@ -1,5 +1,6 @@
-use super::{model::*, repository};
+use super::{model::*, repository, store};
 use crate::modules::common;
+use crate::utils::time::Stamp;
 use crate::{
   constants::{
     errors::{
@@ -90,12 +91,13 @@ pub async fn set(
   validate_entry(&input)?;
   let account = require_account(identity)?;
   let env = environment(state, identity, id, Level::Write).await?;
-  let mut tx = state.db.pool().begin_with("BEGIN IMMEDIATE").await?;
+  let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
   let current = current_version(&mut tx, id, &key).await?;
   let existed = current.is_some();
   if request.create_only && existed {
     return Err(version_conflict());
   }
+  store::require_room(&mut tx, id, &[(&key, input.value.len())], &[]).await?;
   let metadata = write_value(
     state,
     &mut tx,
@@ -108,9 +110,9 @@ pub async fn set(
   )
   .await?;
   let action = if existed {
-    "secret.updated"
+    crate::services::events::Action::SecretUpdated
   } else {
-    "secret.created"
+    crate::services::events::Action::SecretCreated
   };
   common::audit(
     &mut tx,
@@ -128,23 +130,16 @@ pub async fn set(
   tx.commit().await?;
   Ok(metadata)
 }
-/// The key's current version and creation time in an environment, read
-/// inside the caller's write transaction.
+/// The key's current version and creation time, on the write transaction.
 async fn current_version(
   conn: &mut sqlx::SqliteConnection,
   id: &str,
   key: &str,
 ) -> Result<Option<(i64, String)>, HttpError> {
-  Ok(
-    sqlx::query_as("SELECT version,created_at FROM secrets WHERE environment_id=? AND key=?")
-      .bind(id)
-      .bind(key)
-      .fetch_optional(conn)
-      .await?,
-  )
+  store::current(conn, id, key).await
 }
-/// Stores `value` as the next version of `key`, after `current`. Every
-/// path that sets a value outright goes through here.
+/// Stores `value` as the next version of `key`, after `current`, through
+/// the secret store.
 #[allow(clippy::too_many_arguments)]
 async fn write_value(
   state: &AppState,
@@ -156,46 +151,21 @@ async fn write_value(
   value: &str,
   current: Option<(i64, String)>,
 ) -> Result<SecretMetadata, HttpError> {
-  let version = current.as_ref().map_or(1, |(version, _)| version + 1);
-  let created_at = current.as_ref().map_or_else(
-    || Utc::now().to_rfc3339(),
-    |(_, created_at)| created_at.clone(),
-  );
-  let encrypted = state
-    .crypto
-    .encrypt(value.as_bytes(), id, key, version)
-    .map_err(|_| HttpError::internal())?;
-  let now = Utc::now().to_rfc3339();
-  repository::write_version(
+  store::put(
+    state,
     conn,
-    repository::NewVersion {
-      environment_id: id,
-      key,
-      version,
-      encrypted,
-      created_at: &created_at,
-      now: &now,
-      change: if current.is_some() {
-        repository::ChangeType::Updated
-      } else {
-        repository::ChangeType::Created
-      },
-      source_version: None,
-      actor: repository::VersionActor {
-        actor_type: identity.audit_actor_type(),
-        actor_id: Some(admin_id),
-        actor_label: Some(email),
-      },
-      keep: state.config.secret_history_versions,
+    store::Writer {
+      actor_type: identity.audit_actor_type(),
+      actor_id: admin_id,
+      label: email,
     },
+    id,
+    key,
+    value,
+    current,
+    None,
   )
-  .await?;
-  Ok(SecretMetadata {
-    key: key.into(),
-    version,
-    created_at,
-    updated_at: now,
-  })
+  .await
 }
 /// Copies the current value of `key` from another environment in the same
 /// project into this one, as a new version. The value never leaves the
@@ -222,27 +192,19 @@ pub async fn copy(
     .await?
     .ok_or_else(secret_not_found)?;
   let value = Zeroizing::new(decrypt_row(state, &source.id, &row)?);
-  let mut tx = state.db.pool().begin_with("BEGIN IMMEDIATE").await?;
+  let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
   let current = current_version(&mut tx, id, &key).await?;
   if current.as_ref().map(|(version, _)| *version) != request.expected_version {
     return Err(version_conflict());
   }
-  // A new key counts toward the environment's limits like a bulk copy's.
-  if current.is_none() && repository::count(&mut *tx, id).await? >= MAX_SECRETS_PER_ENVIRONMENT {
-    return Err(secret_count_limit());
-  }
-  if repository::value_bytes(&mut *tx, id, Some(&key)).await? + value.len()
-    > MAX_SECRET_COLLECTION_BYTES
-  {
-    return Err(secret_size_limit());
-  }
+  store::require_room(&mut tx, id, &[(&key, value.len())], &[]).await?;
   let metadata = write_value(state, &mut tx, identity, account, id, &key, &value, current).await?;
   common::audit(
     &mut tx,
     identity.audit_actor_type(),
     Some(account.0),
     Some(account.1),
-    "secret.copied",
+    crate::services::events::Action::SecretCopied,
     Some(&target.project_id),
     Some(id),
     Some("secret"),
@@ -301,7 +263,7 @@ pub async fn copy_many(
   // versions the audit event records are the source as it is at the write.
   // Only the chosen keys are read, and ciphertext only when values are
   // copied, since the write lock is held meanwhile.
-  let mut tx = state.db.pool().begin_with("BEGIN IMMEDIATE").await?;
+  let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
   let chosen: Vec<&String> = keys.iter().collect();
   let source_versions: HashMap<String, i64> =
     repository::versions_of(&mut *tx, &source.id, &chosen)
@@ -312,7 +274,7 @@ pub async fn copy_many(
     return Err(secret_not_found());
   }
   let existing: HashSet<String> =
-    sqlx::query_scalar("SELECT key FROM secrets WHERE environment_id=?")
+    sqlx::query_scalar("SELECT key FROM secrets WHERE environment_id=$1")
       .bind(id)
       .fetch_all(&mut *tx)
       .await?
@@ -343,17 +305,11 @@ pub async fn copy_many(
     };
     values.push((key, source_versions[key], value));
   }
-  // The copied keys are new here, so they add to what is already stored.
-  let stored = repository::value_bytes(&mut *tx, id, None).await?;
-  if stored
-    + values
-      .iter()
-      .map(|(_, _, value)| value.len())
-      .sum::<usize>()
-    > MAX_SECRET_COLLECTION_BYTES
-  {
-    return Err(secret_size_limit());
-  }
+  let writes: Vec<(&str, usize)> = values
+    .iter()
+    .map(|(key, _, value)| (key.as_str(), value.len()))
+    .collect();
+  store::require_room(&mut tx, id, &writes, &[]).await?;
   let mut from_versions = serde_json::Map::new();
   for (key, version, value) in &values {
     write_value(state, &mut tx, identity, account, id, key, value, None).await?;
@@ -364,7 +320,7 @@ pub async fn copy_many(
     identity.audit_actor_type(),
     Some(account.0),
     Some(account.1),
-    "secret.bulk_copied",
+    crate::services::events::Action::SecretBulkCopied,
     Some(&target.project_id),
     Some(id),
     Some("environment"),
@@ -390,18 +346,7 @@ fn version_conflict() -> HttpError {
   )
 }
 fn secret_count_limit() -> HttpError {
-  HttpError::new(
-    axum::http::StatusCode::UNPROCESSABLE_ENTITY,
-    SECRET_LIMIT_EXCEEDED,
-    SECRET_COUNT_LIMIT_MESSAGE,
-  )
-}
-fn secret_size_limit() -> HttpError {
-  HttpError::new(
-    axum::http::StatusCode::UNPROCESSABLE_ENTITY,
-    SECRET_LIMIT_EXCEEDED,
-    SECRET_TOTAL_SIZE_LIMIT_MESSAGE,
-  )
+  store::count_limit()
 }
 fn copy_source_invalid(message: &str) -> HttpError {
   HttpError::validation(BTreeMap::from([(
@@ -549,9 +494,9 @@ pub async fn delete(
 ) -> Result<(), HttpError> {
   let (admin_id, email) = require_account(identity)?;
   let env = environment(state, identity, id, Level::Write).await?;
-  let mut tx = state.db.pool().begin_with("BEGIN IMMEDIATE").await?;
+  let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
   // The version history goes with it through the foreign key cascade.
-  let deleted = sqlx::query("DELETE FROM secrets WHERE environment_id=? AND key=?")
+  let deleted = sqlx::query("DELETE FROM secrets WHERE environment_id=$1 AND key=$2")
     .bind(id)
     .bind(key)
     .execute(&mut *tx)
@@ -567,7 +512,7 @@ pub async fn delete(
     identity.audit_actor_type(),
     Some(admin_id),
     Some(email),
-    "secret.deleted",
+    crate::services::events::Action::SecretDeleted,
     Some(&env.project_id),
     Some(id),
     Some("secret"),
@@ -612,7 +557,7 @@ pub async fn reveal(
     identity.audit_actor_type(),
     Some(admin_id),
     Some(email),
-    "secret.revealed",
+    crate::services::events::Action::SecretRevealed,
     Some(&env.project_id),
     Some(id),
     Some("secret"),
@@ -723,7 +668,7 @@ pub async fn reveal_version(
     identity.audit_actor_type(),
     Some(admin_id),
     Some(email),
-    "secret.version_revealed",
+    crate::services::events::Action::SecretVersionRevealed,
     Some(&env.project_id),
     Some(id),
     Some("secret"),
@@ -751,9 +696,9 @@ pub async fn rollback(
   let env = environment(state, identity, id, Level::Write).await?;
   // The write reservation is taken before reading, so the version check,
   // the new version number, and the write are one state transition.
-  let mut tx = state.db.pool().begin_with("BEGIN IMMEDIATE").await?;
-  let current: repository::SecretRow = sqlx::query_as("SELECT key,version,ciphertext,value_nonce,wrapped_key,key_nonce,created_at,updated_at FROM secrets WHERE environment_id=? AND key=?")
-    .bind(id).bind(key).fetch_optional(&mut *tx).await?
+  let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
+  let current: repository::SecretRow = repository::find(&mut *tx, id, key)
+    .await?
     .ok_or_else(secret_not_found)?;
   if request
     .expected_version
@@ -779,7 +724,7 @@ pub async fn rollback(
     .crypto
     .encrypt(value.as_bytes(), id, key, version)
     .map_err(|_| HttpError::internal())?;
-  let now = Utc::now().to_rfc3339();
+  let now = Utc::now().stamp();
   repository::write_version(
     &mut tx,
     repository::NewVersion {
@@ -805,7 +750,7 @@ pub async fn rollback(
     identity.audit_actor_type(),
     Some(admin_id),
     Some(email),
-    "secret.rolled_back",
+    crate::services::events::Action::SecretRolledBack,
     Some(&env.project_id),
     Some(id),
     Some("secret"),
@@ -889,21 +834,12 @@ pub async fn import(
   validate_import(&request)?;
   let (admin_id, email) = require_account(identity)?;
   let env = environment(state, identity, id, Level::Write).await?;
-  // Applying takes the SQLite write reservation before reading. This makes
-  // the diff, version selection, replacement deletes, layout, and audit one
-  // serializable state transition. Previews only write their audit event.
-  let mut tx = if request.dry_run {
-    state.db.pool().begin().await?
-  } else {
-    state.db.pool().begin_with("BEGIN IMMEDIATE").await?
-  };
-  let rows: Vec<repository::SecretRow> = sqlx::query_as("SELECT key,version,ciphertext,value_nonce,wrapped_key,key_nonce,created_at,updated_at FROM secrets WHERE environment_id=? ORDER BY key")
-    .bind(id).fetch_all(&mut *tx).await?;
-  let layout: Option<String> =
-    sqlx::query_scalar("SELECT layout FROM environment_env_layout WHERE environment_id=?")
-      .bind(id)
-      .fetch_optional(&mut *tx)
-      .await?;
+  // The write lock comes first, so the diff, version selection, replacement
+  // deletes, layout, and audit are one serializable state transition. A
+  // preview reads under it too, rolls back, and only records its event.
+  let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
+  let rows: Vec<repository::SecretRow> = repository::rows(&mut *tx, id).await?;
+  let layout: Option<String> = repository::layout(&mut *tx, id).await?;
   let revision = collection_revision(id, rows.iter(), layout.as_deref());
   let existing: HashMap<String, repository::SecretRow> =
     rows.into_iter().map(|row| (row.key.clone(), row)).collect();
@@ -952,7 +888,7 @@ pub async fn import(
       identity.audit_actor_type(),
       Some(admin_id),
       Some(email),
-      "secret.import_previewed",
+      crate::services::events::Action::SecretImportPreviewed,
       Some(&env.project_id),
       Some(id),
       Some("environment"),
@@ -977,7 +913,16 @@ pub async fn import(
       "Run a dry run before applying a replace import.",
     ));
   }
-  let now = Utc::now().to_rfc3339();
+  // A merge adds to what is stored; a replace drops what it deletes.
+  let writes: Vec<(&str, usize)> = request
+    .entries
+    .iter()
+    .filter(|entry| added.contains(&entry.key) || updated.contains(&entry.key))
+    .map(|entry| (entry.key.as_str(), entry.value.len()))
+    .collect();
+  let removes: Vec<&str> = deleted.iter().map(String::as_str).collect();
+  store::require_room(&mut tx, id, &writes, &removes).await?;
+  let now = Utc::now().stamp();
   let mut encrypted = Vec::new();
   for entry in request
     .entries
@@ -1020,24 +965,19 @@ pub async fn import(
   }
   // Deleting a secret cascades to its version history.
   for key in &deleted {
-    sqlx::query("DELETE FROM secrets WHERE environment_id=? AND key=?")
+    sqlx::query("DELETE FROM secrets WHERE environment_id=$1 AND key=$2")
       .bind(id)
       .bind(key)
       .execute(&mut *tx)
       .await?;
   }
   if let Some(env_layout) = &request.env_layout {
-    repository::upsert_layout(&mut tx, id, env_layout, &now).await?;
+    repository::upsert_layout(&mut tx, id, env_layout).await?;
   }
-  let resulting_rows: Vec<repository::SecretRow> = sqlx::query_as("SELECT key,version,ciphertext,value_nonce,wrapped_key,key_nonce,created_at,updated_at FROM secrets WHERE environment_id=? ORDER BY key")
-    .bind(id).fetch_all(&mut *tx).await?;
-  let resulting_layout: Option<String> =
-    sqlx::query_scalar("SELECT layout FROM environment_env_layout WHERE environment_id=?")
-      .bind(id)
-      .fetch_optional(&mut *tx)
-      .await?;
+  let resulting_rows: Vec<repository::SecretRow> = repository::rows(&mut *tx, id).await?;
+  let resulting_layout: Option<String> = repository::layout(&mut *tx, id).await?;
   let revision = collection_revision(id, resulting_rows.iter(), resulting_layout.as_deref());
-  common::audit(&mut tx,identity.audit_actor_type(),Some(admin_id),Some(email),"secret.imported",Some(&env.project_id),Some(id),Some("environment"),Some(id),serde_json::json!({"added":added,"updated":updated,"unchanged":unchanged,"deleted":deleted,"layout":request.env_layout.is_some()})).await?;
+  common::audit(&mut tx,identity.audit_actor_type(),Some(admin_id),Some(email),crate::services::events::Action::SecretImported,Some(&env.project_id),Some(id),Some("environment"),Some(id),serde_json::json!({"added":added,"updated":updated,"unchanged":unchanged,"deleted":deleted,"layout":request.env_layout.is_some()})).await?;
   tx.commit().await?;
   Ok(ImportSecretsResponse {
     added_keys: added,
@@ -1091,13 +1031,11 @@ pub(crate) async fn snapshot(
   state: &AppState,
   id: &str,
 ) -> Result<Snapshot, HttpError> {
+  // A plain read: in WAL mode it sees one consistent snapshot without the
+  // write lock, so runtime fetches don't queue behind writers.
   let mut tx = state.db.pool().begin().await?;
   let rows = repository::rows(&mut *tx, id).await?;
-  let env_layout: Option<String> =
-    sqlx::query_scalar("SELECT layout FROM environment_env_layout WHERE environment_id=?")
-      .bind(id)
-      .fetch_optional(&mut *tx)
-      .await?;
+  let env_layout: Option<String> = repository::layout(&mut *tx, id).await?;
   tx.rollback().await?;
   Ok(Snapshot {
     revision: collection_revision(id, rows.iter(), env_layout.as_deref()),
@@ -1113,11 +1051,7 @@ pub(crate) async fn revision(
 ) -> Result<String, HttpError> {
   let mut tx = state.db.pool().begin().await?;
   let rows = repository::revision_rows(&mut *tx, id).await?;
-  let env_layout: Option<String> =
-    sqlx::query_scalar("SELECT layout FROM environment_env_layout WHERE environment_id=?")
-      .bind(id)
-      .fetch_optional(&mut *tx)
-      .await?;
+  let env_layout: Option<String> = repository::layout(&mut *tx, id).await?;
   tx.rollback().await?;
   Ok(revision_of(
     id,
@@ -1163,7 +1097,7 @@ pub(crate) async fn runtime_entries(
     reader.actor_type,
     Some(reader.actor_id),
     reader.actor_label,
-    "secret.runtime_accessed",
+    crate::services::events::Action::SecretRuntimeAccessed,
     Some(project_id),
     Some(id),
     Some("environment"),
@@ -1227,7 +1161,7 @@ pub async fn export(
     actor_type,
     Some(actor_id),
     actor_label,
-    "secret.exported",
+    crate::services::events::Action::SecretExported,
     Some(&env.project_id),
     Some(id),
     Some("environment"),

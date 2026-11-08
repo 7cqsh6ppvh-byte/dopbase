@@ -68,20 +68,51 @@ pub const RUN_RESERVED_NAMES: [&str; 5] = [
 pub const RUN_SHELL_RESERVED_NAMES: [&str; 4] = ["PATH", "HOME", "PS1", "PS2"];
 pub const RUN_SHELL_RESERVED_PREFIXES: [&str; 2] = ["XDG_", "LC_"];
 /// Names that make a program load extra code or run extra commands.
-/// `dopbase run` skips them unless `--only` names them, then warns.
-pub const RUN_CODE_LOADING_NAMES: [&str; 11] = [
+/// `dopbase run` skips them unless `--only` names them, then warns. Some
+/// run a command with no file on disk (`GIT_SSH_COMMAND`, `PAGER`), so a
+/// person who can write secrets could otherwise run commands wherever the
+/// environment is used.
+pub const RUN_CODE_LOADING_NAMES: [&str; 31] = [
+  // Dynamic loaders.
   "LD_PRELOAD",
   "LD_LIBRARY_PATH",
+  "LD_AUDIT",
   "DYLD_INSERT_LIBRARIES",
   "DYLD_LIBRARY_PATH",
+  "DYLD_FRAMEWORK_PATH",
+  // Language runtimes.
   "NODE_OPTIONS",
+  "NODE_PATH",
   "PERL5OPT",
+  "PERL5LIB",
   "PYTHONWARNINGS",
+  "PYTHONPATH",
+  "RUBYOPT",
+  "RUBYLIB",
+  "JAVA_TOOL_OPTIONS",
+  "JDK_JAVA_OPTIONS",
+  "_JAVA_OPTIONS",
+  "PHPRC",
+  // Shells.
   "BASH_ENV",
   "PROMPT_COMMAND",
-  "JAVA_TOOL_OPTIONS",
-  "PHPRC",
+  // Git, SSH and the tools they start.
+  "GIT_SSH",
+  "GIT_SSH_COMMAND",
+  "GIT_PROXY_COMMAND",
+  "GIT_EXTERNAL_DIFF",
+  "GIT_ASKPASS",
+  "SSH_ASKPASS",
+  "GIT_PAGER",
+  "GIT_EDITOR",
+  "PAGER",
+  "EDITOR",
+  "VISUAL",
 ];
+/// Prefixes treated like [`RUN_CODE_LOADING_NAMES`]. `GIT_CONFIG_COUNT`
+/// with `GIT_CONFIG_KEY_n` and `GIT_CONFIG_VALUE_n` sets any Git option,
+/// `core.fsmonitor` and `core.sshCommand` included.
+pub const RUN_CODE_LOADING_PREFIXES: [&str; 1] = ["GIT_CONFIG_"];
 /// Names that change program behavior without loading code. `dopbase run`
 /// injects them and warns.
 pub const RUN_SENSITIVE_NAMES: [&str; 5] = [

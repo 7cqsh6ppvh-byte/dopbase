@@ -104,6 +104,7 @@ pub async fn get(
   request_body = CreateUserRequest,
   responses(
     (status = 201, description = "User created", body = inline(HttpResponseFormat<UserResponse>)),
+    (status = 400, description = "`ownerId` was sent. A new AI agent belongs to whoever creates it; change the owner afterwards with `PATCH`", body = crate::http::ErrorBody),
     (status = 401, description = "Authentication is required", body = crate::http::ErrorBody),
     (status = 403, description = "Administrator browser session with recent authentication and CSRF token is required, or root role requested", body = crate::http::ErrorBody),
     (status = 409, description = "An account with this email already exists", body = crate::http::ErrorBody),

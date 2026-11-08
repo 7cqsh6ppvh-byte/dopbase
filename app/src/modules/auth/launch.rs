@@ -4,6 +4,7 @@
 //! every way it can fail gets the same answer.
 
 use super::{model::*, repository, service::issue_session};
+use crate::utils::time::Stamp;
 use crate::{
   constants::errors::{PASSCODE_INVALID, RATE_LIMITED},
   http::HttpError,
@@ -56,13 +57,13 @@ pub async fn launch(
   // Keyed on the address too, so someone elsewhere who knows the email
   // can't lock its owner out of the one way in that needs no password.
   let limit_key = format!("launch:{address}:{email}");
-  if !state.rate_limiter.check(&limit_key).await {
+  let Some(attempt) = state.rate_limiter.reserve(&limit_key).await else {
     return Err(HttpError::new(
       StatusCode::TOO_MANY_REQUESTS,
       RATE_LIMITED,
       "Too many tries. Please try again later.",
     ));
-  }
+  };
   let code = passcode::normalize(&request.passcode);
   let now = Utc::now();
 
@@ -70,8 +71,9 @@ pub async fn launch(
   // Tries against an account with no code cost the email nothing, and new
   // emails cost nothing either, so the address pays for them instead. Once
   // its misses run out they stop taking the write lock or adding audit
-  // events. A code that is waiting is never held back by this.
-  let miss_key = format!("launch-miss:{address}");
+  // events. A code that is waiting is never held back by this. The budget
+  // is reserved before any work, so parallel misses can't all slip past
+  // it, and IPv6 clients share one budget per /64.
   let waiting = match &account {
     Some((admin_id, ..)) => {
       let mut connection = state.db.pool().acquire().await?;
@@ -79,12 +81,18 @@ pub async fn launch(
     }
     None => false,
   };
-  if !waiting && !state.rate_limiter.check(&miss_key).await {
-    return Err(invalid());
-  }
+  let miss = if waiting {
+    None
+  } else {
+    let miss_key = format!("launch-miss:{}", client_ip::bucket(client_ip::current()));
+    match state.rate_limiter.reserve(&miss_key).await {
+      Some(miss) => Some(miss),
+      None => return Err(invalid()),
+    }
+  };
   // Take the write lock now: the steps below read before they write, and a
   // deferred transaction can't always upgrade under a concurrent writer.
-  let mut tx = state.db.pool().begin_with("BEGIN IMMEDIATE").await?;
+  let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
   let consumed = match &account {
     Some((admin_id, ..)) => {
       passcodes::consume(&mut tx, PURPOSE, admin_id, code.as_deref(), now).await?
@@ -120,7 +128,7 @@ pub async fn launch(
       "anonymous",
       None,
       Some(&email),
-      "login.failed",
+      crate::services::events::Action::LoginFailed,
       None,
       None,
       None,
@@ -130,11 +138,20 @@ pub async fn launch(
     .await?;
     tx.commit().await?;
     // With no live code there is nothing to guess, so the email pays
-    // nothing; the address pays for the wasted work.
-    if consumed == Consumed::Missing {
-      state.rate_limiter.failure(&miss_key).await;
-    } else {
-      state.rate_limiter.failure(&limit_key).await;
+    // nothing; the address pays for the wasted work. A code that turned
+    // up after the check above counts against the email as usual.
+    match (consumed, miss) {
+      (Consumed::Missing, Some(miss)) => {
+        miss.fail();
+        attempt.release();
+      }
+      (Consumed::Missing, None) => attempt.release(),
+      (_, miss) => {
+        attempt.fail();
+        if let Some(miss) = miss {
+          miss.release();
+        }
+      }
     }
     return Err(invalid());
   }
@@ -148,7 +165,7 @@ pub async fn launch(
     ..
   }) = current
   {
-    repository::revoke_session(&mut tx, session_id, &now.to_rfc3339()).await?;
+    repository::revoke_session(&mut tx, session_id, &now.stamp()).await?;
   }
   let session = issue_session(&mut tx, &admin_id, SessionKind::Browser).await?;
   common::audit(
@@ -156,7 +173,7 @@ pub async fn launch(
     role.audit_actor_type(),
     Some(&admin_id),
     Some(&email),
-    "login.succeeded",
+    crate::services::events::Action::LoginSucceeded,
     None,
     None,
     Some("session"),
@@ -165,7 +182,8 @@ pub async fn launch(
   )
   .await?;
   tx.commit().await?;
-  state.rate_limiter.clear(&limit_key).await;
+  attempt.succeed();
+  drop(miss);
   Ok(LaunchResult {
     response: LoginResponse {
       admin_id,
@@ -174,7 +192,7 @@ pub async fn launch(
       session_kind: SessionKind::Browser,
       token: None,
       csrf_token: session.csrf,
-      last_login_at: Some(session.created_at.to_rfc3339()),
+      last_login_at: Some(session.created_at.stamp()),
     },
     cookie_token: session.token,
   })

@@ -9,6 +9,7 @@ pub mod error;
 pub mod model;
 pub(crate) mod repository;
 pub mod service;
+pub mod store;
 pub fn routes() -> Router<AppState> {
   Router::new()
     .route(

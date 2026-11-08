@@ -1,4 +1,6 @@
 use super::{model::*, repository};
+use crate::modules::users;
+use crate::utils::time::Stamp;
 use crate::{
   constants::tokens::GROUP_ID_PREFIX,
   extractors::{
@@ -180,8 +182,8 @@ pub async fn create(
   let name = validate_name(&request.name)?;
   let description = validate_description(request.description.as_deref().unwrap_or(""))?;
   let id = token::public_id(GROUP_ID_PREFIX);
-  let now = Utc::now().to_rfc3339();
-  let mut tx = state.db.pool().begin().await?;
+  let now = Utc::now().stamp();
+  let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
   repository::insert(&mut tx, &id, &name, &description, &actor_id, &now)
     .await
     .map_err(map_unique)?;
@@ -190,7 +192,7 @@ pub async fn create(
     identity.audit_actor_type(),
     Some(&actor_id),
     Some(&actor_email),
-    "group.created",
+    crate::services::events::Action::GroupCreated,
     None,
     None,
     Some("group"),
@@ -211,7 +213,7 @@ pub async fn update(
   request: UpdateGroupRequest,
 ) -> Result<GroupDetailResponse, HttpError> {
   let (actor_id, actor_email) = require_change(state, identity, headers)?;
-  let mut tx = state.db.pool().begin_with("BEGIN IMMEDIATE").await?;
+  let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
   let group = repository::find(&mut tx, id).await?.ok_or_else(not_found)?;
   require_manages(identity, &mut tx, id).await?;
   let name = match &request.name {
@@ -222,7 +224,7 @@ pub async fn update(
     Some(value) => validate_description(value)?,
     None => group.description.clone(),
   };
-  let now = Utc::now().to_rfc3339();
+  let now = Utc::now().stamp();
   repository::update(&mut tx, id, &name, &description, &now)
     .await
     .map_err(map_unique)?;
@@ -231,7 +233,7 @@ pub async fn update(
     identity.audit_actor_type(),
     Some(&actor_id),
     Some(&actor_email),
-    "group.updated",
+    crate::services::events::Action::GroupUpdated,
     None,
     None,
     Some("group"),
@@ -251,7 +253,7 @@ pub async fn delete(
   id: &str,
 ) -> Result<(), HttpError> {
   let (actor_id, actor_email) = require_change(state, identity, headers)?;
-  let mut tx = state.db.pool().begin_with("BEGIN IMMEDIATE").await?;
+  let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
   let group = repository::find(&mut tx, id).await?.ok_or_else(not_found)?;
   require_manages(identity, &mut tx, id).await?;
   repository::delete(&mut tx, id).await?;
@@ -260,7 +262,7 @@ pub async fn delete(
     identity.audit_actor_type(),
     Some(&actor_id),
     Some(&actor_email),
-    "group.deleted",
+    crate::services::events::Action::GroupDeleted,
     None,
     None,
     Some("group"),
@@ -280,28 +282,33 @@ pub async fn add_member(
   user_id: &str,
 ) -> Result<GroupDetailResponse, HttpError> {
   let (actor_id, actor_email) = require_change(state, identity, headers)?;
-  let mut tx = state.db.pool().begin_with("BEGIN IMMEDIATE").await?;
+  let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
   let group = repository::find(&mut tx, id).await?.ok_or_else(not_found)?;
   require_manages(identity, &mut tx, id).await?;
-  // Root can't join groups. A missing id gets the same answer, so ids
-  // can't be probed.
-  let (email, _) = repository::account(&mut tx, user_id)
-    .await?
-    .filter(|(_, is_root)| !is_root)
-    .ok_or_else(|| {
+  // Joining a group gives its grants, so it follows the rule for giving
+  // access directly: people need users.view, AI agents agents.manage (or
+  // their owner), root never joins, and nobody adds themselves. A missing
+  // id gets the same answer, so ids can't be probed.
+  let account = users::authority::Account::load(&mut tx, user_id).await?;
+  users::authority::may_give_access(identity, &actor_id, account.as_ref()).map_err(|error| {
+    if error.status == axum::http::StatusCode::FORBIDDEN {
+      error
+    } else {
       HttpError::validation(BTreeMap::from([(
         "GROUP_MEMBER_INVALID".into(),
         "This account can't join a group.".into(),
       )]))
-    })?;
-  let now = Utc::now().to_rfc3339();
+    }
+  })?;
+  let email = account.map(|account| account.email).unwrap_or_default();
+  let now = Utc::now().stamp();
   if repository::add_member(&mut tx, id, user_id, &actor_id, &now).await? {
     common::audit(
       &mut tx,
       identity.audit_actor_type(),
       Some(&actor_id),
       Some(&actor_email),
-      "group_member.added",
+      crate::services::events::Action::GroupMemberAdded,
       None,
       None,
       Some("group"),
@@ -323,7 +330,7 @@ pub async fn remove_member(
   user_id: &str,
 ) -> Result<GroupDetailResponse, HttpError> {
   let (actor_id, actor_email) = require_change(state, identity, headers)?;
-  let mut tx = state.db.pool().begin_with("BEGIN IMMEDIATE").await?;
+  let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
   let group = repository::find(&mut tx, id).await?.ok_or_else(not_found)?;
   require_manages(identity, &mut tx, id).await?;
   if !repository::remove_member(&mut tx, id, user_id).await? {
@@ -337,7 +344,7 @@ pub async fn remove_member(
     identity.audit_actor_type(),
     Some(&actor_id),
     Some(&actor_email),
-    "group_member.removed",
+    crate::services::events::Action::GroupMemberRemoved,
     None,
     None,
     Some("group"),

@@ -1,5 +1,6 @@
 use super::{model::*, repository};
 use crate::modules::common;
+use crate::utils::time::Stamp;
 use crate::{
   constants::{
     errors::{
@@ -22,7 +23,6 @@ use crate::{
   state::AppState,
 };
 use chrono::{DateTime, Duration, Utc};
-use sqlx::{Sqlite, Transaction};
 pub struct LoginResult {
   pub response: LoginResponse,
   pub cookie_token: Option<String>,
@@ -51,7 +51,7 @@ pub async fn login(
 ) -> Result<LoginResult, HttpError> {
   let email = common::validate_email(&request.email)?;
   let limit_key = format!("login:{email}");
-  if !state.rate_limiter.check(&limit_key).await {
+  let Some(attempt) = state.rate_limiter.reserve(&limit_key).await else {
     let message = match state.rate_limiter.retry_after(&limit_key).await {
       Some(wait) => {
         let minutes = whole_minutes(wait).max(1);
@@ -68,7 +68,7 @@ pub async fn login(
       RATE_LIMITED,
       message,
     ));
-  }
+  };
   let admin = repository::admin_by_email(state.db.pool(), &email).await?;
   let valid = common::verify_password_or_dummy(
     request.password.clone(),
@@ -76,27 +76,27 @@ pub async fn login(
   )
   .await?;
   if !valid {
-    state.rate_limiter.failure(&limit_key).await;
-    let _ = common::audit_standalone(
+    attempt.fail();
+    common::audit_standalone(
       state.db.pool(),
       "anonymous",
       None,
       Some(&email),
-      "login.failed",
+      crate::services::events::Action::LoginFailed,
       None,
       None,
       None,
       None,
       serde_json::json!({}),
     )
-    .await;
+    .await?;
     let remaining = state.rate_limiter.remaining(&limit_key).await;
     return Err(HttpError::unauthorized(
       AUTHENTICATION_INVALID,
       &wrong_credentials(remaining),
     ));
   }
-  state.rate_limiter.clear(&limit_key).await;
+  attempt.succeed();
   let (admin_id, email, _, role_value) = admin.expect("validated");
   let role = AdminRole::parse(&role_value).ok_or_else(HttpError::internal)?;
   // The password was right, so saying why it is refused leaks nothing.
@@ -133,33 +133,33 @@ pub async fn login(
       ));
     }
     Some(SignInRefusal::SsoRequired) => {
-      let _ = common::audit_standalone(
+      common::audit_standalone(
         state.db.pool(),
         actor_type,
         Some(&admin_id),
         Some(&email),
-        "login.failed",
+        crate::services::events::Action::LoginFailed,
         None,
         None,
         None,
         None,
         serde_json::json!({"reason":"password_login_disabled"}),
       )
-      .await;
+      .await?;
       return Err(HttpError::forbidden(
         PASSWORD_LOGIN_DISABLED,
         "Password sign-in is turned off for this account. Use single sign-on.",
       ));
     }
   }
-  let mut tx = state.db.pool().begin().await?;
+  let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
   let session = issue_session(&mut tx, &admin_id, request.session_kind).await?;
   common::audit(
     &mut tx,
     actor_type,
     Some(&admin_id),
     Some(&email),
-    "login.succeeded",
+    crate::services::events::Action::LoginSucceeded,
     None,
     None,
     Some("session"),
@@ -175,7 +175,7 @@ pub async fn login(
     session_kind: request.session_kind,
     token: (request.session_kind == SessionKind::Cli).then(|| session.token.clone()),
     csrf_token: session.csrf,
-    last_login_at: Some(session.created_at.to_rfc3339()),
+    last_login_at: Some(session.created_at.stamp()),
   };
   Ok(LoginResult {
     response,
@@ -194,7 +194,7 @@ pub(crate) struct IssuedSession {
 /// signing in ends here, so lifetimes and retention stay identical across
 /// them. The caller records the audit event and commits.
 pub(crate) async fn issue_session(
-  tx: &mut Transaction<'_, Sqlite>,
+  tx: &mut sqlx::SqliteConnection,
   admin_id: &str,
   kind: SessionKind,
 ) -> Result<IssuedSession, HttpError> {
@@ -219,7 +219,7 @@ pub(crate) async fn issue_session(
   let session_id = token::public_id(SESSION_ID_PREFIX);
   // Keep revoked/expired session history for 30 days for operational
   // diagnosis, then prune it during the naturally recurring login path.
-  repository::prune_sessions(tx, &(now - Duration::days(30)).to_rfc3339()).await?;
+  repository::prune_sessions(tx, &(now - Duration::days(30)).stamp()).await?;
   repository::insert_session(
     tx,
     repository::NewSession {
@@ -228,14 +228,14 @@ pub(crate) async fn issue_session(
       kind: kind.as_str(),
       token_hash: &token::hash(&raw),
       csrf_hash: csrf.as_deref().map(token::hash).as_deref(),
-      now: &now.to_rfc3339(),
-      idle_expires_at: &idle.to_rfc3339(),
-      absolute_expires_at: &absolute.to_rfc3339(),
+      now: &now.stamp(),
+      idle_expires_at: &idle.stamp(),
+      absolute_expires_at: &absolute.stamp(),
     },
   )
   .await?;
   // Only a new session counts as signing in; confirming one does not.
-  repository::mark_signed_in(tx, admin_id, &now.to_rfc3339()).await?;
+  repository::mark_signed_in(tx, admin_id, &now.stamp()).await?;
   Ok(IssuedSession {
     id: session_id,
     token: raw,
@@ -320,7 +320,7 @@ fn session_summary(identity: &AuthIdentity) -> Result<SessionResponse, HttpError
       session_kind: *kind,
       recent_authentication: Utc::now() - *recent_auth_at
         <= Duration::minutes(RECENT_AUTHENTICATION_MINUTES),
-      last_login_at: Some(created_at.to_rfc3339()),
+      last_login_at: Some(created_at.stamp()),
       has_password: false,
       password_confirmation: false,
       sso_confirmation: None,
@@ -347,15 +347,15 @@ pub async fn logout(
     AuthIdentity::Admin { session_id, .. } => session_id,
     _ => unreachable!(),
   };
-  let now = Utc::now().to_rfc3339();
-  let mut tx = state.db.pool().begin().await?;
+  let now = Utc::now().stamp();
+  let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
   repository::revoke_session(&mut tx, session_id, &now).await?;
   common::audit(
     &mut tx,
     identity.audit_actor_type(),
     Some(admin_id),
     Some(email),
-    "logout.succeeded",
+    crate::services::events::Action::LogoutSucceeded,
     None,
     None,
     Some("session"),
@@ -375,13 +375,13 @@ pub async fn reauthenticate(
   // Password re-verification is brute-forceable through a hijacked session,
   // so it shares the login limiter's budget for this account.
   let limit_key = format!("password_verify:{admin_id}");
-  if !state.rate_limiter.check(&limit_key).await {
+  let Some(attempt) = state.rate_limiter.reserve(&limit_key).await else {
     return Err(HttpError::new(
       axum::http::StatusCode::TOO_MANY_REQUESTS,
       RATE_LIMITED,
       "Too many attempts. Please try again later.",
     ));
-  }
+  };
   let hash = repository::password_hash(state.db.pool(), admin_id)
     .await?
     .ok_or_else(|| HttpError::unauthorized(AUTHENTICATION_INVALID, "The session is invalid."))?;
@@ -402,25 +402,25 @@ pub async fn reauthenticate(
     ));
   }
   if !common::verify_password_async(password.to_owned(), hash).await? {
-    state.rate_limiter.failure(&limit_key).await;
+    attempt.fail();
     return Err(HttpError::unauthorized(
       AUTHENTICATION_INVALID,
       "The password is incorrect.",
     ));
   }
-  state.rate_limiter.clear(&limit_key).await;
+  attempt.succeed();
   let session_id = match identity {
     AuthIdentity::Admin { session_id, .. } => session_id,
     _ => unreachable!(),
   };
-  let mut tx = state.db.pool().begin().await?;
-  repository::mark_recent_auth(&mut tx, session_id, &Utc::now().to_rfc3339()).await?;
+  let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
+  repository::mark_recent_auth(&mut tx, session_id, &Utc::now().stamp()).await?;
   common::audit(
     &mut tx,
     identity.audit_actor_type(),
     Some(admin_id),
     Some(email),
-    "admin.reauthenticated",
+    crate::services::events::Action::AdminReauthenticated,
     None,
     None,
     None,
@@ -440,20 +440,20 @@ pub async fn change_password(
   // Verifying the current password is the same brute-force surface as
   // reauthentication, so it shares that limiter budget.
   let limit_key = format!("password_verify:{admin_id}");
-  if !state.rate_limiter.check(&limit_key).await {
+  let Some(attempt) = state.rate_limiter.reserve(&limit_key).await else {
     return Err(HttpError::new(
       axum::http::StatusCode::TOO_MANY_REQUESTS,
       RATE_LIMITED,
       "Too many attempts. Please try again later.",
     ));
-  }
+  };
   common::validate_password(&request.new_password)?;
   let old = repository::password_hash(state.db.pool(), admin_id)
     .await?
     .ok_or_else(|| HttpError::unauthorized(AUTHENTICATION_INVALID, "The session is invalid."))?;
   if common::has_password(&old) {
     if !common::verify_password_async(request.current_password.clone(), old).await? {
-      state.rate_limiter.failure(&limit_key).await;
+      attempt.fail();
       return Err(HttpError::unauthorized(
         AUTHENTICATION_INVALID,
         "The password is incorrect.",
@@ -476,18 +476,36 @@ pub async fn change_password(
     }
     require_recent_browser_auth(identity)?;
   }
-  state.rate_limiter.clear(&limit_key).await;
+  attempt.succeed();
   let new_hash = common::hash_password_async(request.new_password.clone()).await?;
-  let now = Utc::now().to_rfc3339();
-  let mut tx = state.db.pool().begin().await?;
+  let now = Utc::now().stamp();
+  let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
   repository::set_password_hash(&mut tx, admin_id, &new_hash, &now).await?;
   repository::revoke_sessions_of(&mut tx, admin_id, &now).await?;
+  // Personal tokens made under the old password go too.
+  let revoked =
+    crate::modules::tokens::personal::repository::revoke_all(&mut tx, admin_id, &now).await?;
+  for (token_id, name) in &revoked {
+    common::audit(
+      &mut tx,
+      identity.audit_actor_type(),
+      Some(admin_id),
+      Some(email),
+      crate::services::events::Action::PersonalTokenRevoked,
+      None,
+      None,
+      Some("personal_token"),
+      Some(token_id),
+      serde_json::json!({"userId": admin_id, "user": email, "name": name, "reason": "password_changed"}),
+    )
+    .await?;
+  }
   common::audit(
     &mut tx,
     identity.audit_actor_type(),
     Some(admin_id),
     Some(email),
-    "admin.password_changed",
+    crate::services::events::Action::AdminPasswordChanged,
     None,
     None,
     Some("admin"),

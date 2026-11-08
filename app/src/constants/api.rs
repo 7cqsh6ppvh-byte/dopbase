@@ -63,6 +63,9 @@ pub mod bootstrap {
   pub const STATUS: &str = api_path!("/bootstrap/status");
   pub const ADMIN: &str = api_path!("/bootstrap/admin");
   pub const RESTORE: &str = api_path!("/bootstrap/restore");
+  /// Carries the setup token for a restore, so the server can check it
+  /// before reading the upload.
+  pub const SETUP_TOKEN_HEADER: &str = "x-dopbase-setup-token";
 }
 
 pub mod auth {

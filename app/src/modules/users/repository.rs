@@ -1,11 +1,9 @@
 use sqlx::{SqliteConnection, SqlitePool};
 
-use crate::{
-  constants::tokens::GRANT_ID_PREFIX, modules::grants::model::GroupRef, services::token,
-};
+use crate::modules::grants::model::GroupRef;
 
 /// Whether an account takes a spot under the people limit: an active
-/// person, never root or an AI agent. `$a` aliases `admins` and `$r` its
+/// person, never root or an AI agent. `$a` aliases `users` and `$r` its
 /// LEFT JOINed `roles`, so the count and the users list share one rule.
 macro_rules! counts_toward_limit {
   ($a:literal, $r:literal) => {
@@ -16,13 +14,15 @@ macro_rules! counts_toward_limit {
       $a,
       ".status = 'active' AND COALESCE(",
       $r,
-      ".sign_in = 'token_only', 0) = 0)"
+      ".sign_in = 'token_only', FALSE) = FALSE)"
     )
   };
 }
 
 const USER_COLUMNS: &str = concat!(
-  "a.id,a.email,a.role,a.role_id,CASE WHEN a.is_root = 1 THEN 'Root' ELSE COALESCE(r.name, '') END AS role_name,a.created_at,a.updated_at,a.password_hash<>'' AS has_password,EXISTS(SELECT 1 FROM admin_identities i WHERE i.admin_id=a.id) AS sso_linked,a.owner_id,(SELECT o.email FROM admins o WHERE o.id = a.owner_id) AS owner_email,COALESCE(r.sign_in = 'token_only', 0) AS agent,(a.status = 'active' AND (a.is_root = 1 OR (r.sign_in = 'interactive' AND EXISTS(SELECT 1 FROM role_capabilities c WHERE c.role_id = a.role_id AND c.capability = 'agents.view')))) AS can_own,a.status,a.last_sign_in_at,",
+  "a.id,a.email,",
+  crate::legacy_role_sql!("a"),
+  " AS role,a.role_id,CASE WHEN a.is_root = 1 THEN 'Root' ELSE COALESCE(r.name, '') END AS role_name,a.created_at,a.updated_at,a.password_hash IS NOT NULL AS has_password,EXISTS(SELECT 1 FROM user_identities i WHERE i.user_id=a.id) AS sso_linked,a.owner_id,(SELECT o.email FROM users o WHERE o.id = a.owner_id) AS owner_email,COALESCE(r.sign_in = 'token_only', FALSE) AS agent,(a.status = 'active' AND (a.is_root = 1 OR (r.sign_in = 'interactive' AND EXISTS(SELECT 1 FROM role_capabilities c WHERE c.role_id = a.role_id AND c.capability = 'agents.view')))) AS can_own,a.status,a.last_sign_in_at,",
   counts_toward_limit!("a", "r"),
   " AS counts_toward_limit"
 );
@@ -53,7 +53,7 @@ pub struct UserRow {
 /// Root first, then by role rank, each by email.
 pub async fn list(pool: &SqlitePool) -> Result<Vec<UserRow>, sqlx::Error> {
   sqlx::query_as(&format!(
-    "SELECT {USER_COLUMNS} FROM admins a LEFT JOIN roles r ON r.id = a.role_id ORDER BY a.is_root DESC, r.rank, a.email"
+    "SELECT {USER_COLUMNS} FROM users a LEFT JOIN roles r ON r.id = a.role_id ORDER BY a.is_root DESC, r.rank, a.email"
   ))
   .fetch_all(pool)
   .await
@@ -61,7 +61,7 @@ pub async fn list(pool: &SqlitePool) -> Result<Vec<UserRow>, sqlx::Error> {
 
 /// Every account's id and email, by email.
 pub async fn identities(pool: &SqlitePool) -> Result<Vec<(String, String)>, sqlx::Error> {
-  sqlx::query_as("SELECT id, email FROM admins ORDER BY email")
+  sqlx::query_as("SELECT id, email FROM users ORDER BY email")
     .fetch_all(pool)
     .await
 }
@@ -71,7 +71,7 @@ pub async fn find(
   id: &str,
 ) -> Result<Option<UserRow>, sqlx::Error> {
   sqlx::query_as(&format!(
-    "SELECT {USER_COLUMNS} FROM admins a LEFT JOIN roles r ON r.id = a.role_id WHERE a.id=?"
+    "SELECT {USER_COLUMNS} FROM users a LEFT JOIN roles r ON r.id = a.role_id WHERE a.id=$1"
   ))
   .bind(id)
   .fetch_optional(pool)
@@ -96,7 +96,7 @@ pub async fn memberships(pool: &SqlitePool) -> Result<Vec<(String, GroupRef)>, s
 /// Active people, the accounts a people limit counts: not root, and not AI
 /// agents.
 const ACTIVE_PEOPLE: &str = concat!(
-  "SELECT COUNT(*) FROM admins p LEFT JOIN roles pr ON pr.id = p.role_id WHERE ",
+  "SELECT COUNT(*) FROM users p LEFT JOIN roles pr ON pr.id = p.role_id WHERE ",
   counts_toward_limit!("p", "pr")
 );
 
@@ -106,18 +106,19 @@ pub async fn active_people(pool: &SqlitePool) -> Result<i64, sqlx::Error> {
 
 /// Sets `status` and returns false when the account already had it, or
 /// when `limit` is set and that many people are already active. Root is
-/// never disabled.
+/// never disabled. `by` is who turned it off; turning it on clears it.
 pub async fn set_status(
   conn: &mut SqliteConnection,
   id: &str,
   status: &str,
+  by: &str,
   limit: Option<u32>,
   now: &str,
 ) -> Result<bool, sqlx::Error> {
   // The count sits in the same statement as the write, so two requests at
   // once can't both take the last spot.
   let query = format!(
-    "UPDATE admins SET status=?,updated_at=? WHERE id=? AND is_root=0 AND status<>? AND (? IS NULL OR ({ACTIVE_PEOPLE}) < ?)"
+    "UPDATE users SET status=$1,disabled_by=CASE WHEN $1 = 'disabled' THEN $7 END,updated_at=$2 WHERE id=$3 AND is_root=0 AND status<>$4 AND ($5 IS NULL OR ({ACTIVE_PEOPLE}) < $6)"
   );
   Ok(
     sqlx::query(&query)
@@ -127,6 +128,7 @@ pub async fn set_status(
       .bind(status)
       .bind(limit)
       .bind(limit)
+      .bind(by)
       .execute(conn)
       .await?
       .rows_affected()
@@ -139,7 +141,7 @@ pub async fn status(
   conn: &mut SqliteConnection,
   id: &str,
 ) -> Result<Option<String>, sqlx::Error> {
-  sqlx::query_scalar("SELECT status FROM admins WHERE id=?")
+  sqlx::query_scalar("SELECT status FROM users WHERE id=$1")
     .bind(id)
     .fetch_optional(conn)
     .await
@@ -162,25 +164,24 @@ pub async fn account(
   pool: &SqlitePool,
   id: &str,
 ) -> Result<Option<Account>, sqlx::Error> {
-  sqlx::query_as("SELECT a.email, a.is_root = 1 AS is_root, a.role_id, COALESCE(r.sign_in = 'token_only', 0) AS agent, a.owner_id, a.status FROM admins a LEFT JOIN roles r ON r.id = a.role_id WHERE a.id=?")
+  sqlx::query_as("SELECT a.email, a.is_root, a.role_id, COALESCE(r.sign_in = 'token_only', FALSE) AS agent, a.owner_id, a.status FROM users a LEFT JOIN roles r ON r.id = a.role_id WHERE a.id = $1")
     .bind(id)
     .fetch_optional(pool)
     .await
 }
 
-/// Who disabled the account most recently, from the audit log. `None` when
-/// it was never disabled or the record has been pruned.
-pub async fn last_disabled_by(
+/// Who turned the account off. `None` while it is on, or when that person
+/// has since been deleted.
+pub async fn disabled_by(
   pool: &SqlitePool,
   id: &str,
 ) -> Result<Option<String>, sqlx::Error> {
-  let actor: Option<Option<String>> = sqlx::query_scalar(
-    "SELECT actor_id FROM audit_events WHERE action = 'user.disabled' AND resource_type = 'admin' AND resource_id = ? ORDER BY seq DESC LIMIT 1",
-  )
-  .bind(id)
-  .fetch_optional(pool)
-  .await?;
-  Ok(actor.flatten())
+  let by: Option<Option<String>> =
+    sqlx::query_scalar("SELECT disabled_by FROM users WHERE id = $1")
+      .bind(id)
+      .fetch_optional(pool)
+      .await?;
+  Ok(by.flatten())
 }
 
 /// `Some(owner)` when `id` is an AI agent, `None` for a person or a
@@ -190,7 +191,7 @@ pub async fn agent(
   id: &str,
 ) -> Result<Option<Option<String>>, sqlx::Error> {
   sqlx::query_scalar(
-    "SELECT a.owner_id FROM admins a JOIN roles r ON r.id = a.role_id WHERE a.id = ? AND r.sign_in = 'token_only'",
+    "SELECT a.owner_id FROM users a JOIN roles r ON r.id = a.role_id WHERE a.id = $1 AND r.sign_in = 'token_only'",
   )
   .bind(id)
   .fetch_optional(pool)
@@ -200,8 +201,8 @@ pub async fn agent(
 pub struct NewUser<'a> {
   pub id: &'a str,
   pub email: &'a str,
+  /// Empty for an account without a password; stored as NULL.
   pub password_hash: &'a str,
-  pub role: &'a str,
   pub role_id: &'a str,
   /// The accountable person, for roles that need one.
   pub owner_id: Option<&'a str>,
@@ -222,14 +223,13 @@ pub async fn insert(
   // The count sits in the same statement as the write, so two requests at
   // once can't both take the last spot.
   let query = format!(
-    "INSERT INTO admins(id,email,password_hash,role,role_id,owner_id,created_by,created_at,updated_at) SELECT ?,?,?,?,?,?,?,?,? WHERE ? IS NULL OR ({ACTIVE_PEOPLE}) < ?"
+    "INSERT INTO users(id,email,password_hash,role_id,owner_id,created_by,created_at,updated_at) SELECT $1,$2,NULLIF($3, ''),$4,$5,$6,$7,$8 WHERE $9 IS NULL OR ({ACTIVE_PEOPLE}) < $10"
   );
   Ok(
     sqlx::query(&query)
       .bind(user.id)
       .bind(user.email)
       .bind(user.password_hash)
-      .bind(user.role)
       .bind(user.role_id)
       .bind(user.owner_id)
       .bind(user.created_by)
@@ -245,52 +245,23 @@ pub async fn insert(
 }
 
 /// Leaves the password unchanged when `password_hash` is `None`, and the
-/// role when `role` is `None`; `role` is the legacy role name and the role
-/// id. Fails with a unique violation when the email is taken.
+/// role when `role_id` is `None`. Fails with a unique violation when the
+/// email is taken.
 pub async fn update(
   conn: &mut SqliteConnection,
   id: &str,
   email: &str,
   password_hash: Option<&str>,
-  role: Option<(&str, &str)>,
+  role_id: Option<&str>,
   now: &str,
 ) -> Result<(), sqlx::Error> {
-  sqlx::query("UPDATE admins SET email=?,password_hash=COALESCE(?,password_hash),role=COALESCE(?,role),role_id=COALESCE(?,role_id),updated_at=? WHERE id=?")
+  sqlx::query("UPDATE users SET email=$1,password_hash=COALESCE(NULLIF($2, ''),password_hash),role_id=COALESCE($3,role_id),updated_at=$4 WHERE id=$5")
     .bind(email)
     .bind(password_hash)
-    .bind(role.map(|(name, _)| name))
-    .bind(role.map(|(_, id)| id))
+    .bind(role_id)
     .bind(now)
     .bind(id)
     .execute(conn)
-    .await?;
-  Ok(())
-}
-
-/// Replaces the account's all-projects grant with `level`, or removes it.
-pub async fn set_all_projects_grant(
-  conn: &mut SqliteConnection,
-  id: &str,
-  level: Option<&str>,
-  granted_by: &str,
-  now: &str,
-) -> Result<(), sqlx::Error> {
-  sqlx::query(
-    "DELETE FROM grants WHERE principal_type='user' AND principal_id=? AND scope_type='all'",
-  )
-  .bind(id)
-  .execute(&mut *conn)
-  .await?;
-  let Some(level) = level else {
-    return Ok(());
-  };
-  sqlx::query("INSERT INTO grants(id,principal_type,principal_id,scope_type,scope_id,level,granted_by,created_at) VALUES(?,'user',?,'all','',?,?,?)")
-    .bind(token::public_id(GRANT_ID_PREFIX))
-    .bind(id)
-    .bind(level)
-    .bind(granted_by)
-    .bind(now)
-    .execute(&mut *conn)
     .await?;
   Ok(())
 }
@@ -300,7 +271,7 @@ pub async fn revoke_sessions(
   id: &str,
   now: &str,
 ) -> Result<(), sqlx::Error> {
-  sqlx::query("UPDATE sessions SET revoked_at=? WHERE admin_id=? AND revoked_at IS NULL")
+  sqlx::query("UPDATE sessions SET revoked_at=$1 WHERE user_id=$2 AND revoked_at IS NULL")
     .bind(now)
     .bind(id)
     .execute(conn)
@@ -315,7 +286,7 @@ pub async fn cancel_device_approvals(
   id: &str,
   now: &str,
 ) -> Result<(), sqlx::Error> {
-  sqlx::query("UPDATE cli_device_requests SET status='cancelled',decided_at=? WHERE approved_by=? AND status='approved'")
+  sqlx::query("UPDATE cli_device_requests SET status='cancelled',decided_at=$1 WHERE approved_by=$2 AND status='approved'")
     .bind(now)
     .bind(id)
     .execute(conn)
@@ -328,7 +299,7 @@ pub async fn delete(
   conn: &mut SqliteConnection,
   id: &str,
 ) -> Result<(), sqlx::Error> {
-  sqlx::query("DELETE FROM admins WHERE id=? AND is_root=0")
+  sqlx::query("DELETE FROM users WHERE id=$1 AND is_root=0")
     .bind(id)
     .execute(conn)
     .await?;
@@ -340,7 +311,7 @@ pub async fn owned_count(
   pool: &SqlitePool,
   id: &str,
 ) -> Result<i64, sqlx::Error> {
-  sqlx::query_scalar("SELECT COUNT(*) FROM admins WHERE owner_id=?")
+  sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE owner_id=$1")
     .bind(id)
     .fetch_one(pool)
     .await
@@ -353,7 +324,7 @@ pub async fn can_own(
   id: &str,
 ) -> Result<bool, sqlx::Error> {
   let found: Option<i64> = sqlx::query_scalar(
-    "SELECT 1 FROM admins a LEFT JOIN roles r ON r.id = a.role_id WHERE a.id = ? AND a.status = 'active' AND (a.is_root = 1 OR (r.sign_in = 'interactive' AND EXISTS(SELECT 1 FROM role_capabilities c WHERE c.role_id = a.role_id AND c.capability = 'agents.view')))",
+    "SELECT 1 FROM users a LEFT JOIN roles r ON r.id = a.role_id WHERE a.id = $1 AND a.status = 'active' AND (a.is_root = 1 OR (r.sign_in = 'interactive' AND EXISTS(SELECT 1 FROM role_capabilities c WHERE c.role_id = a.role_id AND c.capability = 'agents.view')))",
   )
   .bind(id)
   .fetch_optional(conn)
@@ -366,7 +337,7 @@ pub async fn set_owner(
   id: &str,
   owner_id: &str,
 ) -> Result<(), sqlx::Error> {
-  sqlx::query("UPDATE admins SET owner_id=? WHERE id=?")
+  sqlx::query("UPDATE users SET owner_id=$1 WHERE id=$2")
     .bind(owner_id)
     .bind(id)
     .execute(conn)
@@ -379,7 +350,7 @@ pub async fn role_sign_in(
   pool: &SqlitePool,
   role_id: &str,
 ) -> Result<Option<(bool, bool)>, sqlx::Error> {
-  sqlx::query_as("SELECT sign_in = 'token_only', builtin = 1 FROM roles WHERE id=?")
+  sqlx::query_as("SELECT sign_in = 'token_only', builtin FROM roles WHERE id = $1")
     .bind(role_id)
     .fetch_optional(pool)
     .await

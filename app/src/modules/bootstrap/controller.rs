@@ -88,18 +88,40 @@ pub async fn create_admin(
 )]
 pub async fn restore(
   State(state): State<AppState>,
+  headers: axum::http::HeaderMap,
   mut multipart: axum::extract::Multipart,
 ) -> Result<HttpResponse<BootstrapRestoreResponse>, crate::http::HttpError> {
   let mut file_name = None;
   let mut file_bytes = None;
   let mut master_key_bytes = None;
-  let mut setup_token = None;
+  // The token comes in a header or as a form field ahead of the file, and
+  // is checked before the file is read, so nobody without it can make the
+  // server buffer a large upload.
+  if state.setup.read().await.token.is_none() {
+    return Err(crate::http::HttpError::conflict(
+      "BOOTSTRAP_CLOSED",
+      "This instance has already been initialized.",
+    ));
+  }
+  let mut setup_token = headers
+    .get(crate::constants::api::bootstrap::SETUP_TOKEN_HEADER)
+    .and_then(|value| value.to_str().ok())
+    .map(str::to_owned);
+  if let Some(token) = &setup_token {
+    service::verify_setup_token(&state, token).await?;
+  }
 
   while let Some(field) = multipart.next_field().await.map_err(|_| {
     crate::http::HttpError::bad_request("MULTIPART_ERROR", "Failed to process multipart upload.")
   })? {
     match field.name() {
       Some("file") | Some("backup") => {
+        if setup_token.is_none() {
+          return Err(crate::http::HttpError::bad_request(
+            "SETUP_TOKEN_REQUIRED",
+            "Send the setup token before the backup file.",
+          ));
+        }
         file_name = field.file_name().map(|s| s.to_string());
         let data = field.bytes().await.map_err(|_| {
           crate::http::HttpError::bad_request(
@@ -127,7 +149,10 @@ pub async fn restore(
         let data = field.text().await.map_err(|_| {
           crate::http::HttpError::bad_request("MULTIPART_ERROR", "Failed to read setup token.")
         })?;
-        setup_token = Some(data);
+        if setup_token.is_none() {
+          service::verify_setup_token(&state, &data).await?;
+          setup_token = Some(data);
+        }
       }
       _ => {}
     }
@@ -145,7 +170,7 @@ pub async fn restore(
   let response = service::restore_bootstrap(
     &state,
     &name,
-    &bytes,
+    bytes,
     &setup_token,
     master_key_bytes.as_deref(),
   )

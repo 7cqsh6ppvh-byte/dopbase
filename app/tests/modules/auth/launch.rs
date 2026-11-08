@@ -11,7 +11,7 @@ async fn mint(
   email: &str,
   ttl_seconds: i64,
 ) -> String {
-  let admin_id: String = sqlx::query_scalar("SELECT id FROM admins WHERE email=?")
+  let admin_id: String = sqlx::query_scalar("SELECT id FROM users WHERE email=?")
     .bind(email)
     .fetch_one(state.db.pool())
     .await
@@ -63,7 +63,7 @@ async fn stale_passcode_for(
   state: &app::state::AppState,
   email: &str,
 ) {
-  sqlx::query("INSERT INTO admins(id,email,password_hash,role,role_id,is_root,created_at,updated_at) VALUES(?,?,'','member','rol_member',0,'t','t')")
+  sqlx::query("INSERT INTO users(id,email,role_id,is_root,created_at,updated_at) VALUES(?,?,'rol_member',0,'t','t')")
     .bind(format!("usr_{}", email.split('@').next().unwrap()))
     .bind(email)
     .execute(state.db.pool())
@@ -78,7 +78,7 @@ async fn add_account(
   role_id: &str,
   status: &str,
 ) {
-  sqlx::query("INSERT INTO admins(id,email,password_hash,role,role_id,is_root,status,created_at,updated_at) VALUES(?,?,'','member',?,0,?,'t','t')")
+  sqlx::query("INSERT INTO users(id,email,role_id,is_root,status,created_at,updated_at) VALUES(?,?,?,0,?,'t','t')")
     .bind(format!("usr_{}", email.split('@').next().unwrap()))
     .bind(email)
     .bind(role_id)
@@ -327,6 +327,88 @@ async fn failures_from_one_address_do_not_lock_out_another() {
   state.db.close().await;
 }
 
+// Security audit N1: an IPv6 client can pick a new address in its /64 for
+// every request, so misses are counted per /64.
+#[tokio::test]
+async fn misses_from_one_ipv6_64_share_a_budget() {
+  let (_dir, state, router) = test_app().await;
+  bootstrap_admin(&state, &router).await;
+  for n in 0..5 {
+    let address = format!("[2001:db8:1:2::{n:x}]:4000");
+    assert_eq!(
+      launch_from(
+        &router,
+        &address,
+        &format!("nobody{n}@dopbase.com"),
+        "BBBB-BBBB"
+      )
+      .await,
+      401
+    );
+  }
+  assert_eq!(failed_launch_events(&state).await, 5);
+  assert_eq!(
+    launch_from(
+      &router,
+      "[2001:db8:1:2::ffff]:4000",
+      "nobody9@dopbase.com",
+      "BBBB-BBBB"
+    )
+    .await,
+    401
+  );
+  assert_eq!(
+    failed_launch_events(&state).await,
+    5,
+    "the /64 is out of misses"
+  );
+  assert_eq!(
+    launch_from(
+      &router,
+      "[2001:db8:1:3::1]:4000",
+      "nobody9@dopbase.com",
+      "BBBB-BBBB"
+    )
+    .await,
+    401
+  );
+  assert_eq!(
+    failed_launch_events(&state).await,
+    6,
+    "another /64 has its own"
+  );
+  state.db.close().await;
+}
+
+// Security audit N1 and v1 H2: misses sent in parallel used to all pass the
+// check before any of them was counted.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn parallel_misses_from_one_address_stay_within_the_budget() {
+  let (_dir, state, router) = test_app().await;
+  bootstrap_admin(&state, &router).await;
+  let barrier = std::sync::Arc::new(tokio::sync::Barrier::new(20));
+  let mut tasks = Vec::new();
+  for n in 0..20 {
+    let router = router.clone();
+    let barrier = barrier.clone();
+    tasks.push(tokio::spawn(async move {
+      barrier.wait().await;
+      launch_from(
+        &router,
+        "198.51.100.7:4000",
+        &format!("n{n}@dopbase.com"),
+        "BBBB-BBBB",
+      )
+      .await
+    }));
+  }
+  for task in tasks {
+    assert_eq!(task.await.unwrap(), 401);
+  }
+  assert!(failed_launch_events(&state).await <= 5);
+  state.db.close().await;
+}
+
 #[tokio::test]
 async fn every_failure_gets_the_same_reply() {
   let (_dir, state, router) = test_app().await;
@@ -364,7 +446,7 @@ async fn required_single_sign_on_still_lets_root_launch_but_nobody_else() {
   let (_dir, state, router) = test_app().await;
   bootstrap_admin(&state, &router).await;
   add_account(&state, "member@dopbase.com", "rol_member", "active").await;
-  sqlx::query("INSERT INTO sso_providers(id,preset,display_name,issuer,client_id,client_secret_ciphertext,client_secret_nonce,enabled,require_sso,created_at,updated_at) VALUES('sso_x','generic','Okta','https://idp.example.com','client',x'00',x'00',1,1,'t','t')")
+  sqlx::query("INSERT INTO sso_providers(id,preset,display_name,issuer,client_id,client_secret_ciphertext,client_secret_nonce,enabled,require_sso,verified_at,created_at,updated_at) VALUES('sso_x','generic','Okta','https://idp.example.com','client',x'00',x'00',1,1,'t','t','t')")
     .execute(state.db.pool())
     .await
     .unwrap();

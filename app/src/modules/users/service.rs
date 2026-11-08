@@ -2,6 +2,7 @@ use super::{
   model::*,
   repository::{self, Account, NewUser, UserRow},
 };
+use crate::utils::time::Stamp;
 use crate::{
   constants::errors::AUTHORIZATION_DENIED,
   constants::errors::PASSWORD_REQUIRED,
@@ -13,7 +14,7 @@ use crate::{
   models::{AdminRole, AuthIdentity},
   modules::{common, grants, grants::model::GroupRef, tokens},
   services::{
-    authx::{self, Access, Capability, Catalog},
+    authx::{self, Access, Capability, Catalog, Level},
     features::Feature,
     token,
   },
@@ -35,8 +36,6 @@ fn actor(identity: &AuthIdentity) -> (&str, &str) {
 /// The role an account gets, picked by id or by its fixed name.
 struct ChosenRole {
   id: String,
-  /// The legacy `admins.role` value.
-  legacy: AdminRole,
   /// Holders sign in with personal tokens only, like AI agents.
   token_only: bool,
   builtin: bool,
@@ -62,14 +61,8 @@ async fn choose_role(
   let (token_only, builtin) = repository::role_sign_in(state.db.pool(), id)
     .await?
     .ok_or_else(|| HttpError::bad_request("ROLE_INVALID", "The role was not found."))?;
-  let legacy = match id {
-    "rol_admin" => AdminRole::Admin,
-    _ if token_only => AdminRole::AiAgent,
-    _ => AdminRole::Member,
-  };
   Ok(ChosenRole {
     id: id.to_owned(),
-    legacy,
     token_only,
     builtin,
   })
@@ -250,7 +243,7 @@ async fn require_account_change(
   }
   let mut owner = account.owner_id.as_deref();
   if enabling && account.status == "disabled" && owner.is_some() {
-    let disabled_by = repository::last_disabled_by(state.db.pool(), id).await?;
+    let disabled_by = repository::disabled_by(state.db.pool(), id).await?;
     if disabled_by.as_deref() != owner {
       owner = None;
     }
@@ -322,9 +315,10 @@ fn user_not_found() -> HttpError {
 fn starting_grant(
   identity: &AuthIdentity,
   role_id: &str,
-) -> Option<&'static str> {
+) -> Option<Level> {
   let (_, access) = caller(identity).ok()?;
-  (role_id == "rol_admin" && access.has(Capability::GrantsAllProjects)).then_some("project_manager")
+  (role_id == "rol_admin" && access.has(Capability::GrantsAllProjects))
+    .then_some(Level::ProjectManager)
 }
 
 fn parse_role(value: &str) -> Result<AdminRole, HttpError> {
@@ -436,6 +430,12 @@ pub async fn create(
       Capability::UsersManage
     },
   )?;
+  if request.owner_id.is_some() {
+    return Err(HttpError::bad_request(
+      "OWNER_NOT_SETTABLE",
+      "A new AI agent belongs to whoever creates it. Change its owner afterwards with ownerId on PATCH /api/v1/users/{id}.",
+    ));
+  }
   // The feature checks come after the caller's own, so someone who may not
   // add this account hears nothing about how the server is set up.
   // Without RBAC nobody adds people; AI agents still work.
@@ -490,19 +490,18 @@ pub async fn create(
     }
   };
   let id = token::public_id("usr_");
-  let now = Utc::now().to_rfc3339();
+  let now = Utc::now().stamp();
   let (actor_id, actor_email) = actor(identity);
   require_assignable(state, identity, &chosen.id).await?;
   // After validation, so a bad request still hears what's wrong with it.
   require_room(state, limit).await?;
-  let mut tx = state.db.pool().begin().await?;
+  let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
   let inserted = repository::insert(
     &mut tx,
     NewUser {
       id: &id,
       email: &email,
       password_hash: &hash,
-      role: chosen.legacy.as_str(),
       role_id: &chosen.id,
       // The person who creates an AI agent answers for it.
       owner_id: agent.then_some(actor_id),
@@ -524,14 +523,26 @@ pub async fn create(
     Err(error) => return Err(error.into()),
   }
   if let Some(level) = starting_grant(identity, &chosen.id) {
-    repository::set_all_projects_grant(&mut tx, &id, Some(level), actor_id, &now).await?;
+    grants::store::set_all_projects(
+      &mut tx,
+      grants::store::Actor {
+        actor_type: identity.audit_actor_type(),
+        id: actor_id,
+        label: actor_email,
+      },
+      &id,
+      &email,
+      Some(level),
+      &now,
+    )
+    .await?;
   }
   common::audit(
     &mut tx,
     identity.audit_actor_type(),
     Some(actor_id),
     Some(actor_email),
-    "admin.created",
+    crate::services::events::Action::AdminCreated,
     None,
     None,
     Some("admin"),
@@ -562,7 +573,7 @@ pub async fn update(
     owner_id: account_owner,
     ..
   } = account;
-  let (actor_id, _) = actor(identity);
+  let (actor_id, actor_email) = actor(identity);
   let changes_role = request.role.is_some() || request.role_id.is_some();
   if is_root && id != actor_id {
     return Err(HttpError::forbidden(
@@ -649,35 +660,18 @@ pub async fn update(
   } else {
     None
   };
-  let now = Utc::now().to_rfc3339();
-  let mut tx = state.db.pool().begin().await?;
+  let now = Utc::now().stamp();
+  let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
   let updated = repository::update(
     &mut tx,
     id,
     &email,
     password_hash.as_deref(),
-    new_role
-      .as_ref()
-      .map(|role| (role.legacy.as_str(), role.id.as_str())),
+    new_role.as_ref().map(|role| role.id.as_str()),
     &now,
   )
   .await;
-  // A new role starts over on all projects; project grants stay and are
-  // capped by the new role's ceiling.
-  let result = match (updated, &new_role) {
-    (Ok(()), Some(role)) => {
-      repository::set_all_projects_grant(
-        &mut tx,
-        id,
-        starting_grant(identity, &role.id),
-        actor_id,
-        &now,
-      )
-      .await
-    }
-    (other, _) => other,
-  };
-  if let Err(error) = result {
+  if let Err(error) = updated {
     if error.to_string().contains("UNIQUE") {
       return Err(HttpError::conflict(
         "EMAIL_ALREADY_EXISTS",
@@ -685,6 +679,23 @@ pub async fn update(
       ));
     }
     return Err(error.into());
+  }
+  // A new role starts over on all projects; project grants stay and are
+  // capped by the new role's ceiling. The grant store records the change.
+  if let Some(role) = &new_role {
+    grants::store::set_all_projects(
+      &mut tx,
+      grants::store::Actor {
+        actor_type: identity.audit_actor_type(),
+        id: actor_id,
+        label: actor_email,
+      },
+      id,
+      &email,
+      starting_grant(identity, &role.id),
+      &now,
+    )
+    .await?;
   }
   if let Some(owner_id) = &request.owner_id {
     if !repository::can_own(&mut tx, owner_id).await? {
@@ -697,11 +708,20 @@ pub async fn update(
   }
   // The old owner may still hold the agent's tokens. A new owner starts
   // with none, so nobody keeps acting through access they no longer own.
+  // A new password is a reset of every way in: tokens made under the old
+  // one go with the sessions.
+  let password_reset = password_hash.is_some();
   let revoked = match &request.owner_id {
     Some(owner_id) if account_owner.as_deref() != Some(owner_id.as_str()) => {
       tokens::personal::repository::revoke_all(&mut tx, id, &now).await?
     }
+    _ if password_reset => tokens::personal::repository::revoke_all(&mut tx, id, &now).await?,
     _ => Vec::new(),
+  };
+  let reason = if password_reset {
+    "password_reset"
+  } else {
+    "owner_changed"
   };
   repository::revoke_sessions(&mut tx, id, &now).await?;
   let (_, actor_email) = actor(identity);
@@ -711,12 +731,12 @@ pub async fn update(
       identity.audit_actor_type(),
       Some(actor_id),
       Some(actor_email),
-      "personal_token.revoked",
+      crate::services::events::Action::PersonalTokenRevoked,
       None,
       None,
       Some("personal_token"),
       Some(token_id),
-      serde_json::json!({"userId": id, "user": email, "name": name, "reason": "owner_changed"}),
+      serde_json::json!({"userId": id, "user": email, "name": name, "reason": reason}),
     )
     .await?;
   }
@@ -725,7 +745,7 @@ pub async fn update(
     identity.audit_actor_type(),
     Some(actor_id),
     Some(actor_email),
-    "admin.updated",
+    crate::services::events::Action::AdminUpdated,
     None,
     None,
     Some("admin"),
@@ -767,14 +787,14 @@ pub async fn delete(
       "This person owns AI agents. Delete them or give them another owner first.",
     ));
   }
-  let mut tx = state.db.pool().begin().await?;
+  let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
   repository::delete(&mut tx, id).await?;
   common::audit(
     &mut tx,
     identity.audit_actor_type(),
     Some(actor_id),
     Some(actor_email),
-    "admin.deleted",
+    crate::services::events::Action::AdminDeleted,
     None,
     None,
     Some("admin"),
@@ -849,9 +869,9 @@ pub async fn set_status(
   require_account_change(state, identity, id, &account, !disable).await?;
   let email = account.email;
   let (value, action) = if disable {
-    ("disabled", "user.disabled")
+    ("disabled", crate::services::events::Action::UserDisabled)
   } else {
-    ("active", "user.enabled")
+    ("active", crate::services::events::Action::UserEnabled)
   };
   // Enabling a person takes a spot under the people limit; AI agents and
   // disabling never do. The write always carries the limit, since the
@@ -866,9 +886,9 @@ pub async fn set_status(
   if account.status == "disabled" {
     require_room(state, limit).await?;
   }
-  let now = Utc::now().to_rfc3339();
-  let mut tx = state.db.pool().begin().await?;
-  let changed = repository::set_status(&mut tx, id, value, limit, &now).await?;
+  let now = Utc::now().stamp();
+  let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
+  let changed = repository::set_status(&mut tx, id, value, actor_id, limit, &now).await?;
   // Someone else may have enabled the account in the meantime; otherwise
   // the limit stopped it.
   if !changed

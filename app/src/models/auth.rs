@@ -114,3 +114,22 @@ impl SessionKind {
     }
   }
 }
+
+/// SQL for an account's legacy role label (`root`, `admin`, `member` or
+/// `ai_agent`), read from `is_root`, the role id and the role's sign-in.
+/// The column it was stored in is gone; API responses still carry the
+/// label. Takes the alias of the `users` table in the query.
+#[macro_export]
+macro_rules! legacy_role_sql {
+  ($users:literal) => {
+    concat!(
+      "(CASE WHEN ",
+      $users,
+      ".is_root = 1 THEN 'root' WHEN ",
+      $users,
+      ".role_id = 'rol_admin' THEN 'admin' WHEN EXISTS (SELECT 1 FROM roles legacy_role WHERE legacy_role.id = ",
+      $users,
+      ".role_id AND legacy_role.sign_in = 'token_only') THEN 'ai_agent' ELSE 'member' END)"
+    )
+  };
+}

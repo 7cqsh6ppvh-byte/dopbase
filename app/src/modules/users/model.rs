@@ -91,6 +91,10 @@ pub struct CreateUserRequest {
   /// the person who creates it becomes its owner.
   #[serde(default)]
   pub role: Option<AdminRole>,
+  /// Refused here: a new AI agent belongs to whoever creates it. Hand it to
+  /// someone else afterwards with `ownerId` on `PATCH /api/v1/users/{id}`.
+  #[serde(default)]
+  pub owner_id: Option<String>,
 }
 
 /// Request to update an existing user account.

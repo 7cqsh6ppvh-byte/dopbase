@@ -520,7 +520,7 @@ async fn grant_requests_are_checked_before_they_change_anything() {
   .await;
   assert_eq!(status, 404);
 
-  let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM grants WHERE principal_id = ?")
+  let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM grants WHERE user_id = ?")
     .bind(&member.id)
     .fetch_one(state.db.pool())
     .await
@@ -869,4 +869,67 @@ async fn without_rbac_only_ai_agents_take_new_access() {
   )
   .await;
   assert_eq!(status, 404, "{body}");
+}
+
+// Architecture audit B4: protecting an environment with a Manage grant
+// inherited from the project committed the change, then answered 404 and
+// left the caller locked out.
+#[tokio::test]
+async fn protecting_an_environment_never_locks_the_caller_out_mid_request() {
+  let (_dir, state, router) = test_app().await;
+  let (root, environments) = instance(&state, &router).await;
+  let prod = environments["payments/prod"].clone();
+  let member = person(&router, &root, "member@dopbase.com", "member").await;
+  let (status, body) = grant(
+    &router,
+    &root,
+    ("user", &member.id),
+    ("project", Some("payments")),
+    "manage",
+  )
+  .await;
+  assert_eq!(status, 200, "{body}");
+
+  let (status, body) = send(
+    &router,
+    "PATCH",
+    &format!("/api/v1/environments/{prod}"),
+    member.browser(),
+    Some(json!({"protected":true})),
+  )
+  .await;
+  assert_eq!(status, 409, "{body}");
+  assert!(
+    body["error"]["ENVIRONMENT_PROTECT_LOCKOUT"].is_string(),
+    "{body}"
+  );
+  // Nothing changed, nothing was recorded, and the member still reaches it.
+  let (status, body) = send(
+    &router,
+    "GET",
+    &format!("/api/v1/environments/{prod}"),
+    member.cli(),
+    None,
+  )
+  .await;
+  assert_eq!(status, 200, "{body}");
+  assert_eq!(body["data"]["protected"], false);
+  let recorded: i64 =
+    sqlx::query_scalar("SELECT COUNT(*) FROM audit_events WHERE action = 'environment.protected'")
+      .fetch_one(state.db.pool())
+      .await
+      .unwrap();
+  assert_eq!(recorded, 0);
+
+  // A project manager protects it and keeps managing it.
+  let (status, body) = send(
+    &router,
+    "PATCH",
+    &format!("/api/v1/environments/{prod}"),
+    root.browser(),
+    Some(json!({"protected":true})),
+  )
+  .await;
+  assert_eq!(status, 200, "{body}");
+  assert_eq!(body["data"]["protected"], true);
 }

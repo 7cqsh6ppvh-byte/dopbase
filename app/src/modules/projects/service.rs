@@ -1,7 +1,8 @@
 use super::{model::*, repository};
 use crate::modules::common;
+use crate::modules::grants;
+use crate::utils::time::Stamp;
 use crate::{
-  constants::errors::AUTHORIZATION_DENIED,
   constants::{
     errors::{
       ENVIRONMENT_NAME_INVALID, IMPORT_DUPLICATE_KEY, SECRET_COUNT_LIMIT_MESSAGE,
@@ -14,7 +15,8 @@ use crate::{
   http::HttpError,
   models::{AffectedCounts, AuthIdentity},
   services::{
-    authx::{self, Capability, Catalog, DataAccess, Level},
+    access::{Reach, Refusal, Resource},
+    authx::{self, Capability, Level},
     token,
   },
   state::AppState,
@@ -32,34 +34,15 @@ fn map_unique(error: sqlx::Error) -> HttpError {
   }
 }
 fn not_found() -> HttpError {
-  HttpError::not_found("PROJECT_NOT_FOUND", "The requested project was not found.")
+  Refusal::Hidden.into_http(Resource::Project)
 }
 
-/// The caller's level on a project, or `None` when they cannot see it.
-/// Seeing only some environments counts as metadata on the project.
-fn level_on(
-  access: &DataAccess,
-  catalog: &Catalog,
-  project_id: &str,
-) -> Option<Level> {
-  let level = access.project(project_id);
-  if level > Level::None {
-    Some(level)
-  } else if access.sees_project(project_id, catalog.environments_of(project_id)) {
-    Some(Level::Metadata)
-  } else {
-    None
-  }
-}
-
-async fn load(
+async fn reach(
   state: &AppState,
   identity: &AuthIdentity,
-) -> Result<(DataAccess, Catalog), HttpError> {
+) -> Result<Reach, HttpError> {
   let mut conn = state.db.pool().acquire().await?;
-  let access = authx::data_access(&mut conn, identity).await?;
-  let catalog = Catalog::load(&mut conn).await?;
-  Ok((access, catalog))
+  Ok(Reach::load(&mut conn, identity).await?)
 }
 
 pub async fn list(
@@ -67,13 +50,13 @@ pub async fn list(
   identity: &AuthIdentity,
 ) -> Result<Vec<ProjectResponse>, HttpError> {
   require_read_access(identity)?;
-  let (access, catalog) = load(state, identity).await?;
+  let reach = reach(state, identity).await?;
   Ok(
     repository::list(state.db.pool())
       .await?
       .into_iter()
       .filter_map(|mut project| {
-        project.level = level_on(&access, &catalog, &project.id)?;
+        project.level = reach.project(&project.id)?;
         Some(project)
       })
       .collect(),
@@ -92,15 +75,23 @@ pub async fn authorize(
   let mut project = repository::find(state.db.pool(), reference)
     .await?
     .ok_or_else(not_found)?;
-  let (access, catalog) = load(state, identity).await?;
-  project.level = level_on(&access, &catalog, &project.id).ok_or_else(not_found)?;
-  if project.level < needed {
-    return Err(HttpError::forbidden(
-      AUTHORIZATION_DENIED,
-      "Your access to this project does not allow this.",
-    ));
-  }
+  project.level = reach(state, identity)
+    .await?
+    .require_project(&project.id, needed)
+    .map_err(|refusal| refusal.into_http(Resource::Project))?;
   Ok(project)
+}
+
+fn creator_actor<'a>(
+  identity: &AuthIdentity,
+  creator: &'a str,
+  email: &'a str,
+) -> grants::store::Actor<'a> {
+  grants::store::Actor {
+    actor_type: identity.audit_actor_type(),
+    id: creator,
+    label: email,
+  }
 }
 
 /// The account to make project manager of a new project, when its grants
@@ -130,13 +121,14 @@ pub async fn create(
   let (admin_id, email) = require_capability(identity, Capability::ProjectsCreate)?;
   let creator = creator_needing_grant(state, identity).await?;
   let id = token::public_id(PROJECT_ID_PREFIX);
-  let now = Utc::now().to_rfc3339();
-  let mut tx = state.db.pool().begin().await?;
+  let now = Utc::now().stamp();
+  let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
   let mut project = repository::insert(&mut tx, &id, &request.name, &now)
     .await
     .map_err(map_unique)?;
   if let Some(creator) = creator {
-    repository::grant_creator(&mut tx, &id, creator, &now).await?;
+    grants::store::grant_creator(&mut tx, creator_actor(identity, creator, email), &id, &now)
+      .await?;
   }
   project.level = Level::ProjectManager;
   common::audit(
@@ -144,7 +136,7 @@ pub async fn create(
     identity.audit_actor_type(),
     Some(admin_id),
     Some(email),
-    "project.created",
+    crate::services::events::Action::ProjectCreated,
     Some(&id),
     None,
     Some("project"),
@@ -164,9 +156,9 @@ pub async fn rename(
   common::validate_slug(&request.name, "PROJECT_NAME_INVALID", "Project name")?;
   let (admin_id, email) = crate::extractors::require_person(identity)?;
   let project = authorize(state, identity, reference, Level::ProjectManager).await?;
-  let now = Utc::now().to_rfc3339();
-  let mut tx = state.db.pool().begin().await?;
-  let updated = sqlx::query("UPDATE projects SET name=?,updated_at=? WHERE id=?")
+  let now = Utc::now().stamp();
+  let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
+  let updated = sqlx::query("UPDATE projects SET name=$1,updated_at=$2 WHERE id=$3")
     .bind(&request.name)
     .bind(&now)
     .bind(&project.id)
@@ -181,7 +173,7 @@ pub async fn rename(
     identity.audit_actor_type(),
     Some(admin_id),
     Some(email),
-    "project.renamed",
+    crate::services::events::Action::ProjectRenamed,
     Some(&project.id),
     None,
     Some("project"),
@@ -199,22 +191,22 @@ pub async fn delete(
 ) -> Result<DeleteProjectResponse, HttpError> {
   let (admin_id, email) = crate::extractors::require_person(identity)?;
   let project = authorize(state, identity, reference, Level::ProjectManager).await?;
-  let mut tx = state.db.pool().begin_with("BEGIN IMMEDIATE").await?;
+  let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
   let environments: i64 =
-    sqlx::query_scalar("SELECT COUNT(*) FROM environments WHERE project_id=?")
+    sqlx::query_scalar("SELECT COUNT(*) FROM environments WHERE project_id=$1")
       .bind(&project.id)
       .fetch_one(&mut *tx)
       .await?;
-  let secrets:i64=sqlx::query_scalar("SELECT COUNT(*) FROM secrets WHERE environment_id IN(SELECT id FROM environments WHERE project_id=?)").bind(&project.id).fetch_one(&mut *tx).await?;
-  let tokens:i64=sqlx::query_scalar("SELECT COUNT(*) FROM runner_tokens WHERE environment_id IN(SELECT id FROM environments WHERE project_id=?)").bind(&project.id).fetch_one(&mut *tx).await?;
-  let deleted = sqlx::query("DELETE FROM projects WHERE id=?")
+  let secrets:i64=sqlx::query_scalar("SELECT COUNT(*) FROM secrets WHERE environment_id IN(SELECT id FROM environments WHERE project_id=$1)").bind(&project.id).fetch_one(&mut *tx).await?;
+  let tokens:i64=sqlx::query_scalar("SELECT COUNT(*) FROM runner_tokens WHERE environment_id IN(SELECT id FROM environments WHERE project_id=$1)").bind(&project.id).fetch_one(&mut *tx).await?;
+  let deleted = sqlx::query("DELETE FROM projects WHERE id=$1")
     .bind(&project.id)
     .execute(&mut *tx)
     .await?;
   if deleted.rows_affected() != 1 {
     return Err(not_found());
   }
-  common::audit(&mut tx,identity.audit_actor_type(),Some(admin_id),Some(email),"project.deleted",Some(&project.id),None,Some("project"),Some(&project.id),serde_json::json!({"name":project.name,"environments":environments,"secrets":secrets,"tokens":tokens})).await?;
+  common::audit(&mut tx,identity.audit_actor_type(),Some(admin_id),Some(email),crate::services::events::Action::ProjectDeleted,Some(&project.id),None,Some("project"),Some(&project.id),serde_json::json!({"name":project.name,"environments":environments,"secrets":secrets,"tokens":tokens})).await?;
   tx.commit().await?;
   Ok(DeleteProjectResponse {
     affected: AffectedCounts {
@@ -269,13 +261,19 @@ pub async fn init(
   let (admin_id, email) = require_capability(identity, Capability::ProjectsCreate)?;
   let creator = creator_needing_grant(state, identity).await?;
   let project_id = token::public_id(PROJECT_ID_PREFIX);
-  let now = Utc::now().to_rfc3339();
-  let mut tx = state.db.pool().begin_with("BEGIN IMMEDIATE").await?;
+  let now = Utc::now().stamp();
+  let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
   let mut project = repository::insert(&mut tx, &project_id, &request.project_name, &now)
     .await
     .map_err(map_unique)?;
   if let Some(creator) = creator {
-    repository::grant_creator(&mut tx, &project_id, creator, &now).await?;
+    grants::store::grant_creator(
+      &mut tx,
+      creator_actor(identity, creator, email),
+      &project_id,
+      &now,
+    )
+    .await?;
   }
   project.level = Level::ProjectManager;
   let environment_id = crate::modules::environments::service::insert_generated(
@@ -286,36 +284,22 @@ pub async fn init(
     &now,
   )
   .await?;
-  let encrypted = request
-    .entries
-    .iter()
-    .map(|entry| {
-      state
-        .crypto
-        .encrypt(entry.value.as_bytes(), &environment_id, &entry.key, 1)
-        .map(|value| (entry, value))
-    })
-    .collect::<Result<Vec<_>, _>>()
-    .map_err(|_| HttpError::internal())?;
-  for (entry, value) in encrypted {
-    crate::modules::secrets::repository::write_version(
+  // The new environment's first values go through the secret store like
+  // any other write.
+  for entry in &request.entries {
+    crate::modules::secrets::store::put(
+      state,
       &mut tx,
-      crate::modules::secrets::repository::NewVersion {
-        environment_id: &environment_id,
-        key: &entry.key,
-        version: 1,
-        encrypted: value,
-        created_at: &now,
-        now: &now,
-        change: crate::modules::secrets::repository::ChangeType::Created,
-        source_version: None,
-        actor: crate::modules::secrets::repository::VersionActor {
-          actor_type: identity.audit_actor_type(),
-          actor_id: Some(admin_id),
-          actor_label: Some(email),
-        },
-        keep: state.config.secret_history_versions,
+      crate::modules::secrets::store::Writer {
+        actor_type: identity.audit_actor_type(),
+        actor_id: admin_id,
+        label: email,
       },
+      &environment_id,
+      &entry.key,
+      &entry.value,
+      None,
+      None,
     )
     .await?;
   }
@@ -324,7 +308,7 @@ pub async fn init(
     identity.audit_actor_type(),
     Some(admin_id),
     Some(email),
-    "project.initialized",
+    crate::services::events::Action::ProjectInitialized,
     Some(&project_id),
     Some(&environment_id),
     Some("project"),

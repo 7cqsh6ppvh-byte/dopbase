@@ -1,20 +1,16 @@
-use super::{
-  model::*,
-  repository::{self, NewGrant},
-};
+use super::{model::*, repository, store};
+use crate::utils::time::Stamp;
 use crate::{
-  constants::tokens::GRANT_ID_PREFIX,
   extractors::{
     require_browser, require_capability, require_mutation, require_person,
     require_recent_browser_auth,
   },
   http::HttpError,
   models::AuthIdentity,
-  modules::{common, environments, projects, users},
+  modules::{environments, projects, users},
   services::{
     authx::{self, Capability, Level},
     features::Feature,
-    token,
   },
   state::AppState,
 };
@@ -37,7 +33,6 @@ fn invalid_level(message: &str) -> HttpError {
 struct Scope {
   scope_id: String,
   project_id: Option<String>,
-  environment_id: Option<String>,
 }
 
 /// Checks the caller may grant on this scope: root for all projects, a
@@ -57,7 +52,6 @@ async fn authorize_scope(
       Ok(Scope {
         scope_id: String::new(),
         project_id: None,
-        environment_id: None,
       })
     }
     (ScopeType::Project, Some(reference)) => {
@@ -66,7 +60,6 @@ async fn authorize_scope(
       Ok(Scope {
         scope_id: project.id.clone(),
         project_id: Some(project.id),
-        environment_id: None,
       })
     }
     (ScopeType::Environment, Some(id)) => {
@@ -82,7 +75,6 @@ async fn authorize_scope(
       Ok(Scope {
         scope_id: environment.id.clone(),
         project_id: Some(environment.project_id),
-        environment_id: Some(environment.id),
       })
     }
     _ => Err(HttpError::validation(BTreeMap::from([(
@@ -137,7 +129,6 @@ async fn authorize_own_agent_scope(
       Ok(Scope {
         scope_id: project.id.clone(),
         project_id: Some(project.id),
-        environment_id: None,
       })
     }
     (ScopeType::Environment, Some(id)) => {
@@ -145,7 +136,6 @@ async fn authorize_own_agent_scope(
       Ok(Scope {
         scope_id: environment.id.clone(),
         project_id: Some(environment.project_id),
-        environment_id: Some(environment.id),
       })
     }
     _ => authorize_scope(state, identity, scope_type, scope).await,
@@ -168,7 +158,7 @@ fn validate_level(
 }
 
 fn self_grant() -> HttpError {
-  HttpError::forbidden("SELF_GRANT", "You can't change your own access.")
+  users::authority::self_grant()
 }
 
 fn principal_invalid() -> HttpError {
@@ -182,7 +172,6 @@ fn principal_invalid() -> HttpError {
 /// to it. A caller grants to groups and people they may list, to AI agents
 /// with agents.manage, and to their own agents, as the Admin UI offers, so
 /// ids, root and role ceilings can't be probed.
-#[allow(clippy::too_many_arguments)]
 async fn principal_label(
   conn: &mut sqlx::SqliteConnection,
   identity: &AuthIdentity,
@@ -190,8 +179,6 @@ async fn principal_label(
   principal_type: PrincipalType,
   principal_id: &str,
   level: Level,
-  agent: bool,
-  own_agent: bool,
 ) -> Result<String, HttpError> {
   let can = |capability| require_capability(identity, capability).is_ok();
   // Seeing a group needs groups.manage held by the role, even while RBAC
@@ -202,40 +189,11 @@ async fn principal_label(
     PrincipalType::Group => repository::group_name(conn, principal_id)
       .await?
       .ok_or_else(|| HttpError::not_found("GROUP_NOT_FOUND", "The group was not found.")),
-    // People need users.view and AI agents agents.manage; users.view
-    // doesn't reach agents. An owner gives their own agent access without
-    // either. A missing account answers like a person.
-    PrincipalType::User
-      if !own_agent
-        && !can(if agent {
-          Capability::AgentsManage
-        } else {
-          Capability::UsersView
-        }) =>
-    {
-      Err(principal_invalid())
-    }
+    // The same rule decides who may be added to a group.
     PrincipalType::User => {
-      // Root takes no grants, and a missing id gets the same answer.
-      let (email, _, role_id) = repository::account(conn, principal_id)
-        .await?
-        .filter(|(_, is_root, _)| !is_root)
-        .ok_or_else(principal_invalid)?;
-      if principal_id == actor_id {
-        return Err(self_grant());
-      }
-      let ceiling = match role_id {
-        Some(role_id) => authx::role_access(conn, &role_id)
-          .await?
-          .map_or(Level::None, |role| role.max_level),
-        None => Level::None,
-      };
-      if level > ceiling {
-        return Err(invalid_level(
-          "This level is above what the account's role allows.",
-        ));
-      }
-      Ok(email)
+      let account = users::authority::Account::load(conn, principal_id).await?;
+      users::authority::may_grant(identity, actor_id, account.as_ref(), level)?;
+      Ok(account.map(|account| account.email).unwrap_or_default())
     }
   }
 }
@@ -270,8 +228,8 @@ pub async fn set(
     )
     .await?
   };
-  let now = Utc::now().to_rfc3339();
-  let mut tx = state.db.pool().begin_with("BEGIN IMMEDIATE").await?;
+  let now = Utc::now().stamp();
+  let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
   let label = principal_label(
     &mut tx,
     identity,
@@ -279,8 +237,6 @@ pub async fn set(
     request.principal_type,
     &request.principal_id,
     request.level,
-    agent.is_some(),
-    own_agent,
   )
   .await?;
   // Without RBAC only AI agents take new access. Checked once the caller
@@ -289,47 +245,23 @@ pub async fn set(
   if agent.is_none() {
     state.config.features.require(Feature::Rbac)?;
   }
-  let previous = repository::existing_level(
+  let id = store::set(
     &mut tx,
-    request.principal_type,
-    &request.principal_id,
-    request.scope_type,
-    &scope.scope_id,
-  )
-  .await?;
-  let id = repository::upsert(
-    &mut tx,
-    NewGrant {
-      id: &token::public_id(GRANT_ID_PREFIX),
+    store::Actor {
+      actor_type: identity.audit_actor_type(),
+      id: actor_id,
+      label: actor_email,
+    },
+    store::Change {
       principal_type: request.principal_type,
       principal_id: &request.principal_id,
+      principal_label: &label,
       scope_type: request.scope_type,
       scope_id: &scope.scope_id,
+      project_id: scope.project_id.as_deref(),
       level: request.level,
-      granted_by: actor_id,
-      now: &now,
     },
-  )
-  .await?;
-  common::audit(
-    &mut tx,
-    identity.audit_actor_type(),
-    Some(actor_id),
-    Some(actor_email),
-    "grant.set",
-    scope.project_id.as_deref(),
-    scope.environment_id.as_deref(),
-    Some("grant"),
-    Some(&id),
-    serde_json::json!({
-      "principalType": request.principal_type.as_str(),
-      "principalId": request.principal_id,
-      "principal": label,
-      "scopeType": request.scope_type.as_str(),
-      "scopeId": scope.scope_id,
-      "level": request.level.as_str(),
-      "previousLevel": previous,
-    }),
+    &now,
   )
   .await?;
   tx.commit().await?;
@@ -369,7 +301,7 @@ pub async fn delete(
   } else {
     authorize_scope(state, identity, grant.scope_type, Some(&grant.scope_id)).await
   };
-  let scope = checked.map_err(|error| {
+  checked.map_err(|error| {
     if error.status == StatusCode::NOT_FOUND {
       not_found()
     } else {
@@ -384,30 +316,20 @@ pub async fn delete(
   if grant.principal_type == PrincipalType::User && grant.principal_id == actor_id {
     return Err(self_grant());
   }
-  let mut tx = state.db.pool().begin_with("BEGIN IMMEDIATE").await?;
-  if !repository::delete(&mut tx, id).await? {
-    return Err(not_found());
-  }
-  common::audit(
+  let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
+  let removed = store::remove(
     &mut tx,
-    identity.audit_actor_type(),
-    Some(actor_id),
-    Some(actor_email),
-    "grant.removed",
-    scope.project_id.as_deref(),
-    scope.environment_id.as_deref(),
-    Some("grant"),
-    Some(id),
-    serde_json::json!({
-      "principalType": grant.principal_type.as_str(),
-      "principalId": grant.principal_id,
-      "principal": grant.principal_label,
-      "scopeType": grant.scope_type.as_str(),
-      "scopeId": grant.scope_id,
-      "level": grant.level.as_str(),
-    }),
+    store::Actor {
+      actor_type: identity.audit_actor_type(),
+      id: actor_id,
+      label: actor_email,
+    },
+    &grant,
   )
   .await?;
+  if !removed {
+    return Err(not_found());
+  }
   tx.commit().await?;
   Ok(())
 }
@@ -488,7 +410,7 @@ pub async fn user_access(
     }
   }
   let mut conn = state.db.pool().acquire().await?;
-  let email: Option<String> = sqlx::query_scalar("SELECT email FROM admins WHERE id = ?")
+  let email: Option<String> = sqlx::query_scalar("SELECT email FROM users WHERE id = $1")
     .bind(id)
     .fetch_optional(&mut *conn)
     .await?;
@@ -502,7 +424,7 @@ pub async fn user_access(
   let mut token = token;
   if let Some(token) = token.as_mut() {
     token.scope_label = sqlx::query_scalar(
-      "SELECT COALESCE((SELECT name FROM projects WHERE id = ?1), (SELECT p.name || '/' || e.name FROM environments e JOIN projects p ON p.id = e.project_id WHERE e.id = ?1), '')",
+      "SELECT COALESCE((SELECT name FROM projects WHERE id = $1), (SELECT p.name || '/' || e.name FROM environments e JOIN projects p ON p.id = e.project_id WHERE e.id = $1), '')",
     )
     .bind(&token.scope_id)
     .fetch_one(&mut *conn)
@@ -558,11 +480,12 @@ async fn cap_by_owner(
       (None, _) => Level::None,
       (Some(owner), ScopeType::Project) => owner.project(&grant.project_id),
       (Some(owner), ScopeType::Environment) => {
-        let protected: bool = sqlx::query_scalar("SELECT protected FROM environments WHERE id = ?")
-          .bind(&grant.scope_id)
-          .fetch_optional(&mut *conn)
-          .await?
-          .unwrap_or(false);
+        let protected: bool =
+          sqlx::query_scalar("SELECT protected FROM environments WHERE id = $1")
+            .bind(&grant.scope_id)
+            .fetch_optional(&mut *conn)
+            .await?
+            .unwrap_or(false);
         owner.environment(authx::EnvironmentTarget {
           project_id: &grant.project_id,
           environment_id: &grant.scope_id,
@@ -580,7 +503,7 @@ async fn cap_by_owner(
     return Ok(None);
   };
   Ok(
-    sqlx::query_scalar("SELECT email FROM admins WHERE id = ?")
+    sqlx::query_scalar("SELECT email FROM users WHERE id = $1")
       .bind(owner_id)
       .fetch_optional(&mut *conn)
       .await?,

@@ -1,6 +1,6 @@
 //! What an attacker can try against single sign-on, and what stops it.
 
-use super::secrets_import::browser_call;
+use super::secrets_import::{browser_call, expire_confirmation};
 use super::sso_login::{
   CLIENT_ID, CLIENT_SECRET, Grant, MockIdp, SsoFixture, Started, callback, exchange, location,
   provider_body, save_provider, send, set_cookie, sso_fixture, start_link, start_login,
@@ -66,7 +66,7 @@ fn unsigned(
 }
 
 async fn linked_subjects(fixture: &SsoFixture) -> Vec<String> {
-  sqlx::query_scalar("SELECT subject FROM admin_identities ORDER BY subject")
+  sqlx::query_scalar("SELECT subject FROM user_identities ORDER BY subject")
     .fetch_all(fixture.state.db.pool())
     .await
     .unwrap()
@@ -409,7 +409,7 @@ async fn only_root_controls_single_sign_on_and_root_links() {
     assert_eq!(status, 403, "{method} {path}: {response}");
   }
 
-  let root_id: String = sqlx::query_scalar("SELECT id FROM admins WHERE role='root'")
+  let root_id: String = sqlx::query_scalar("SELECT id FROM users WHERE is_root=1")
     .fetch_one(fixture.state.db.pool())
     .await
     .unwrap();
@@ -427,7 +427,7 @@ async fn only_root_controls_single_sign_on_and_root_links() {
 
   // A member cannot unlink anyone.
   let admin_id: String =
-    sqlx::query_scalar("SELECT id FROM admins WHERE email='second-admin@dopbase.com'")
+    sqlx::query_scalar("SELECT id FROM users WHERE email='second-admin@dopbase.com'")
       .fetch_one(fixture.state.db.pool())
       .await
       .unwrap();
@@ -687,7 +687,7 @@ async fn factory_reset_forgets_single_sign_on() {
   assert_eq!(status, 200, "{body}");
   for table in [
     "sso_providers",
-    "admin_identities",
+    "user_identities",
     "sso_flows",
     "cli_device_requests",
   ] {
@@ -796,4 +796,23 @@ async fn callbacks_never_echo_the_request_cookie() {
     set_cookie(&headers, "dopbase_sso").as_deref(),
     Some("dopbase_sso=")
   );
+}
+
+// Security audit v1 H3: a browser session alone, without a recent sign-in,
+// can't add a new way into the account.
+#[tokio::test]
+async fn linking_needs_a_recent_sign_in() {
+  let fixture = sso_fixture().await;
+  expire_confirmation(&fixture.state).await;
+  let (status, body, _) = send(
+    &fixture.router,
+    "POST",
+    "/api/v1/auth/sso/link",
+    &[&fixture.root_cookie],
+    Some(&fixture.root_csrf),
+    None,
+  )
+  .await;
+  assert_eq!(status, 403, "{body}");
+  assert!(body["error"]["RECENT_AUTHENTICATION_REQUIRED"].is_string());
 }

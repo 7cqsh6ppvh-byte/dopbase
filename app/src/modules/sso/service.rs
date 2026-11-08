@@ -12,6 +12,7 @@ use super::{
   presets,
   repository::{self, FlowRow, NewFlow, NewIdentity, ProviderFields, ProviderRow},
 };
+use crate::utils::time::Stamp;
 use crate::{
   constants::{
     api::{
@@ -305,7 +306,7 @@ pub async fn put_provider(
   })?;
   let issuer = issuer.as_str();
 
-  let now = Utc::now().to_rfc3339();
+  let now = Utc::now().stamp();
   let provider_id = existing.as_ref().map_or_else(
     || token::public_id(SSO_PROVIDER_ID_PREFIX),
     |row| row.id.clone(),
@@ -343,18 +344,18 @@ pub async fn put_provider(
     now: &now,
   };
 
-  let mut tx = state.db.pool().begin().await?;
+  let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
   let mut identities_removed = 0;
   let action = if existing.is_none() {
     repository::insert_provider(&mut tx, fields).await?;
-    "sso_provider.created"
+    crate::services::events::Action::SsoProviderCreated
   } else {
     repository::update_provider(&mut tx, fields, reverify).await?;
     // Identities from another issuer can never match a sign-in again.
     // People link again by verified email on their next sign-in.
     identities_removed =
       repository::delete_identities_from_other_issuers(&mut tx, &provider_id, issuer).await?;
-    "sso_provider.updated"
+    crate::services::events::Action::SsoProviderUpdated
   };
   common::audit(
     &mut tx,
@@ -392,18 +393,18 @@ pub async fn set_enabled(
     }
     require_secure_public_url(state)?;
   }
-  let mut tx = state.db.pool().begin().await?;
+  let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
   // Requiring single sign-on only makes sense while it is on.
-  repository::set_enabled(&mut tx, &row.id, enabled, &Utc::now().to_rfc3339()).await?;
+  repository::set_enabled(&mut tx, &row.id, enabled, &Utc::now().stamp()).await?;
   common::audit(
     &mut tx,
     identity.audit_actor_type(),
     Some(admin_id),
     Some(email),
     if enabled {
-      "sso_provider.enabled"
+      crate::services::events::Action::SsoProviderEnabled
     } else {
-      "sso_provider.disabled"
+      crate::services::events::Action::SsoProviderDisabled
     },
     None,
     None,
@@ -431,8 +432,8 @@ pub async fn set_required(
         "Turn on single sign-on before requiring it.",
       )
     })?;
-  let now = Utc::now().to_rfc3339();
-  let mut tx = state.db.pool().begin().await?;
+  let now = Utc::now().stamp();
+  let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
   repository::set_required(&mut tx, &row.id, required, &now).await?;
   // Sessions started with a password would otherwise outlive the policy,
   // CLI ones by up to 90 days. Everyone but root signs in again.
@@ -446,7 +447,7 @@ pub async fn set_required(
     identity.audit_actor_type(),
     Some(admin_id),
     Some(email),
-    "sso_provider.policy_changed",
+    crate::services::events::Action::SsoProviderPolicyChanged,
     None,
     None,
     Some("sso_provider"),
@@ -469,14 +470,14 @@ pub async fn set_password_form_hidden(
   let row = provider_row(state)
     .await?
     .ok_or_else(|| HttpError::not_found(SSO_NOT_CONFIGURED, "Single sign-on is not configured."))?;
-  let mut tx = state.db.pool().begin().await?;
-  repository::set_password_form_hidden(&mut tx, &row.id, hidden, &Utc::now().to_rfc3339()).await?;
+  let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
+  repository::set_password_form_hidden(&mut tx, &row.id, hidden, &Utc::now().stamp()).await?;
   common::audit(
     &mut tx,
     identity.audit_actor_type(),
     Some(admin_id),
     Some(email),
-    "sso_provider.policy_changed",
+    crate::services::events::Action::SsoProviderPolicyChanged,
     None,
     None,
     Some("sso_provider"),
@@ -496,7 +497,7 @@ pub async fn delete_provider(
   let row = provider_row(state)
     .await?
     .ok_or_else(|| HttpError::not_found(SSO_NOT_CONFIGURED, "Single sign-on is not configured."))?;
-  let mut tx = state.db.pool().begin().await?;
+  let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
   // Linked identities and pending sign-ins go with it.
   repository::delete_provider(&mut tx, &row.id).await?;
   common::audit(
@@ -504,7 +505,7 @@ pub async fn delete_provider(
     identity.audit_actor_type(),
     Some(admin_id),
     Some(email),
-    "sso_provider.deleted",
+    crate::services::events::Action::SsoProviderDeleted,
     None,
     None,
     Some("sso_provider"),
@@ -567,8 +568,8 @@ async fn create_flow(
       })?;
   let binding = token::generate(SSO_BINDING_PREFIX).map_err(|_| HttpError::internal())?;
   let now = Utc::now();
-  let now_text = now.to_rfc3339();
-  let mut tx = state.db.pool().begin().await?;
+  let now_text = now.stamp();
+  let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
   repository::delete_expired_flows(&mut tx, &now_text).await?;
   let client = client_ip::current().map(|address| address.to_string());
   let (pending, pending_here) = repository::pending_flows(&mut tx, client.as_deref()).await?;
@@ -594,7 +595,7 @@ async fn create_flow(
       redirect_to: redirect_to.as_deref(),
       client_ip: client.as_deref(),
       now: &now_text,
-      expires_at: &(now + Duration::minutes(SSO_FLOW_MINUTES)).to_rfc3339(),
+      expires_at: &(now + Duration::minutes(SSO_FLOW_MINUTES)).stamp(),
     },
   )
   .await?;
@@ -640,6 +641,9 @@ pub async fn start_link(
       "Link single sign-on from the Admin UI.",
     ));
   };
+  // A link is a new way into the account, so a stolen or forgotten browser
+  // session alone can't add one.
+  require_recent_browser_auth(identity)?;
   let row = provider_row(state)
     .await?
     .filter(|row| row.enabled || *role == AdminRole::Root)
@@ -744,17 +748,17 @@ pub async fn callback(
     "sso_callback:{}",
     client_ip::current().map_or_else(|| "unknown".to_owned(), |ip| ip.to_string())
   );
-  if !state.rate_limiter.check(&limit_key).await {
+  let Some(attempt) = state.rate_limiter.reserve(&limit_key).await else {
     return error_location(Target::Login, "rate_limited");
-  }
+  };
   // Without the binding cookie the callback cannot be tied to the browser
   // that started it. Refuse before touching the database, so a replayed
   // callback URL can neither use nor burn someone else's sign-in.
   let (Some(binding), Some(state_param)) = (binding, query.state.as_deref()) else {
-    state.rate_limiter.failure(&limit_key).await;
+    attempt.fail();
     return error_location(Target::Login, "expired");
   };
-  let now = Utc::now().to_rfc3339();
+  let now = Utc::now().stamp();
   let flow: Result<Option<FlowRow>, sqlx::Error> = repository::consume_flow(
     state.db.pool(),
     &token::hash(state_param),
@@ -769,30 +773,40 @@ pub async fn callback(
     return error_location(Target::Login, "failed");
   };
   let Some(flow) = found else {
-    state.rate_limiter.failure(&limit_key).await;
+    attempt.fail();
     return error_location(Target::Login, "expired");
   };
 
   match finish_callback(state, &flow, &query).await {
-    Ok(location) => location,
+    Ok(location) => {
+      // The budget is shared by everyone behind this address, so a success
+      // hands the attempt back without wiping other people's failures.
+      attempt.release();
+      location
+    }
     Err(failure) => {
-      state.rate_limiter.failure(&limit_key).await;
+      attempt.fail();
       if let Ok(mut conn) = state.db.pool().acquire().await {
         let _ = repository::delete_flow(&mut conn, &flow.id).await;
       }
-      let _ = common::audit_standalone(
+      // This answer is a redirect, so a failed record is logged, not
+      // returned; the sign-in fails either way.
+      if let Err(error) = common::audit_standalone(
         state.db.pool(),
         "anonymous",
         None,
         failure.email.as_deref(),
-        "sso_login.failed",
+        crate::services::events::Action::SsoLoginFailed,
         None,
         None,
         None,
         None,
         serde_json::json!({"reason":failure.reason,"purpose":flow.purpose}),
       )
-      .await;
+      .await
+      {
+        tracing::error!(%error, "could not record a failed single sign-on");
+      }
       error_location(failure.target, failure.reason)
     }
   }
@@ -890,8 +904,8 @@ async fn confirm_identity(
   if !fresh {
     return Err(Failure::new(target, "reauth_not_fresh"));
   }
-  let now = Utc::now().to_rfc3339();
-  let mut tx = state.db.pool().begin().await?;
+  let now = Utc::now().stamp();
+  let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
   let account =
     repository::live_session_account(&mut tx, flow.session_id.as_deref(), admin_id, &now).await?;
   let (email, role) = account.ok_or_else(|| Failure::new(target, "expired"))?;
@@ -901,7 +915,7 @@ async fn confirm_identity(
     audit_actor(&role),
     Some(admin_id),
     Some(&email),
-    "admin.reauthenticated",
+    crate::services::events::Action::AdminReauthenticated,
     None,
     None,
     None,
@@ -946,8 +960,8 @@ async fn login_identity(
   verified: &VerifiedIdentity,
 ) -> Result<String, Failure> {
   let now = Utc::now();
-  let now_text = now.to_rfc3339();
-  let mut tx = state.db.pool().begin().await?;
+  let now_text = now.stamp();
+  let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
   let linked = repository::linked_account(&mut tx, &verified.issuer, &verified.subject).await?;
 
   let admin_id = match linked {
@@ -1013,7 +1027,7 @@ async fn login_identity(
         "admin",
         Some(&admin_id),
         Some(&email),
-        "sso_identity.linked",
+        crate::services::events::Action::SsoIdentityLinked,
         None,
         None,
         Some("admin"),
@@ -1031,7 +1045,7 @@ async fn login_identity(
     &mut tx,
     &flow.id,
     &token::hash(&handoff),
-    &(now + Duration::seconds(SSO_HANDOFF_SECONDS)).to_rfc3339(),
+    &(now + Duration::seconds(SSO_HANDOFF_SECONDS)).stamp(),
     &admin_id,
   )
   .await?;
@@ -1051,8 +1065,8 @@ async fn link_identity(
     .admin_id
     .as_deref()
     .ok_or_else(|| Failure::new(target, "failed"))?;
-  let now = Utc::now().to_rfc3339();
-  let mut tx = state.db.pool().begin().await?;
+  let now = Utc::now().stamp();
+  let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
   // The session that asked for the link must still be live: a sign-out in
   // the meantime cancels it.
   let account =
@@ -1101,7 +1115,7 @@ async fn link_identity(
         audit_actor(&role),
         Some(admin_id),
         Some(&email),
-        "sso_identity.linked",
+        crate::services::events::Action::SsoIdentityLinked,
         None,
         None,
         Some("admin"),
@@ -1122,7 +1136,7 @@ async fn link_identity(
       "root",
       Some(admin_id),
       Some(&email),
-      "sso_provider.verified",
+      crate::services::events::Action::SsoProviderVerified,
       None,
       None,
       Some("sso_provider"),
@@ -1160,12 +1174,12 @@ pub async fn exchange(
   };
   let binding = binding.ok_or_else(invalid)?;
   let now = Utc::now();
-  let mut tx = state.db.pool().begin().await?;
+  let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
   let flow = repository::take_handoff(
     &mut tx,
     &token::hash(code),
     &token::hash(binding),
-    &now.to_rfc3339(),
+    &now.stamp(),
   )
   .await?;
   let (admin_id, redirect_to) = flow.ok_or_else(invalid)?;
@@ -1180,7 +1194,7 @@ pub async fn exchange(
     role.audit_actor_type(),
     Some(&admin_id),
     Some(&email),
-    "login.succeeded",
+    crate::services::events::Action::LoginSucceeded,
     None,
     None,
     Some("session"),
@@ -1198,7 +1212,7 @@ pub async fn exchange(
         session_kind: SessionKind::Browser,
         token: None,
         csrf_token: session.csrf,
-        last_login_at: Some(session.created_at.to_rfc3339()),
+        last_login_at: Some(session.created_at.stamp()),
       },
       redirect_to: safe_redirect(redirect_to),
     },
@@ -1265,7 +1279,7 @@ pub async fn unlink(
   target_email: &str,
 ) -> Result<(), HttpError> {
   let (actor_id, actor_email) = require_person(identity)?;
-  let mut tx = state.db.pool().begin().await?;
+  let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
   let removed = repository::delete_identities_of(&mut tx, admin_id).await?;
   if removed == 0 {
     return Err(HttpError::not_found(
@@ -1278,7 +1292,7 @@ pub async fn unlink(
     identity.audit_actor_type(),
     Some(actor_id),
     Some(actor_email),
-    "sso_identity.unlinked",
+    crate::services::events::Action::SsoIdentityUnlinked,
     None,
     None,
     Some("admin"),

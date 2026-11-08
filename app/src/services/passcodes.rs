@@ -7,6 +7,7 @@
 //! Nothing here runs on a timer. Callers sweep expired rows with
 //! [`sweep_expired`] when they meet an expired code or a failed attempt.
 
+use crate::utils::time::Stamp;
 use crate::{
   constants::{
     limits::{
@@ -85,7 +86,7 @@ fn code_hash(
 }
 
 fn timestamp(time: DateTime<Utc>) -> String {
-  time.to_rfc3339()
+  time.stamp()
 }
 
 /// Store `code` (canonical form, see `utils::passcode::normalize`) as the
@@ -102,10 +103,10 @@ pub async fn issue(
 ) -> Result<DateTime<Utc>, sqlx::Error> {
   let expires_at = now + ttl;
   sqlx::query(
-    "INSERT INTO passcodes(id,purpose,admin_id,code_hash,failed_attempts,issued_by,created_at,expires_at) \
-     VALUES(?,?,?,?,0,?,?,?) \
-     ON CONFLICT(purpose,admin_id) DO UPDATE SET id=excluded.id,code_hash=excluded.code_hash,\
-     failed_attempts=0,issued_by=excluded.issued_by,created_at=excluded.created_at,expires_at=excluded.expires_at",
+    "INSERT INTO passcodes(id, purpose, user_id, code_hash, failed_attempts, issued_on, created_at, expires_at) \
+     VALUES($1, $2, $3, $4, 0, $5, $6, $7) \
+     ON CONFLICT(user_id, purpose) DO UPDATE SET id = excluded.id, code_hash = excluded.code_hash, \
+     failed_attempts = 0, issued_on = excluded.issued_on, created_at = excluded.created_at, expires_at = excluded.expires_at",
   )
   .bind(token::public_id(PASSCODE_ID_PREFIX))
   .bind(purpose.as_str())
@@ -135,7 +136,7 @@ pub async fn consume(
   let now_text = timestamp(now);
   if let Some(code) = code {
     let used: Option<String> = sqlx::query_scalar(
-      "DELETE FROM passcodes WHERE purpose=? AND admin_id=? AND code_hash=? AND expires_at > ? RETURNING id",
+      "DELETE FROM passcodes WHERE purpose=$1 AND user_id=$2 AND code_hash=$3 AND expires_at > $4 RETURNING id",
     )
     .bind(purpose.as_str())
     .bind(admin_id)
@@ -149,7 +150,7 @@ pub async fn consume(
   }
 
   let live: Option<(String, i64, String)> = sqlx::query_as(
-    "SELECT id,failed_attempts,expires_at FROM passcodes WHERE purpose=? AND admin_id=?",
+    "SELECT id,failed_attempts,expires_at FROM passcodes WHERE purpose=$1 AND user_id=$2",
   )
   .bind(purpose.as_str())
   .bind(admin_id)
@@ -159,20 +160,20 @@ pub async fn consume(
     return Ok(Consumed::Missing);
   };
   if expires_at <= now_text {
-    sqlx::query("DELETE FROM passcodes WHERE id=?")
+    sqlx::query("DELETE FROM passcodes WHERE id=$1")
       .bind(&id)
       .execute(&mut *connection)
       .await?;
     return Ok(Consumed::Expired);
   }
   if failed_attempts + 1 >= purpose.max_failures() {
-    sqlx::query("DELETE FROM passcodes WHERE id=?")
+    sqlx::query("DELETE FROM passcodes WHERE id=$1")
       .bind(&id)
       .execute(&mut *connection)
       .await?;
     return Ok(Consumed::Burned);
   }
-  sqlx::query("UPDATE passcodes SET failed_attempts=failed_attempts+1 WHERE id=?")
+  sqlx::query("UPDATE passcodes SET failed_attempts=failed_attempts+1 WHERE id=$1")
     .bind(&id)
     .execute(&mut *connection)
     .await?;
@@ -187,7 +188,7 @@ pub async fn pending(
   admin_id: &str,
 ) -> Result<bool, sqlx::Error> {
   let found: Option<i64> =
-    sqlx::query_scalar("SELECT 1 FROM passcodes WHERE purpose=? AND admin_id=?")
+    sqlx::query_scalar("SELECT 1 FROM passcodes WHERE purpose=$1 AND user_id=$2")
       .bind(purpose.as_str())
       .bind(admin_id)
       .fetch_optional(&mut *connection)
@@ -202,7 +203,7 @@ pub async fn sweep_expired(
   now: DateTime<Utc>,
 ) -> Result<u64, sqlx::Error> {
   Ok(
-    sqlx::query("DELETE FROM passcodes WHERE expires_at <= ?")
+    sqlx::query("DELETE FROM passcodes WHERE expires_at <= $1")
       .bind(timestamp(now))
       .execute(&mut *connection)
       .await?

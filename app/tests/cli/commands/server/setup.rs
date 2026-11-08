@@ -186,7 +186,7 @@ async fn generated_setup_creates_one_root_and_audit_without_sessions_or_login() 
       .await
       .unwrap();
     let (id, email, hash, role): (String, String, String, String) =
-      sqlx::query_as("SELECT id,email,password_hash,role FROM admins")
+      sqlx::query_as("SELECT id,email,password_hash,CASE WHEN is_root = 1 THEN 'root' ELSE 'member' END FROM users")
         .fetch_one(db.pool())
         .await
         .unwrap();
@@ -201,7 +201,7 @@ async fn generated_setup_creates_one_root_and_audit_without_sessions_or_login() 
       )
       .is_ok()
     );
-    assert_eq!(count(&db, "admins").await, 1);
+    assert_eq!(count(&db, "users").await, 1);
     assert_eq!(count(&db, "sessions").await, 0);
     let events: i64 =
       sqlx::query_scalar("SELECT COUNT(*) FROM audit_events WHERE action='admin.bootstrapped'")
@@ -399,7 +399,7 @@ async fn repeated_and_competing_setup_preserve_the_first_account() {
   let db = DbClient::connect(&sqlite_url(&data.join("dopbase.db")))
     .await
     .unwrap();
-  assert_eq!(count(&db, "admins").await, 1);
+  assert_eq!(count(&db, "users").await, 1);
   assert_eq!(count(&db, "audit_events").await, 1);
   db.close().await;
 }
@@ -423,7 +423,7 @@ async fn reference_write_failure_is_retryable_without_rotating_the_key() {
   let db = DbClient::connect(&sqlite_url(&data.join("dopbase.db")))
     .await
     .unwrap();
-  assert_eq!(count(&db, "admins").await, 0);
+  assert_eq!(count(&db, "users").await, 0);
   db.close().await;
   fs::remove_file(&blocked).unwrap();
   assert!(
@@ -533,7 +533,7 @@ async fn incorrect_key_during_setup_preserves_uninitialized_storage() {
   let db = DbClient::connect(&sqlite_url(&directory.path().join("dopbase.db")))
     .await
     .unwrap();
-  assert_eq!(count(&db, "admins").await, 0);
+  assert_eq!(count(&db, "users").await, 0);
   db.close().await;
   generated(directory.path());
 }
@@ -575,12 +575,12 @@ async fn only_explicit_setup_resumes_pending_factory_reset() {
   let db = DbClient::connect(&sqlite_url(&directory.path().join("dopbase.db")))
     .await
     .unwrap();
-  let email: String = sqlx::query_scalar("SELECT email FROM admins")
+  let email: String = sqlx::query_scalar("SELECT email FROM users")
     .fetch_one(db.pool())
     .await
     .unwrap();
   assert_eq!(email, "replacement@dopbase.com");
-  assert_eq!(count(&db, "admins").await, 1);
+  assert_eq!(count(&db, "users").await, 1);
   db.close().await;
 }
 
@@ -610,7 +610,7 @@ async fn credential_output_failure_reports_committed_initialization() {
   let db = DbClient::connect(&sqlite_url(&directory.path().join("dopbase.db")))
     .await
     .unwrap();
-  assert_eq!(count(&db, "admins").await, 1);
+  assert_eq!(count(&db, "users").await, 1);
   db.close().await;
   failure(
     command(directory.path())
@@ -985,7 +985,7 @@ mod guided {
     let db = DbClient::connect(&sqlite_url(&directory.path().join("dopbase.db")))
       .await
       .unwrap();
-    let (email, hash): (String, String) = sqlx::query_as("SELECT email,password_hash FROM admins")
+    let (email, hash): (String, String) = sqlx::query_as("SELECT email,password_hash FROM users")
       .fetch_one(db.pool())
       .await
       .unwrap();
@@ -1014,5 +1014,46 @@ mod guided {
     assert_eq!(terminal.finish().code(), Some(130));
     assert!(terminal.transcript.contains("Setup cancelled."));
     assert!(!data.exists());
+  }
+}
+
+// 0.1.x often leaves a -wal file behind when it stops. Such a directory is
+// refused before anything opens it for writing, and no file is added.
+#[tokio::test]
+async fn a_0_1_x_directory_with_a_wal_file_is_refused_without_new_files() {
+  let directory = TempDir::new().unwrap();
+  let database = directory.path().join("dopbase.db");
+  let db = app::services::db::DbClient::connect(&format!("sqlite://{}", database.display()))
+    .await
+    .unwrap();
+  app::services::legacy_schema::LEGACY_MIGRATOR
+    .run(db.pool())
+    .await
+    .unwrap();
+  db.checkpoint().await.unwrap();
+  db.close().await;
+  // Everything is in the main file now. Leave the empty -wal file a 0.1.x
+  // shutdown often leaves, and no -shm.
+  fs::remove_file(directory.path().join("dopbase.db-shm")).ok();
+  fs::write(directory.path().join("dopbase.db-wal"), b"").unwrap();
+  let before = fs::read(&database).unwrap();
+  for args in [
+    vec!["server", "start"],
+    vec!["server", "setup", "--email", "root@dopbase.com"],
+  ] {
+    let output = command(directory.path())
+      .env("DOPBASE_ROOT_EMAIL", "root@dopbase.com")
+      .args(args)
+      .output()
+      .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    failure(output, "from Dopbase 0.1.x");
+    // Refused before any migration opened it for writing: a clean
+    // read-write close would have folded and removed the -wal file.
+    assert!(!stderr.contains("migrations"), "{stderr}");
+    assert!(directory.path().join("dopbase.db-wal").exists());
+    assert!(!directory.path().join("dopbase.db-shm").exists());
+    assert_eq!(fs::read(&database).unwrap(), before);
+    assert!(!directory.path().join("master.key").exists());
   }
 }

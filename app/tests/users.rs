@@ -259,22 +259,21 @@ async fn accounts_keep_their_role_row_and_starting_grant_in_step() {
     let pool = state.db.pool().clone();
     async move {
       let row: (i64, Option<String>, Option<String>) =
-        sqlx::query_as("SELECT is_root, role_id, created_by FROM admins WHERE id = ?")
+        sqlx::query_as("SELECT is_root, role_id, created_by FROM users WHERE id = ?")
           .bind(&id)
           .fetch_one(&pool)
           .await
           .unwrap();
-      let grants: Vec<(String, String)> = sqlx::query_as(
-        "SELECT scope_type, level FROM grants WHERE principal_type = 'user' AND principal_id = ?",
-      )
-      .bind(&id)
-      .fetch_all(&pool)
-      .await
-      .unwrap();
+      let grants: Vec<(String, String)> =
+        sqlx::query_as("SELECT scope, level FROM grants WHERE user_id = ?")
+          .bind(&id)
+          .fetch_all(&pool)
+          .await
+          .unwrap();
       (row, grants)
     }
   };
-  let root_id: String = sqlx::query_scalar("SELECT id FROM admins WHERE is_root = 1")
+  let root_id: String = sqlx::query_scalar("SELECT id FROM users WHERE is_root = 1")
     .fetch_one(state.db.pool())
     .await
     .unwrap();
@@ -319,6 +318,21 @@ async fn accounts_keep_their_role_row_and_starting_grant_in_step() {
   assert_eq!(
     account(id.clone()).await,
     ((0, Some("rol_member".into()), Some(root_id)), vec![])
+  );
+  // Architecture audit B7: the role changes added and removed a grant, and
+  // each shows in the audit log like any other grant change.
+  let grant_events: Vec<(String, String)> = sqlx::query_as(
+    "SELECT action, json_extract(metadata, '$.principalId') FROM audit_events WHERE action LIKE 'grant.%' ORDER BY seq",
+  )
+  .fetch_all(state.db.pool())
+  .await
+  .unwrap();
+  assert_eq!(
+    grant_events,
+    [
+      ("grant.set".into(), id.clone()),
+      ("grant.removed".into(), id.clone())
+    ]
   );
 
   let (status, _, _) = call(

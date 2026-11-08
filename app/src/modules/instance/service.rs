@@ -2,6 +2,7 @@ use super::{
   model::{CheckStatus, InstanceStatus},
   repository,
 };
+use crate::utils::time::Stamp;
 use crate::{
   constants::errors::RATE_LIMITED,
   extractors::{
@@ -92,24 +93,24 @@ async fn build_status(
       .inspect_err(|error| tracing::warn!(%error, sql, "status count failed"))
       .ok()
   }
-  let now = chrono::Utc::now().to_rfc3339();
+  let now = chrono::Utc::now().stamp();
   let projects = count(pool, "SELECT COUNT(*) FROM projects", None).await;
   let environments = count(pool, "SELECT COUNT(*) FROM environments", None).await;
   let secrets = count(pool, "SELECT COUNT(*) FROM secrets", None).await;
-  let human_users = count(pool, "SELECT COUNT(*) FROM admins a LEFT JOIN roles r ON r.id = a.role_id WHERE COALESCE(r.sign_in, 'interactive') = 'interactive'", None).await;
+  let human_users = count(pool, "SELECT COUNT(*) FROM users a LEFT JOIN roles r ON r.id = a.role_id WHERE COALESCE(r.sign_in, 'interactive') = 'interactive'", None).await;
   let ai_agents = count(
     pool,
-    "SELECT COUNT(*) FROM admins a JOIN roles r ON r.id = a.role_id WHERE r.sign_in = 'token_only'",
+    "SELECT COUNT(*) FROM users a JOIN roles r ON r.id = a.role_id WHERE r.sign_in = 'token_only'",
     None,
   )
   .await;
   let active_runner_tokens = count(
     pool,
-    "SELECT COUNT(*) FROM runner_tokens WHERE revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)",
+    "SELECT COUNT(*) FROM runner_tokens WHERE revoked_at IS NULL AND (expires_at IS NULL OR expires_at > $1)",
     Some(&now),
   )
   .await;
-  let active_agent_tokens = count(pool, "SELECT COUNT(*) FROM personal_tokens t JOIN admins a ON a.id = t.user_id JOIN roles r ON r.id = a.role_id WHERE r.sign_in = 'token_only' AND t.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at > ?)", Some(&now)).await;
+  let active_agent_tokens = count(pool, "SELECT COUNT(*) FROM personal_tokens t JOIN users a ON a.id = t.user_id JOIN roles r ON r.id = a.role_id WHERE r.sign_in = 'token_only' AND t.revoked_at IS NULL AND t.expires_at > $1", Some(&now)).await;
   let backups = std::fs::read_dir(state.config.data_dir.join("backups"))
     .map(|entries| {
       entries
@@ -147,7 +148,7 @@ async fn build_status(
             version: last.latest,
             update_available: last.update_available,
             url: last.release_url,
-            checked_at: last.checked_at.to_rfc3339(),
+            checked_at: last.checked_at.stamp(),
           });
       let activity = super::checks::activity(state, &viewer)
         .await
@@ -234,16 +235,25 @@ pub async fn preview(
     })
     .unwrap_or(0);
   Ok(super::model::FactoryResetPreview {
-    users: count(state.db.pool(), "admins").await?,
+    users: count(state.db.pool(), "users").await?,
     projects: count(state.db.pool(), "projects").await?,
     environments: count(state.db.pool(), "environments").await?,
     secrets: count(state.db.pool(), "secrets").await?,
     runner_tokens: count(state.db.pool(), "runner_tokens").await?,
     backups,
-    ai_agents: sqlx::query_scalar("SELECT COUNT(*) FROM admins WHERE role_id = 'rol_ai_agent'")
-      .fetch_one(state.db.pool())
-      .await?,
-    agent_tokens: count(state.db.pool(), "personal_tokens").await?,
+    // The same counts the Status page shows: every token-only account, and
+    // the live tokens those accounts hold.
+    ai_agents: sqlx::query_scalar(
+      "SELECT COUNT(*) FROM users a JOIN roles r ON r.id = a.role_id WHERE r.sign_in = 'token_only'",
+    )
+    .fetch_one(state.db.pool())
+    .await?,
+    agent_tokens: sqlx::query_scalar(
+      "SELECT COUNT(*) FROM personal_tokens t JOIN users a ON a.id = t.user_id JOIN roles r ON r.id = a.role_id WHERE r.sign_in = 'token_only' AND t.revoked_at IS NULL AND t.expires_at > $1",
+    )
+    .bind(chrono::Utc::now().stamp())
+    .fetch_one(state.db.pool())
+    .await?,
   })
 }
 
@@ -259,31 +269,32 @@ pub async fn factory_reset(
   // The root password verification here shares the reauthentication
   // limiter budget for this account.
   let limit_key = format!("password_verify:{root_id}");
-  if !state.rate_limiter.check(&limit_key).await {
+  let Some(attempt) = state.rate_limiter.reserve(&limit_key).await else {
     return Err(HttpError::new(
       axum::http::StatusCode::TOO_MANY_REQUESTS,
       RATE_LIMITED,
       "Too many attempts. Please try again later.",
     ));
-  }
+  };
   if request.confirmation != "FACTORY RESET" || !request.acknowledged {
     return Err(HttpError::bad_request(
       "RESET_CONFIRMATION_REQUIRED",
       "Type FACTORY RESET and acknowledge the danger zone to continue.",
     ));
   }
-  let hash: String = sqlx::query_scalar("SELECT password_hash FROM admins WHERE id=?")
-    .bind(root_id)
-    .fetch_one(state.db.pool())
-    .await?;
+  let hash: String =
+    sqlx::query_scalar("SELECT COALESCE(password_hash, '') FROM users WHERE id = $1")
+      .bind(root_id)
+      .fetch_one(state.db.pool())
+      .await?;
   if !crate::modules::common::verify_password_async(request.current_password, hash).await? {
-    state.rate_limiter.failure(&limit_key).await;
+    attempt.fail();
     return Err(HttpError::unauthorized(
       "AUTHENTICATION_INVALID",
       "The root password is incorrect.",
     ));
   }
-  state.rate_limiter.clear(&limit_key).await;
+  attempt.succeed();
   if state
     .maintenance
     .swap(true, std::sync::atomic::Ordering::SeqCst)
@@ -296,35 +307,8 @@ pub async fn factory_reset(
   let marker = state.config.data_dir.join(".factory-reset.pending");
   std::fs::write(&marker, b"reset in progress").map_err(|_| HttpError::internal())?;
   let result = async {
-    let mut tx = state.db.pool().begin().await?;
-    for table in [
-      "audit_events",
-      "audit_chain_anchor",
-      "audit_chain_genesis",
-      "runner_tokens",
-      "personal_tokens",
-      "grants",
-      "group_members",
-      "groups",
-      "secrets",
-      "environment_env_layout",
-      "environments",
-      "projects",
-      "cli_device_requests",
-      "sso_flows",
-      "admin_identities",
-      "sso_providers",
-      "sessions",
-      "admins",
-    ] {
-      sqlx::query(&format!("DELETE FROM {table}"))
-        .execute(&mut *tx)
-        .await?;
-    }
-    // Built-in roles come from migrations and stay; custom roles go.
-    sqlx::query("DELETE FROM roles WHERE builtin = 0")
-      .execute(&mut *tx)
-      .await?;
+    let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
+    crate::services::instance_tables::wipe(&mut tx).await?;
     tx.commit().await?;
     // Best-effort scrub: deleted secret ciphertext must not linger in the
     // database file or WAL after a reset.

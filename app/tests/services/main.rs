@@ -7,3 +7,6 @@ mod db;
 mod migrations;
 mod passcodes;
 mod token;
+mod v020_access;
+mod v020_events;
+mod v020_schema;

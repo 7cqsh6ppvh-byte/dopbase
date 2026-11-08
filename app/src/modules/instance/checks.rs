@@ -3,6 +3,7 @@
 //! Every check runs on its own. One that errors comes back as a warning
 //! named after it, so a broken query never hides the other results.
 
+use crate::utils::time::Stamp;
 use std::time::Instant;
 
 use anyhow::Result;
@@ -27,11 +28,7 @@ const TOKEN_WARNING_DAYS: i64 = 7;
 /// A ping slower than this is reported.
 const SLOW_PING_MS: f64 = 500.0;
 
-/// Audit actions that change a stored secret value.
-const SECRET_CHANGES: &str = "'secret.created','secret.updated','secret.deleted','secret.imported','secret.rolled_back','secret.copied','secret.bulk_copied'";
-/// Audit actions that hand a secret value to someone.
-const SECRET_READS: &str =
-  "'secret.runtime_accessed','secret.revealed','secret.version_revealed','secret.exported'";
+use crate::services::events::Action;
 
 /// What the viewer may see beyond the check results themselves.
 pub struct Viewer {
@@ -126,7 +123,7 @@ fn check(
     detail: detail.into(),
     value: None,
     fix_path: None,
-    last_run_at: now.to_rfc3339(),
+    last_run_at: now.stamp(),
   }
 }
 
@@ -366,7 +363,7 @@ fn audit_chain(audit: &AuditCheck) -> (Check, AuditLogHealth) {
     status: result.status,
     events: audit.outcome.as_ref().ok().map(|outcome| outcome.records),
     intact: audit.outcome.as_ref().ok().map(|outcome| outcome.intact),
-    checked_at: Some(audit.checked_at.to_rfc3339()),
+    checked_at: Some(audit.checked_at.stamp()),
   };
   (result, health)
 }
@@ -427,10 +424,13 @@ async fn backup_age(
       .fix("/backups")
     });
   };
+  // The event catalog says which actions change stored values, so a new
+  // one (or `project.initialized`, which writes values) can't be missed.
   let changes: i64 = sqlx::query_scalar(&format!(
-    "SELECT COUNT(*) FROM audit_events WHERE action IN ({SECRET_CHANGES}) AND created_at > ?"
+    "SELECT COUNT(*) FROM audit_events WHERE action IN ({}) AND created_at > $1",
+    Action::sql_list(Action::changes_secret_values)
   ))
-  .bind(newest.created_at.to_rfc3339())
+  .bind(newest.created_at.stamp())
   .fetch_one(pool)
   .await?;
   let days = (now - newest.created_at).num_days();
@@ -482,7 +482,7 @@ async fn backup_offsite(
   now: DateTime<Utc>,
 ) -> Result<Check> {
   let copied: Option<String> = sqlx::query_scalar(
-    "SELECT MAX(created_at) FROM audit_events WHERE action IN ('backup.downloaded','backup.uploaded') AND resource_id = ?",
+    "SELECT MAX(created_at) FROM audit_events WHERE action IN ('backup.downloaded','backup.uploaded') AND resource_id = $1",
   )
   .bind(&newest.key)
   .fetch_one(pool)
@@ -526,17 +526,17 @@ async fn tokens_expiring(
   let expiring: Vec<(String, String, String, Option<String>)> = sqlx::query_as(
     "SELECT t.name || ' · ' || e.name, t.expires_at, 'runner', '/projects/p/' || e.project_id || '/e/' || e.id || '/tokens'
        FROM runner_tokens t JOIN environments e ON e.id = t.environment_id
-      WHERE t.revoked_at IS NULL AND t.expires_at > ? AND t.expires_at <= ?
+      WHERE t.revoked_at IS NULL AND t.expires_at > $1 AND t.expires_at <= $2
      UNION ALL
      SELECT t.name || ' · ' || a.email, t.expires_at, 'personal', NULL
-       FROM personal_tokens t JOIN admins a ON a.id = t.user_id
-      WHERE t.revoked_at IS NULL AND t.expires_at > ? AND t.expires_at <= ?
+       FROM personal_tokens t JOIN users a ON a.id = t.user_id
+      WHERE t.revoked_at IS NULL AND t.expires_at > $3 AND t.expires_at <= $4
      ORDER BY 2",
   )
-  .bind(now.to_rfc3339())
-  .bind(horizon.to_rfc3339())
-  .bind(now.to_rfc3339())
-  .bind(horizon.to_rfc3339())
+  .bind(now.stamp())
+  .bind(horizon.stamp())
+  .bind(now.stamp())
+  .bind(horizon.stamp())
   .fetch_all(pool)
   .await?;
   if let Some((_, first_expiry, _, _)) = expiring.first() {
@@ -583,12 +583,12 @@ async fn tokens_expiring(
   }
   let next: Option<String> = sqlx::query_scalar(
     "SELECT MIN(expires_at) FROM (
-       SELECT expires_at FROM runner_tokens WHERE revoked_at IS NULL AND expires_at > ?
+       SELECT expires_at FROM runner_tokens WHERE revoked_at IS NULL AND expires_at > $1
        UNION ALL
-       SELECT expires_at FROM personal_tokens WHERE revoked_at IS NULL AND expires_at > ?)",
+       SELECT expires_at FROM personal_tokens WHERE revoked_at IS NULL AND expires_at > $2)",
   )
-  .bind(now.to_rfc3339())
-  .bind(now.to_rfc3339())
+  .bind(now.stamp())
+  .bind(now.stamp())
   .fetch_one(pool)
   .await?;
   let value = match next.and_then(|at| DateTime::parse_from_rfc3339(&at).ok()) {
@@ -844,12 +844,12 @@ pub async fn activity(
   let hourly = |actions: &str| {
     format!(
       "SELECT substr(created_at, 1, 13), COUNT(*) FROM audit_events
-        WHERE action IN ({actions}) AND created_at >= ? GROUP BY 1"
+        WHERE action IN ({actions}) AND created_at >= $1 GROUP BY 1"
     )
   };
   let reads = bucket(
-    sqlx::query_as(&hourly(SECRET_READS))
-      .bind(start.to_rfc3339())
+    sqlx::query_as(&hourly(&Action::sql_list(Action::hands_out_secret_values)))
+      .bind(start.stamp())
       .fetch_all(pool)
       .await?,
   );
@@ -860,11 +860,12 @@ pub async fn activity(
                  WHEN r.sign_in = 'token_only' THEN 'agent'
                  ELSE 'person' END,
             COUNT(DISTINCT e.actor_id) FROM audit_events e
-       LEFT JOIN admins a ON a.id = e.actor_id
+       LEFT JOIN users a ON a.id = e.actor_id
        LEFT JOIN roles r ON r.id = a.role_id
-      WHERE e.action IN ({SECRET_READS}) AND e.created_at >= ? GROUP BY 1"
+      WHERE e.action IN ({}) AND e.created_at >= $1 GROUP BY 1",
+    Action::sql_list(Action::hands_out_secret_values)
   ))
-  .bind(start.to_rfc3339())
+  .bind(start.stamp())
   .fetch_all(pool)
   .await?;
   let readers_of = |kind: &str| {
@@ -874,26 +875,28 @@ pub async fn activity(
       .map_or(0, |(_, count)| *count)
   };
   let failures = bucket(
-    sqlx::query_as(&hourly("'login.failed'"))
-      .bind(start.to_rfc3339())
-      .fetch_all(pool)
-      .await?,
+    sqlx::query_as(&hourly(&Action::sql_list(|action| {
+      action == Action::LoginFailed
+    })))
+    .bind(start.stamp())
+    .fetch_all(pool)
+    .await?,
   );
   let (accounts, addresses) = if viewer.sign_in_details {
     let accounts: Vec<String> = sqlx::query_scalar(
       "SELECT DISTINCT actor_label FROM audit_events
-        WHERE action = 'login.failed' AND created_at >= ? AND actor_label IS NOT NULL
+        WHERE action = 'login.failed' AND created_at >= $1 AND actor_label IS NOT NULL
         ORDER BY 1 LIMIT 10",
     )
-    .bind(start.to_rfc3339())
+    .bind(start.stamp())
     .fetch_all(pool)
     .await?;
     let addresses: Vec<String> = sqlx::query_scalar(
       "SELECT DISTINCT ip_address FROM audit_events
-        WHERE action = 'login.failed' AND created_at >= ? AND ip_address IS NOT NULL
+        WHERE action = 'login.failed' AND created_at >= $1 AND ip_address IS NOT NULL
         ORDER BY 1 LIMIT 10",
     )
-    .bind(start.to_rfc3339())
+    .bind(start.stamp())
     .fetch_all(pool)
     .await?;
     (Some(accounts), Some(addresses))
@@ -902,11 +905,10 @@ pub async fn activity(
   };
   let sessions: Vec<(String, i64)> = sqlx::query_as(
     "SELECT kind, COUNT(*) FROM sessions
-      WHERE revoked_at IS NULL AND idle_expires_at > ? AND absolute_expires_at > ?
+      WHERE revoked_at IS NULL AND idle_expires_at > $1
       GROUP BY kind",
   )
-  .bind(now.to_rfc3339())
-  .bind(now.to_rfc3339())
+  .bind(now.stamp())
   .fetch_all(pool)
   .await?;
   let sessions_of = |kind: &str| {
@@ -917,7 +919,7 @@ pub async fn activity(
   };
   let refused = state.rate_limiter.refusals_by_hour();
   Ok(Activity {
-    hours: hours.iter().map(DateTime::to_rfc3339).collect(),
+    hours: hours.iter().map(Stamp::stamp).collect(),
     secret_reads: SecretReads {
       total: reads.iter().sum(),
       hourly: reads,

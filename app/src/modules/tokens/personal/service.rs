@@ -2,6 +2,7 @@ use super::{
   model::*,
   repository::{self, Holder, NewToken},
 };
+use crate::utils::time::Stamp;
 use crate::{
   constants::tokens::{PERSONAL_TOKEN_ID_PREFIX, PERSONAL_TOKEN_PREFIX},
   extractors::{
@@ -22,13 +23,7 @@ use chrono::{Duration, Utc};
 use std::collections::BTreeMap;
 
 /// Who the caller is to the account whose tokens they touch.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Relation {
-  Myself,
-  /// The caller answers for this AI agent account.
-  Owner,
-  Other,
-}
+use crate::modules::users::authority::Relation;
 
 struct Target<'a> {
   id: String,
@@ -221,7 +216,7 @@ fn expiry(
       &format!("This account's tokens last at most {max_days} days."),
     ));
   }
-  Ok((Utc::now() + duration).to_rfc3339())
+  Ok((Utc::now() + duration).stamp())
 }
 
 pub async fn create(
@@ -303,8 +298,8 @@ pub async fn create(
   let expires_at = expiry(&target.holder, request.expires_in.as_deref())?;
   let token_id = token::public_id(PERSONAL_TOKEN_ID_PREFIX);
   let raw = token::generate(PERSONAL_TOKEN_PREFIX).map_err(|_| HttpError::internal())?;
-  let now = Utc::now().to_rfc3339();
-  let mut tx = state.db.pool().begin().await?;
+  let now = Utc::now().stamp();
+  let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
   let inserted = repository::insert(
     &mut tx,
     NewToken {
@@ -335,7 +330,7 @@ pub async fn create(
     identity.audit_actor_type(),
     Some(target.actor_id),
     Some(target.actor_email),
-    "personal_token.created",
+    crate::services::events::Action::PersonalTokenCreated,
     (scope_type == ScopeType::Project).then_some(scope_id.as_str()),
     (scope_type == ScopeType::Environment).then_some(scope_id.as_str()),
     Some("personal_token"),
@@ -360,7 +355,7 @@ pub async fn create(
         identity.audit_actor_type(),
         Some(target.actor_id),
         Some(target.actor_email),
-        "personal_token.revoked",
+        crate::services::events::Action::PersonalTokenRevoked,
         None,
         None,
         Some("personal_token"),
@@ -406,8 +401,8 @@ pub async fn revoke(
       users::service::require_within(state, identity, &target.id).await?;
     }
   }
-  let now = Utc::now().to_rfc3339();
-  let mut tx = state.db.pool().begin_with("BEGIN IMMEDIATE").await?;
+  let now = Utc::now().stamp();
+  let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
   let token = repository::find(&mut tx, &target.id, token_id)
     .await?
     .ok_or_else(|| HttpError::not_found("TOKEN_NOT_FOUND", "The token was not found."))?;
@@ -422,7 +417,7 @@ pub async fn revoke(
     identity.audit_actor_type(),
     Some(target.actor_id),
     Some(target.actor_email),
-    "personal_token.revoked",
+    crate::services::events::Action::PersonalTokenRevoked,
     None,
     None,
     Some("personal_token"),

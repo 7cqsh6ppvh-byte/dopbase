@@ -256,7 +256,7 @@ async fn people_added_at_the_same_time_never_pass_the_limit() {
     }
   }
   assert_eq!(added, 1);
-  let people: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM admins WHERE is_root = 0")
+  let people: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE is_root = 0")
     .fetch_one(state.db.pool())
     .await
     .unwrap();

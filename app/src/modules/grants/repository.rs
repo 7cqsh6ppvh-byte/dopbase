@@ -2,42 +2,61 @@ use super::model::{GrantResponse, GroupRef, PrincipalType, ScopeType};
 use crate::services::authx::Level;
 use sqlx::{SqliteConnection, SqlitePool};
 
-const SELECT: &str = "SELECT g.id, g.principal_type, g.principal_id, \
-  COALESCE(CASE g.principal_type WHEN 'user' THEN (SELECT email FROM admins WHERE id = g.principal_id) ELSE (SELECT name FROM groups WHERE id = g.principal_id) END, '') AS principal_label, \
-  (g.principal_type = 'user' AND EXISTS (SELECT 1 FROM admins a JOIN roles r ON r.id = a.role_id WHERE a.id = g.principal_id AND r.sign_in = 'token_only')) AS principal_agent, \
-  g.scope_type, g.scope_id, \
-  COALESCE(CASE g.scope_type WHEN 'all' THEN '' WHEN 'project' THEN (SELECT name FROM projects WHERE id = g.scope_id) ELSE (SELECT p.name || '/' || e.name FROM environments e JOIN projects p ON p.id = e.project_id WHERE e.id = g.scope_id) END, '') AS scope_label, \
-  COALESCE(CASE g.scope_type WHEN 'all' THEN '' WHEN 'project' THEN g.scope_id ELSE (SELECT project_id FROM environments WHERE id = g.scope_id) END, '') AS project_id, \
-  g.level, g.granted_by, g.created_at FROM grants g";
+/// Every grant with its labels. Each principal and scope is a foreign key,
+/// so the labels are plain joins: `p.name || '/' || NULL` is NULL, so the
+/// scope label falls back to the project name, then to empty for all
+/// projects.
+const SELECT: &str = "SELECT g.id, g.user_id, g.group_id, g.scope, g.project_id, g.environment_id, g.level, \
+  COALESCE(u.email, gr.name, '') AS principal_label, \
+  COALESCE(r.sign_in = 'token_only', FALSE) AS principal_agent, \
+  COALESCE(p.name || '/' || e.name, p.name, '') AS scope_label, \
+  g.granted_by, g.created_at \
+  FROM grants g \
+  LEFT JOIN users u ON u.id = g.user_id \
+  LEFT JOIN roles r ON r.id = u.role_id \
+  LEFT JOIN groups gr ON gr.id = g.group_id \
+  LEFT JOIN projects p ON p.id = g.project_id \
+  LEFT JOIN environments e ON e.id = g.environment_id";
 
 #[derive(sqlx::FromRow)]
 struct GrantRow {
   id: String,
-  principal_type: String,
-  principal_id: String,
+  user_id: Option<String>,
+  group_id: Option<String>,
+  scope: String,
+  project_id: Option<String>,
+  environment_id: Option<String>,
+  level: String,
   principal_label: String,
   principal_agent: bool,
-  scope_type: String,
-  scope_id: String,
   scope_label: String,
-  project_id: String,
-  level: String,
   granted_by: Option<String>,
   created_at: String,
 }
 
 impl GrantRow {
   fn response(self) -> Option<GrantResponse> {
+    let (principal_type, principal_id) = match (self.user_id, self.group_id) {
+      (Some(user_id), None) => (PrincipalType::User, user_id),
+      (None, Some(group_id)) => (PrincipalType::Group, group_id),
+      _ => return None,
+    };
+    let scope_type = ScopeType::parse(&self.scope)?;
+    let scope_id = self
+      .environment_id
+      .clone()
+      .or_else(|| self.project_id.clone())
+      .unwrap_or_default();
     Some(GrantResponse {
       id: self.id,
-      principal_type: PrincipalType::parse(&self.principal_type)?,
-      principal_id: self.principal_id,
+      principal_type,
+      principal_id,
       principal_label: self.principal_label,
       principal_agent: self.principal_agent,
-      scope_type: ScopeType::parse(&self.scope_type)?,
-      scope_id: self.scope_id,
+      scope_type,
+      scope_id,
       scope_label: self.scope_label,
-      project_id: self.project_id,
+      project_id: self.project_id.unwrap_or_default(),
       level: Level::parse(&self.level)?,
       granted_by: self.granted_by,
       created_at: self.created_at,
@@ -54,7 +73,7 @@ pub async fn find(
   conn: &mut SqliteConnection,
   id: &str,
 ) -> Result<Option<GrantResponse>, sqlx::Error> {
-  let row: Option<GrantRow> = sqlx::query_as(&format!("{SELECT} WHERE g.id = ?"))
+  let row: Option<GrantRow> = sqlx::query_as(&format!("{SELECT} WHERE g.id = $1"))
     .bind(id)
     .fetch_optional(conn)
     .await?;
@@ -67,7 +86,7 @@ pub async fn for_project(
   project_id: &str,
 ) -> Result<Vec<GrantResponse>, sqlx::Error> {
   let rows = sqlx::query_as(&format!(
-    "{SELECT} WHERE (g.scope_type = 'project' AND g.scope_id = ?1) OR (g.scope_type = 'environment' AND g.scope_id IN (SELECT id FROM environments WHERE project_id = ?1)) ORDER BY g.scope_type DESC, scope_label, principal_label"
+    "{SELECT} WHERE g.project_id = $1 ORDER BY g.scope DESC, scope_label, principal_label"
   ))
   .bind(project_id)
   .fetch_all(pool)
@@ -81,7 +100,7 @@ pub async fn for_user(
   user_id: &str,
 ) -> Result<Vec<GrantResponse>, sqlx::Error> {
   let rows = sqlx::query_as(&format!(
-    "{SELECT} WHERE (g.principal_type = 'user' AND g.principal_id = ?1) OR (g.principal_type = 'group' AND g.principal_id IN (SELECT group_id FROM group_members WHERE user_id = ?1)) ORDER BY scope_label, g.principal_type DESC"
+    "{SELECT} WHERE g.user_id = $1 OR g.group_id IN (SELECT group_id FROM group_members WHERE user_id = $1) ORDER BY scope_label, g.group_id IS NOT NULL"
   ))
   .bind(user_id)
   .fetch_all(pool)
@@ -94,7 +113,7 @@ pub async fn for_group(
   group_id: &str,
 ) -> Result<Vec<GrantResponse>, sqlx::Error> {
   let rows = sqlx::query_as(&format!(
-    "{SELECT} WHERE g.principal_type = 'group' AND g.principal_id = ? ORDER BY scope_label"
+    "{SELECT} WHERE g.group_id = $1 ORDER BY scope_label"
   ))
   .bind(group_id)
   .fetch_all(conn)
@@ -105,7 +124,7 @@ pub async fn for_group(
 /// The grants of every group, each group's by scope.
 pub async fn for_groups(pool: &SqlitePool) -> Result<Vec<GrantResponse>, sqlx::Error> {
   let rows = sqlx::query_as(&format!(
-    "{SELECT} WHERE g.principal_type = 'group' ORDER BY scope_label"
+    "{SELECT} WHERE g.group_id IS NOT NULL ORDER BY scope_label"
   ))
   .fetch_all(pool)
   .await?;
@@ -116,10 +135,82 @@ pub async fn groups_of(
   pool: &SqlitePool,
   user_id: &str,
 ) -> Result<Vec<GroupRef>, sqlx::Error> {
-  sqlx::query_as("SELECT g.id, g.name FROM groups g JOIN group_members m ON m.group_id = g.id WHERE m.user_id = ? ORDER BY g.name")
+  sqlx::query_as("SELECT g.id, g.name FROM groups g JOIN group_members m ON m.group_id = g.id WHERE m.user_id = $1 ORDER BY g.name")
     .bind(user_id)
     .fetch_all(pool)
     .await
+}
+
+/// The principal and scope columns a grant is stored under. An
+/// environment grant also stores its project, looked up from the
+/// environment, so the composite key keeps it inside that project.
+struct Key<'a> {
+  user_id: Option<&'a str>,
+  group_id: Option<&'a str>,
+  scope: &'static str,
+  project_id: Option<&'a str>,
+  environment_id: Option<&'a str>,
+}
+
+impl<'a> Key<'a> {
+  fn new(
+    principal_type: PrincipalType,
+    principal_id: &'a str,
+    scope_type: ScopeType,
+    scope_id: &'a str,
+  ) -> Self {
+    let (user_id, group_id) = match principal_type {
+      PrincipalType::User => (Some(principal_id), None),
+      PrincipalType::Group => (None, Some(principal_id)),
+    };
+    let (project_id, environment_id) = match scope_type {
+      // Grants never take the audit scope; the schema refuses it.
+      ScopeType::All | ScopeType::Audit => (None, None),
+      ScopeType::Project => (Some(scope_id), None),
+      ScopeType::Environment => (None, Some(scope_id)),
+    };
+    Self {
+      user_id,
+      group_id,
+      scope: scope_type.as_str(),
+      project_id,
+      environment_id,
+    }
+  }
+
+  /// The unique index an upsert on this key conflicts with. There is one
+  /// per principal kind and scope, so Rust picks it.
+  fn conflict_target(&self) -> &'static str {
+    match (self.user_id.is_some(), self.scope) {
+      (true, "all") => "(user_id) WHERE scope = 'all'",
+      (false, "all") => "(group_id) WHERE scope = 'all'",
+      (true, "project") => "(user_id, project_id) WHERE scope = 'project'",
+      (false, "project") => "(group_id, project_id) WHERE scope = 'project'",
+      (true, _) => "(user_id, environment_id)",
+      (false, _) => "(group_id, environment_id)",
+    }
+  }
+
+  /// The WHERE clause that finds this key's grant, binding `$1` to the
+  /// principal and `$2` to the scope's id.
+  fn filter(&self) -> &'static str {
+    match (self.user_id.is_some(), self.scope) {
+      (true, "all") => "user_id = $1 AND scope = 'all' AND $2 = ''",
+      (false, "all") => "group_id = $1 AND scope = 'all' AND $2 = ''",
+      (true, "project") => "user_id = $1 AND scope = 'project' AND project_id = $2",
+      (false, "project") => "group_id = $1 AND scope = 'project' AND project_id = $2",
+      (true, _) => "user_id = $1 AND environment_id = $2",
+      (false, _) => "group_id = $1 AND environment_id = $2",
+    }
+  }
+
+  fn principal(&self) -> &'a str {
+    self.user_id.or(self.group_id).unwrap_or_default()
+  }
+
+  fn scope_id(&self) -> &'a str {
+    self.environment_id.or(self.project_id).unwrap_or_default()
+  }
 }
 
 /// The level a principal already holds on a scope.
@@ -130,11 +221,10 @@ pub async fn existing_level(
   scope_type: ScopeType,
   scope_id: &str,
 ) -> Result<Option<String>, sqlx::Error> {
-  sqlx::query_scalar("SELECT level FROM grants WHERE principal_type = ? AND principal_id = ? AND scope_type = ? AND scope_id = ?")
-    .bind(principal_type.as_str())
-    .bind(principal_id)
-    .bind(scope_type.as_str())
-    .bind(scope_id)
+  let key = Key::new(principal_type, principal_id, scope_type, scope_id);
+  sqlx::query_scalar(&format!("SELECT level FROM grants WHERE {}", key.filter()))
+    .bind(key.principal())
+    .bind(key.scope_id())
     .fetch_optional(conn)
     .await
 }
@@ -151,21 +241,30 @@ pub struct NewGrant<'a> {
 }
 
 /// Creates the grant, or changes the level of the one already on that
-/// scope. Returns the grant's id.
+/// scope, keeping its id and creation time. Returns the grant's id.
 pub async fn upsert(
   conn: &mut SqliteConnection,
   grant: NewGrant<'_>,
 ) -> Result<String, sqlx::Error> {
-  sqlx::query_scalar(
-    "INSERT INTO grants(id,principal_type,principal_id,scope_type,scope_id,level,granted_by,created_at) VALUES(?,?,?,?,?,?,?,?) \
-     ON CONFLICT(principal_type,principal_id,scope_type,scope_id) DO UPDATE SET level=excluded.level, granted_by=excluded.granted_by, created_at=excluded.created_at \
+  let key = Key::new(
+    grant.principal_type,
+    grant.principal_id,
+    grant.scope_type,
+    grant.scope_id,
+  );
+  sqlx::query_scalar(&format!(
+    "INSERT INTO grants(id, user_id, group_id, scope, project_id, environment_id, level, granted_by, created_at, updated_at) \
+     VALUES($1, $2, $3, $4, COALESCE($5, (SELECT project_id FROM environments WHERE id = $6)), $6, $7, $8, $9, $9) \
+     ON CONFLICT {} DO UPDATE SET level = excluded.level, granted_by = excluded.granted_by, updated_at = excluded.updated_at \
      RETURNING id",
-  )
+    key.conflict_target()
+  ))
   .bind(grant.id)
-  .bind(grant.principal_type.as_str())
-  .bind(grant.principal_id)
-  .bind(grant.scope_type.as_str())
-  .bind(grant.scope_id)
+  .bind(key.user_id)
+  .bind(key.group_id)
+  .bind(key.scope)
+  .bind(key.project_id)
+  .bind(key.environment_id)
   .bind(grant.level.as_str())
   .bind(grant.granted_by)
   .bind(grant.now)
@@ -178,7 +277,7 @@ pub async fn delete(
   id: &str,
 ) -> Result<bool, sqlx::Error> {
   Ok(
-    sqlx::query("DELETE FROM grants WHERE id = ?")
+    sqlx::query("DELETE FROM grants WHERE id = $1")
       .bind(id)
       .execute(conn)
       .await?
@@ -187,22 +286,11 @@ pub async fn delete(
   )
 }
 
-/// The email, root flag, and role of an account.
-pub async fn account(
-  conn: &mut SqliteConnection,
-  id: &str,
-) -> Result<Option<(String, bool, Option<String>)>, sqlx::Error> {
-  sqlx::query_as("SELECT email, is_root = 1, role_id FROM admins WHERE id = ?")
-    .bind(id)
-    .fetch_optional(conn)
-    .await
-}
-
 pub async fn group_name(
   conn: &mut SqliteConnection,
   id: &str,
 ) -> Result<Option<String>, sqlx::Error> {
-  sqlx::query_scalar("SELECT name FROM groups WHERE id = ?")
+  sqlx::query_scalar("SELECT name FROM groups WHERE id = $1")
     .bind(id)
     .fetch_optional(conn)
     .await

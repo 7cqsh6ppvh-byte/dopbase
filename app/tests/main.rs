@@ -1247,6 +1247,45 @@ async fn password_reverification_is_rate_limited() {
   state.db.close().await;
 }
 
+// Security audit v1 H2: wrong logins sent in parallel each used to pass the
+// limiter's check before any failure was recorded. Only answers of 401 run
+// a password check, so at most five may come back as 401.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn parallel_wrong_logins_check_at_most_five_passwords() {
+  let (_directory, state, router) = test_app().await;
+  bootstrap_admin(&state, &router).await;
+  let barrier = std::sync::Arc::new(Barrier::new(20));
+  let mut tasks = Vec::new();
+  for _ in 0..20 {
+    let router = router.clone();
+    let barrier = barrier.clone();
+    tasks.push(tokio::spawn(async move {
+      barrier.wait().await;
+      call(
+        &router,
+        "POST",
+        "/api/v1/auth/login",
+        None,
+        Some(
+          json!({"email":"admin@dopbase.com","password":"wrong-password-1","sessionKind":"cli"}),
+        ),
+      )
+      .await
+      .0
+    }));
+  }
+  let mut checked = 0;
+  for task in tasks {
+    match task.await.unwrap() {
+      401 => checked += 1,
+      429 => {}
+      other => panic!("unexpected status {other}"),
+    }
+  }
+  assert!(checked <= 5, "{checked} password checks ran");
+  state.db.close().await;
+}
+
 #[tokio::test]
 async fn wrong_logins_count_down_the_same_way_for_unknown_emails() {
   let (_directory, state, router) = test_app().await;
@@ -1323,7 +1362,7 @@ async fn security_headers_are_applied_to_every_response() {
 }
 
 #[tokio::test]
-async fn runner_expiry_is_enforced_and_existing_default_stays_unlimited() {
+async fn runner_tokens_expire_in_90_days_by_default_and_within_a_year() {
   let (_directory, state, router, admin, environment_id) = admin_environment().await;
   let path = format!("/api/v1/environments/{environment_id}/tokens");
   let (status, created, _) = call(
@@ -1358,29 +1397,53 @@ async fn runner_expiry_is_enforced_and_existing_default_stays_unlimited() {
     "POST",
     &path,
     Some(&admin),
-    Some(json!({"name":"unlimited","role":"runner"})),
+    Some(json!({"name":"default","role":"runner"})),
   )
   .await;
   assert_eq!(status, 201);
-  assert!(default["data"]["token"]["expiresAt"].is_null());
+  let expires =
+    chrono::DateTime::parse_from_rfc3339(default["data"]["token"]["expiresAt"].as_str().unwrap())
+      .unwrap();
+  let days = (expires.with_timezone(&chrono::Utc) - chrono::Utc::now()).num_hours() / 24;
+  assert_eq!(days, 89, "a default runner token lives 90 days");
   let (status, _, _) = call(
     &router,
     "POST",
     &path,
     Some(&admin),
-    Some(json!({"name":"limit","role":"runner","expiresIn":"1095d"})),
+    Some(json!({"name":"limit","role":"runner","expiresIn":"365d"})),
   )
   .await;
   assert_eq!(status, 201);
-  let (status, _, _) = call(
+  for (name, expires_in) in [("too-long", "366d"), ("forever", "never")] {
+    let (status, body, _) = call(
+      &router,
+      "POST",
+      &path,
+      Some(&admin),
+      Some(json!({"name":name,"role":"runner","expiresIn":expires_in})),
+    )
+    .await;
+    assert_eq!(status, 400, "{expires_in}");
+    assert!(body["error"]["EXPIRY_INVALID"].is_string(), "{expires_in}");
+  }
+
+  // A session that hasn't confirmed recently can't mint one.
+  sqlx::query("UPDATE sessions SET recent_auth_at = $1")
+    .bind((chrono::Utc::now() - chrono::Duration::hours(2)).to_rfc3339())
+    .execute(state.db.pool())
+    .await
+    .unwrap();
+  let (status, body, _) = call(
     &router,
     "POST",
     &path,
     Some(&admin),
-    Some(json!({"name":"too-long","role":"runner","expiresIn":"1096d"})),
+    Some(json!({"name":"stale","role":"runner"})),
   )
   .await;
-  assert_eq!(status, 400);
+  assert_eq!(status, 403);
+  assert!(body["error"]["RECENT_AUTHENTICATION_REQUIRED"].is_string());
   state.db.close().await;
 }
 
@@ -1460,6 +1523,8 @@ mod audit_scope;
 mod auth_cli_device;
 #[path = "modules/auth/launch.rs"]
 mod auth_launch;
+#[path = "modules/bootstrap/setup_token.rs"]
+mod bootstrap_setup_token;
 #[path = "modules/grants/access.rs"]
 mod grants_access;
 #[path = "modules/groups/members.rs"]

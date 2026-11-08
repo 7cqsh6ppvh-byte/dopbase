@@ -666,6 +666,23 @@ async fn agents_manage_hands_agents_over_but_creates_none() {
   )
   .await;
   assert_eq!(status, 403, "{body}");
+  // Naming another owner on create is refused out loud, not dropped, and
+  // nothing is created.
+  let (status, body) = send(
+    &router,
+    "POST",
+    "/api/v1/users",
+    maya.browser(),
+    Some(json!({"email":"gift-bot","role":"ai_agent","ownerId":other.id})),
+  )
+  .await;
+  assert_eq!(status, 400, "{body}");
+  assert!(body["error"]["OWNER_NOT_SETTABLE"].is_string(), "{body}");
+  assert!(
+    !listed(&router, &root)
+      .await
+      .contains(&"gift-bot".to_owned())
+  );
 
   // The lead sees the people who could own an agent, so the console can
   // offer them, but not the ones who couldn't.

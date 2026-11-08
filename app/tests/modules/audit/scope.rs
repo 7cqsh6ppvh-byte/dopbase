@@ -155,3 +155,103 @@ async fn each_reader_sees_the_audit_events_their_role_and_grants_allow() {
   assert!(body["data"].as_array().unwrap().is_empty(), "{body}");
   state.db.close().await;
 }
+
+// Architecture audit B1: a reader with audit.read and a grant on one
+// environment saw every event of the project, a protected environment's
+// included, because the filter stopped at the project.
+#[tokio::test]
+async fn audit_readers_never_see_events_of_environments_they_cannot_reach() {
+  let (_dir, state, router) = test_app().await;
+  let (root, environments) = instance(&state, &router).await;
+  let dev = environments["payments/dev"].clone();
+  let prod = environments["payments/prod"].clone();
+  let (status, body) = send(
+    &router,
+    "PATCH",
+    &format!("/api/v1/environments/{prod}"),
+    root.browser(),
+    Some(json!({"protected":true})),
+  )
+  .await;
+  assert_eq!(status, 200, "{body}");
+  for (id, value) in [(&dev, "dev-value"), (&prod, "prod-value")] {
+    let (status, _) = send(
+      &router,
+      "PUT",
+      &format!("/api/v1/environments/{id}/secrets/API_KEY"),
+      root.cli(),
+      Some(json!({"value":value})),
+    )
+    .await;
+    assert_eq!(status, 200);
+  }
+  let (status, role) = send(
+    &router,
+    "POST",
+    "/api/v1/roles",
+    root.browser(),
+    Some(json!({"name":"Reviewer","capabilities":["audit.read"],"maxLevel":"read"})),
+  )
+  .await;
+  assert_eq!(status, 201, "{role}");
+  let reviewer = with_role(
+    &router,
+    &root,
+    "reviewer@dopbase.com",
+    role["data"]["id"].as_str().unwrap(),
+  )
+  .await;
+  let (status, body) = grant(
+    &router,
+    &root,
+    ("user", &reviewer.id),
+    ("project", Some("payments")),
+    "read",
+  )
+  .await;
+  assert_eq!(status, 200, "{body}");
+
+  // Production is protected, so the project grant stops short of it.
+  let (status, _) = send(
+    &router,
+    "GET",
+    &format!("/api/v1/environments/{prod}"),
+    reviewer.cli(),
+    None,
+  )
+  .await;
+  assert_eq!(status, 404);
+  let (status, body) = send(
+    &router,
+    "GET",
+    "/api/v1/audit-events?limit=200",
+    reviewer.cli(),
+    None,
+  )
+  .await;
+  assert_eq!(status, 200, "{body}");
+  let environments_seen: Vec<&str> = body["data"]["items"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .filter_map(|event| event["environmentId"].as_str())
+    .collect();
+  assert!(
+    environments_seen.contains(&dev.as_str()),
+    "{environments_seen:?}"
+  );
+  assert!(
+    !environments_seen.contains(&prod.as_str()),
+    "events of an unreachable environment leaked: {environments_seen:?}"
+  );
+  // Asking for it by name doesn't help either.
+  let (_, body) = send(
+    &router,
+    "GET",
+    &format!("/api/v1/audit-events?environmentId={prod}"),
+    reviewer.cli(),
+    None,
+  )
+  .await;
+  assert_eq!(body["data"]["items"].as_array().unwrap().len(), 0, "{body}");
+}

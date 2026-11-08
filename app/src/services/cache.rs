@@ -1,9 +1,8 @@
 use std::{
   collections::{HashMap, VecDeque},
-  sync::Arc,
+  sync::{Arc, Mutex},
   time::{Duration, Instant},
 };
-use tokio::sync::Mutex;
 
 const WINDOW: Duration = Duration::from_secs(15 * 60);
 const MAX_FAILURES: u32 = 5;
@@ -26,16 +25,102 @@ pub struct RateLimiter {
 
 struct Entry {
   failures: u32,
+  /// Attempts reserved and not yet settled. They count against the budget
+  /// so that parallel requests can't all pass before any failure lands.
+  pending: u32,
   started: Instant,
+  /// Failures, attempts in flight included, the key allows per window.
+  limit: u32,
 }
 
 impl Entry {
+  fn fresh(limit: u32) -> Self {
+    Self {
+      failures: 0,
+      pending: 0,
+      started: Instant::now(),
+      limit,
+    }
+  }
+
   fn expired(&self) -> bool {
     self.started.elapsed() >= WINDOW
   }
 
   fn locked(&self) -> bool {
-    !self.expired() && self.failures >= MAX_FAILURES
+    !self.expired() && self.failures >= self.limit
+  }
+
+  /// Restarts the window once it has passed. Reservations still in flight
+  /// carry over.
+  fn roll(&mut self) {
+    if self.expired() {
+      self.failures = 0;
+      self.started = Instant::now();
+    }
+  }
+}
+
+/// One attempt held against a key's budget. Settle it with [`fail`] or
+/// [`succeed`]; dropping it unsettled hands the attempt back, so an error
+/// in between costs the caller nothing.
+///
+/// [`fail`]: Reservation::fail
+/// [`succeed`]: Reservation::succeed
+#[must_use = "a reservation is handed back when dropped"]
+pub struct Reservation {
+  limiter: RateLimiter,
+  key: String,
+  limit: u32,
+  settled: bool,
+}
+
+impl Reservation {
+  /// Counts the attempt as a failure.
+  pub fn fail(mut self) {
+    self.settled = true;
+    let mut entries = self.limiter.entries.lock().unwrap();
+    if !entries.contains_key(&self.key) {
+      self.limiter.make_room(&mut entries);
+    }
+    let limit = self.limit;
+    let entry = entries
+      .entry(self.key.clone())
+      .or_insert_with(|| Entry::fresh(limit));
+    entry.pending = entry.pending.saturating_sub(1);
+    entry.roll();
+    entry.failures += 1;
+  }
+
+  /// The attempt worked: forget every failure recorded for the key.
+  pub fn succeed(mut self) {
+    self.settled = true;
+    let mut entries = self.limiter.entries.lock().unwrap();
+    if let Some(entry) = entries.get_mut(&self.key) {
+      entry.pending = entry.pending.saturating_sub(1);
+      entry.failures = 0;
+      if entry.pending == 0 {
+        entries.remove(&self.key);
+      }
+    }
+  }
+
+  /// Hands the attempt back without counting it either way.
+  pub fn release(mut self) {
+    self.settled = true;
+    self.limiter.unreserve(&self.key);
+  }
+
+  pub fn key(&self) -> &str {
+    &self.key
+  }
+}
+
+impl Drop for Reservation {
+  fn drop(&mut self) {
+    if !self.settled {
+      self.limiter.unreserve(&self.key);
+    }
   }
 }
 
@@ -111,7 +196,7 @@ impl RateLimiter {
     }
     let mut candidates: Vec<(u32, Instant, &String)> = entries
       .iter()
-      .filter(|(_, entry)| !entry.locked())
+      .filter(|(_, entry)| !entry.locked() && entry.pending == 0)
       .map(|(key, entry)| (entry.failures, entry.started, key))
       .collect();
     let batch = (self.max_entries / 10).max(1).min(candidates.len());
@@ -129,11 +214,77 @@ impl RateLimiter {
     }
   }
 
+  /// Holds one attempt against `key`'s budget, or `None` when the key is
+  /// locked or the limiter is full. Failures plus attempts in flight never
+  /// pass the limit, so `n` parallel requests can't each pass a separate
+  /// check before any of them fails.
+  pub async fn reserve(
+    &self,
+    key: &str,
+  ) -> Option<Reservation> {
+    self.reserve_up_to(key, MAX_FAILURES).await
+  }
+
+  /// [`reserve`](Self::reserve) for a key that allows `limit` failures per
+  /// window instead of the usual five, such as a ceiling shared by every
+  /// client.
+  pub async fn reserve_up_to(
+    &self,
+    key: &str,
+    limit: u32,
+  ) -> Option<Reservation> {
+    let allowed = {
+      let mut entries = self.entries.lock().unwrap();
+      if !entries.contains_key(key) && entries.len() >= self.hard_max_entries {
+        entries.retain(|_, entry| !entry.expired() || entry.pending > 0);
+      }
+      if !entries.contains_key(key) && entries.len() >= self.hard_max_entries {
+        false
+      } else {
+        if !entries.contains_key(key) {
+          self.make_room(&mut entries);
+        }
+        let entry = entries
+          .entry(key.to_owned())
+          .or_insert_with(|| Entry::fresh(limit));
+        entry.roll();
+        let open = entry.failures + entry.pending < entry.limit;
+        if open {
+          entry.pending += 1;
+        }
+        open
+      }
+    };
+    if !allowed {
+      self.record_refusal();
+      return None;
+    }
+    Some(Reservation {
+      limiter: self.clone(),
+      key: key.to_owned(),
+      limit,
+      settled: false,
+    })
+  }
+
+  fn unreserve(
+    &self,
+    key: &str,
+  ) {
+    let mut entries = self.entries.lock().unwrap();
+    if let Some(entry) = entries.get_mut(key) {
+      entry.pending = entry.pending.saturating_sub(1);
+      if entry.pending == 0 && entry.failures == 0 {
+        entries.remove(key);
+      }
+    }
+  }
+
   pub async fn check(
     &self,
     key: &str,
   ) -> bool {
-    let mut entries = self.entries.lock().await;
+    let mut entries = self.entries.lock().unwrap();
     let allowed = if let Some(entry) = entries.get(key) {
       !entry.locked()
     } else {
@@ -152,20 +303,14 @@ impl RateLimiter {
     &self,
     key: &str,
   ) {
-    let mut entries = self.entries.lock().await;
+    let mut entries = self.entries.lock().unwrap();
     if !entries.contains_key(key) {
       self.make_room(&mut entries);
     }
-    let entry = entries.entry(key.to_owned()).or_insert(Entry {
-      failures: 0,
-      started: Instant::now(),
-    });
-    if entry.expired() {
-      *entry = Entry {
-        failures: 0,
-        started: Instant::now(),
-      };
-    }
+    let entry = entries
+      .entry(key.to_owned())
+      .or_insert_with(|| Entry::fresh(MAX_FAILURES));
+    entry.roll();
     entry.failures += 1;
   }
 
@@ -180,8 +325,8 @@ impl RateLimiter {
     &self,
     key: &str,
   ) -> u32 {
-    match self.entries.lock().await.get(key) {
-      Some(entry) if !entry.expired() => MAX_FAILURES.saturating_sub(entry.failures),
+    match self.entries.lock().unwrap().get(key) {
+      Some(entry) if !entry.expired() => entry.limit.saturating_sub(entry.failures),
       _ => MAX_FAILURES,
     }
   }
@@ -192,7 +337,7 @@ impl RateLimiter {
     &self,
     key: &str,
   ) -> Option<Duration> {
-    let entries = self.entries.lock().await;
+    let entries = self.entries.lock().unwrap();
     let entry = entries.get(key).filter(|entry| entry.locked())?;
     Some(WINDOW.saturating_sub(entry.started.elapsed()))
   }
@@ -201,6 +346,6 @@ impl RateLimiter {
     &self,
     key: &str,
   ) {
-    self.entries.lock().await.remove(key);
+    self.entries.lock().unwrap().remove(key);
   }
 }

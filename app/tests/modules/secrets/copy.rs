@@ -328,7 +328,7 @@ async fn copy_many_copies_the_source_as_it_is_when_it_writes() {
 }
 
 #[tokio::test]
-async fn copies_stop_at_the_environment_limits() {
+async fn every_write_stops_at_the_environment_limits() {
   let (_dir, state, router) = test_app().await;
   let (root, env) = instance(&state, &router).await;
   let dev = &env["payments/dev"];
@@ -420,6 +420,46 @@ async fn copies_stop_at_the_environment_limits() {
   )
   .await;
   limited(copy_one(qa.clone(), "EXTRA", None).await);
-  assert_eq!(keys(qa).await, 1000);
+  assert_eq!(keys(qa.clone()).await, 1000);
+
+  // Architecture audit B5 and security audit v1 L1: PUT and a merge import
+  // used to skip these limits.
+  let put_status = |target: String, key: &'static str, value: String| {
+    let router = router.clone();
+    let auth = root.cli();
+    async move {
+      send(
+        &router,
+        "PUT",
+        &format!("/api/v1/environments/{target}/secrets/{key}"),
+        auth,
+        Some(json!({ "value": value })),
+      )
+      .await
+    }
+  };
+  let merge = |target: String, key: &'static str| {
+    let router = router.clone();
+    let auth = root.cli();
+    async move {
+      send(
+        &router,
+        "POST",
+        &format!("/api/v1/environments/{target}/secrets/import"),
+        auth,
+        Some(json!({ "mode": "merge", "entries": [{ "key": key, "value": "v" }] })),
+      )
+      .await
+    }
+  };
+  limited(put_status(qa.clone(), "EXTRA", "v".into()).await);
+  limited(merge(qa.clone(), "EXTRA").await);
+  assert_eq!(keys(qa.clone()).await, 1000);
+  // Changing a key that is already there still works.
+  let (status, body) = put_status(qa.clone(), "K0000", "w".into()).await;
+  assert_eq!(status, 200, "{body}");
+  limited(put_status(staging.clone(), "EXTRA", "x".into()).await);
+  limited(merge(staging.clone(), "EXTRA").await);
+  assert_eq!(keys(staging).await, 32);
   state.db.close().await;
 }

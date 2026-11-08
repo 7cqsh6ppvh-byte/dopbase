@@ -19,7 +19,7 @@ pub struct RoleRow {
   pub updated_at: String,
 }
 
-const SELECT: &str = "SELECT r.id, r.name, r.description, r.builtin = 1 AS builtin, r.max_level, r.sign_in, r.requires_owner = 1 AS requires_owner, r.token_scope, r.token_max_level, r.token_default_ttl_days, r.token_max_ttl_days, r.rank, (SELECT COUNT(*) FROM admins a WHERE a.role_id = r.id) AS members, r.created_at, r.updated_at FROM roles r";
+const SELECT: &str = "SELECT r.id, r.name, r.description, r.builtin, r.max_level, r.sign_in, r.requires_owner, r.token_scope, r.token_max_level, r.token_default_ttl_days, r.token_max_ttl_days, r.rank, (SELECT COUNT(*) FROM users a WHERE a.role_id = r.id) AS members, r.created_at, r.updated_at FROM roles r";
 
 pub async fn list(pool: &SqlitePool) -> Result<Vec<RoleRow>, sqlx::Error> {
   sqlx::query_as(&format!("{SELECT} ORDER BY r.rank, r.name"))
@@ -31,7 +31,7 @@ pub async fn find(
   conn: &mut SqliteConnection,
   id: &str,
 ) -> Result<Option<RoleRow>, sqlx::Error> {
-  sqlx::query_as(&format!("{SELECT} WHERE r.id = ?"))
+  sqlx::query_as(&format!("{SELECT} WHERE r.id = $1"))
     .bind(id)
     .fetch_optional(conn)
     .await
@@ -42,7 +42,7 @@ pub async fn capabilities(
   id: &str,
 ) -> Result<Vec<String>, sqlx::Error> {
   sqlx::query_scalar(
-    "SELECT capability FROM role_capabilities WHERE role_id = ? ORDER BY capability",
+    "SELECT capability FROM role_capabilities WHERE role_id = $1 ORDER BY capability",
   )
   .bind(id)
   .fetch_all(conn)
@@ -70,7 +70,7 @@ pub async fn insert(
   role: &RoleSettings<'_>,
   now: &str,
 ) -> Result<(), sqlx::Error> {
-  sqlx::query("INSERT INTO roles(id,name,description,builtin,max_level,sign_in,requires_owner,token_scope,token_max_level,token_default_ttl_days,token_max_ttl_days,rank,created_at,updated_at) VALUES(?,?,?,0,?,?,?,?,?,?,?,?,?,?)")
+  sqlx::query("INSERT INTO roles(id,name,description,builtin,max_level,sign_in,requires_owner,token_scope,token_max_level,token_default_ttl_days,token_max_ttl_days,rank,created_at,updated_at) VALUES($1,$2,$3,0,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)")
     .bind(id)
     .bind(role.name)
     .bind(role.description)
@@ -97,7 +97,7 @@ pub async fn update(
   role: &RoleSettings<'_>,
   now: &str,
 ) -> Result<(), sqlx::Error> {
-  sqlx::query("UPDATE roles SET name=?,description=?,max_level=?,token_scope=?,token_max_level=?,token_default_ttl_days=?,token_max_ttl_days=?,rank=?,updated_at=? WHERE id=? AND builtin=0")
+  sqlx::query("UPDATE roles SET name=$1,description=$2,max_level=$3,token_scope=$4,token_max_level=$5,token_default_ttl_days=$6,token_max_ttl_days=$7,rank=$8,updated_at=$9 WHERE id=$10 AND builtin=0")
     .bind(role.name)
     .bind(role.description)
     .bind(role.max_level)
@@ -118,12 +118,12 @@ pub async fn set_capabilities(
   id: &str,
   capabilities: &[&str],
 ) -> Result<(), sqlx::Error> {
-  sqlx::query("DELETE FROM role_capabilities WHERE role_id = ?")
+  sqlx::query("DELETE FROM role_capabilities WHERE role_id = $1")
     .bind(id)
     .execute(&mut *conn)
     .await?;
   for capability in capabilities {
-    sqlx::query("INSERT INTO role_capabilities(role_id,capability) VALUES(?,?)")
+    sqlx::query("INSERT INTO role_capabilities(role_id,capability) VALUES($1,$2)")
       .bind(id)
       .bind(capability)
       .execute(&mut *conn)
@@ -136,7 +136,7 @@ pub async fn delete(
   conn: &mut SqliteConnection,
   id: &str,
 ) -> Result<(), sqlx::Error> {
-  sqlx::query("DELETE FROM roles WHERE id = ? AND builtin = 0")
+  sqlx::query("DELETE FROM roles WHERE id = $1 AND builtin = 0")
     .bind(id)
     .execute(conn)
     .await?;

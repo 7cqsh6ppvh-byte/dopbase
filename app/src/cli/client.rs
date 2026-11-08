@@ -420,20 +420,26 @@ impl ApiClient {
     let part = reqwest::multipart::Part::bytes(bytes)
       .file_name(file_name.to_string())
       .mime_str("application/octet-stream")?;
-    let mut form = reqwest::multipart::Form::new().part("file", part);
+    // The setup token goes first and in a header: the server checks it
+    // before it reads the file.
+    let mut form = reqwest::multipart::Form::new();
+    if let Some(setup_token) = setup_token {
+      form = form.text("setup_token", setup_token.to_owned());
+    }
+    form = form.part("file", part);
     if let Some(key_bytes) = master_key {
       let key_part = reqwest::multipart::Part::bytes(key_bytes)
         .file_name("master.key")
         .mime_str("application/octet-stream")?;
       form = form.part("master_key", key_part);
     }
-    if let Some(setup_token) = setup_token {
-      form = form.text("setup_token", setup_token.to_owned());
-    }
     let mut request = self
       .client
       .request(Method::POST, format!("{}{}", self.base_url, path))
       .multipart(form);
+    if let Some(setup_token) = setup_token {
+      request = request.header(api::bootstrap::SETUP_TOKEN_HEADER, setup_token);
+    }
     if let Some(token) = &self.token {
       request = request.bearer_auth(token);
     }
