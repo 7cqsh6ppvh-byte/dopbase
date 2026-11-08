@@ -370,9 +370,9 @@ All notable changes to Dopbase are documented in this file.
   while loading `sqlx-macros`.
 - Right after first-run setup, root's role name and session details now show
   without a reload, and the Users page no longer says root never signed in.
-- **Transfer owner** no longer hands an AI agent to someone who can't see it.
-  The new owner must be root or have `users.view`; anyone else gets
-  `OWNER_INVALID`.
+- **Transfer owner** no longer hands an AI agent to someone who can't run it.
+  The new owner must be root or an active person whose role has `agents.view`;
+  anyone else gets `OWNER_INVALID`.
 - Moving quickly between users, agents or environments no longer shows the
   previous one's tokens, and **Load more** on **Activity** no longer adds
   events from the filters you just left.
