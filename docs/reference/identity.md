@@ -117,9 +117,15 @@ The plaintext token is displayed only once. A runner can retrieve, inject, and
 export values from its assigned environment. It cannot change secrets or access
 another environment. Exports are audited with the runner token ID and secret
 count, without recording values. Production and staging servers should always
-use different runner tokens. Runner tokens have no expiry by default. Use
-`--expires-in 12h` or `--expires-in 7d` when creating one for a short job.
-Durations must be whole hours or days, up to 1,095 days.
+use different runner tokens. A runner token lasts 90 days unless you choose
+otherwise, and a year at most. Use `--expires-in 12h` or `--expires-in 7d` for
+a short job. Creating one needs a recent sign-in.
+
+A runner token works only while the person who made it is active. Turning
+them off stops their runner tokens, and deleting them deletes the tokens, so
+someone who leaves doesn't leave working CI credentials behind. Tokens
+brought over from 0.1.x don't record who made them and keep working until
+you revoke them.
 
 ## Roles and capabilities
 
@@ -247,6 +253,14 @@ A token never holds the account's instance capabilities. It reads and changes
 secrets within its level, but can't manage people, grants, projects, or other
 tokens. Losing a grant, leaving a group, or a disabled account takes effect on
 the token's next request.
+
+The role's token rules apply on every request too, not only when the token
+was made. If the role stops holding `tokens.personal`, switches between data
+and audit tokens, or lowers its token level or longest lifetime, existing
+tokens stop, drop to the new level, or expire to match. An AI agent's tokens
+stop when its owner is turned off or their role no longer holds
+`agents.view`. A new password, set by the account or reset by an admin,
+revokes the account's personal tokens along with its sessions.
 
 Create your own on the [Account](/ui/account) page or with
 `dopbase token personal create`, then pass it as `DOPBASE_TOKEN`.

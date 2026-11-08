@@ -260,13 +260,21 @@ application never receives the credential used to fetch its secrets.
 
 ### Names that load code
 
-Some names make a program load extra code or run extra commands when it starts.
-A stored secret with one of these names could run code inside your application,
-so Dopbase skips them unless you name them in `--only`:
+Some names make a program load extra code or run extra commands. A stored
+secret with one of these names could run code inside your application, or in
+a tool it starts, such as `git` on a CI runner. Dopbase skips them unless you
+name them in `--only`:
 
-`LD_PRELOAD`, `LD_LIBRARY_PATH`, `DYLD_INSERT_LIBRARIES`, `DYLD_LIBRARY_PATH`,
-`NODE_OPTIONS`, `PERL5OPT`, `PYTHONWARNINGS`, `BASH_ENV`, `PROMPT_COMMAND`,
-`JAVA_TOOL_OPTIONS`, and `PHPRC`.
+- Loaders: `LD_PRELOAD`, `LD_LIBRARY_PATH`, `LD_AUDIT`,
+  `DYLD_INSERT_LIBRARIES`, `DYLD_LIBRARY_PATH`, `DYLD_FRAMEWORK_PATH`.
+- Runtimes: `NODE_OPTIONS`, `NODE_PATH`, `PERL5OPT`, `PERL5LIB`,
+  `PYTHONWARNINGS`, `PYTHONPATH`, `RUBYOPT`, `RUBYLIB`, `JAVA_TOOL_OPTIONS`,
+  `JDK_JAVA_OPTIONS`, `_JAVA_OPTIONS`, `PHPRC`.
+- Shells: `BASH_ENV`, `PROMPT_COMMAND`.
+- Git, SSH and the programs they open: every name starting with
+  `GIT_CONFIG_`, plus `GIT_SSH`, `GIT_SSH_COMMAND`, `GIT_PROXY_COMMAND`,
+  `GIT_EXTERNAL_DIFF`, `GIT_ASKPASS`, `SSH_ASKPASS`, `GIT_PAGER`,
+  `GIT_EDITOR`, `PAGER`, `EDITOR` and `VISUAL`.
 
 If your application needs one, for example `NODE_OPTIONS` to raise the Node.js
 memory limit, list it with the other keys the application uses:
