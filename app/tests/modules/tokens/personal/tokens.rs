@@ -710,6 +710,60 @@ async fn a_token_follows_its_role_on_every_use() {
   assert_eq!(status, 401, "{body}");
 }
 
+// The role's longest lifetime counts from when a token was made, whatever
+// its expiry says, and a creation time that can't be read fails closed.
+#[tokio::test]
+async fn a_token_older_than_its_role_allows_is_refused() {
+  let (_dir, state, router) = test_app().await;
+  let (root, _) = instance(&state, &router).await;
+  let member = person(&router, &root, "dana@dopbase.com", "member").await;
+  let mut tokens = Vec::new();
+  for name in ["recent", "old", "unreadable"] {
+    let (status, body) = token(
+      &router,
+      &member,
+      "me",
+      json!({"name":name,"scopeType":"all","level":"read","expiresIn":"30d"}),
+    )
+    .await;
+    assert_eq!(status, 201, "{body}");
+    tokens.push(plaintext(&body));
+  }
+  // The Member role allows tokens 365 days. Expiry stays in the future, as
+  // a 0.1.x token with a long expiry would have it.
+  let made_long_ago = (chrono::Utc::now() - chrono::Duration::days(400))
+    .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+    .to_string();
+  for (name, created_at) in [("old", made_long_ago.as_str()), ("unreadable", "t")] {
+    sqlx::query("UPDATE personal_tokens SET created_at = $1 WHERE name = $2 AND account_id = $3")
+      .bind(created_at)
+      .bind(name)
+      .bind(&member.id)
+      .execute(state.db.pool())
+      .await
+      .unwrap();
+  }
+  let use_token = |raw: String| {
+    let router = router.clone();
+    async move {
+      send(&router, "GET", "/api/v1/projects", As::Token(&raw), None)
+        .await
+        .0
+    }
+  };
+  assert_eq!(use_token(tokens[0].clone()).await, 200);
+  assert_eq!(
+    use_token(tokens[1].clone()).await,
+    401,
+    "older than 365 days"
+  );
+  assert_eq!(
+    use_token(tokens[2].clone()).await,
+    401,
+    "creation time unreadable"
+  );
+}
+
 // Security audit v1 M10: a password change signed sessions out but left
 // personal tokens working.
 #[tokio::test]

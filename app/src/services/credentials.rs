@@ -79,8 +79,12 @@ fn token_refused(
     Some("audit") if audit_token => {}
     _ => return Some("This account's role no longer allows this kind of token."),
   }
-  // The role's longest lifetime, counted from when the token was made.
-  let made = chrono::DateTime::parse_from_rfc3339(&token.created_at).ok()?;
+  // The role's longest lifetime, counted from when the token was made. A
+  // creation time that can't be read can't be checked, so the token is
+  // refused rather than let through.
+  let Ok(made) = chrono::DateTime::parse_from_rfc3339(&token.created_at) else {
+    return Some("This token's creation time can't be read. Create a new one.");
+  };
   let longest = Duration::days(token.token_max_ttl_days.unwrap_or(365));
   if now >= made.with_timezone(&Utc) + longest {
     return Some("This token is older than its role allows. Create a new one.");
