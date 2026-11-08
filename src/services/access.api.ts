@@ -131,6 +131,8 @@ export interface GroupSummary extends Group {
 /** A person or an AI agent in a group. */
 export interface GroupMember {
   id: string;
+  /** A person or an AI agent, so the member links to the right page. */
+  kind: "user" | "agent";
   /** The person's email, or the agent's name. */
   email: string;
   addedAt: string;

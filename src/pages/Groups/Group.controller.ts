@@ -137,23 +137,25 @@ export function useGroupController() {
 
   const memberRows = computed<MemberRow[]>(() =>
     (detail.value?.members ?? []).map((member) => {
+      if (member.kind === "agent") {
+        const agent = agents.value.find(
+          (candidate) => candidate.id === member.id,
+        );
+        return {
+          member,
+          role: agent?.roleName ?? "",
+          added: addedLabel(member),
+          to: { name: "agent", params: { agentId: member.id } },
+        };
+      }
       const person = people.value.find(
         (candidate) => candidate.id === member.id,
       );
-      const agent = agents.value.find(
-        (candidate) => candidate.id === member.id,
-      );
-      // New agents' ids start with agt_, so they link right even unlisted.
-      const isAgent = !!agent || member.id.startsWith("agt_");
       return {
         member,
-        role: person
-          ? (person.roleName ?? person.role)
-          : (agent?.roleName ?? ""),
+        role: person ? (person.roleName ?? person.role) : "",
         added: addedLabel(member),
-        to: isAgent
-          ? { name: "agent", params: { agentId: member.id } }
-          : { name: "user", params: { userId: member.id } },
+        to: { name: "user", params: { userId: member.id } },
       };
     }),
   );

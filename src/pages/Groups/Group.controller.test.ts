@@ -52,6 +52,7 @@ const detail = groupDetailFixture({
     memberFixture(),
     memberFixture({
       id: "usr_bot",
+      kind: "agent",
       email: "review-bot",
       addedBy: null,
     }),
@@ -120,6 +121,17 @@ describe("useGroupController", () => {
       "",
       "",
     ]);
+  });
+
+  it("links an agent restored from 0.1.x to its page without listing agents", async () => {
+    signInAs(["users.view", "groups.manage"]);
+    const { controller } = mountController(useGroupController);
+    await settle();
+    expect(agentsApi.fetchAgents).not.toHaveBeenCalled();
+    expect(controller.memberRows.value[1]?.to).toEqual({
+      name: "agent",
+      params: { agentId: "usr_bot" },
+    });
   });
 
   it("shows the Danger zone tab only to someone who manages groups", async () => {

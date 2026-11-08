@@ -191,6 +191,7 @@ export function memberFixture(
 ): GroupMember {
   return {
     id: "usr_maya",
+    kind: "user",
     email: "maya@dopbase.com",
     addedAt: "2026-10-20T09:00:00Z",
     addedBy: { id: "usr_lead", email: "lead@dopbase.com" },
