@@ -35,9 +35,10 @@ struct Target<'a> {
 
 /// Resolves `me` and the account of `kind`, for people signed in. Tokens
 /// never manage tokens. `others` is what acting on someone else's account
-/// needs. A missing account, or one of the other kind, gets the refusal an
-/// existing one would, so ids can't be probed: the capability refusal
-/// without `others`, and the out-of-reach one without `users.view`.
+/// of `kind` needs. A missing account, or one of the other kind, gets the
+/// refusal an existing one would, so ids can't be probed: the capability
+/// refusal without `others`, and for a person the out-of-reach one without
+/// `users.view`. Whoever holds `others` hears that it doesn't exist.
 async fn target<'a>(
   state: &AppState,
   identity: &'a AuthIdentity,
@@ -53,7 +54,7 @@ async fn target<'a>(
     .filter(|holder| required.is_none_or(|kind| holder.kind == kind.as_str()));
   let Some(holder) = holder else {
     require_capability(identity, others)?;
-    if require_capability(identity, Capability::UsersView).is_err() {
+    if !kind.is_agent() && require_capability(identity, Capability::UsersView).is_err() {
       return Err(users::service::exceeds_access());
     }
     return Err(kind.not_found());
@@ -93,7 +94,13 @@ pub async fn list(
   id: &str,
   kind: Kind,
 ) -> Result<Vec<PersonalTokenResponse>, HttpError> {
-  let target = target(state, identity, id, Capability::UsersView, kind).await?;
+  // Another agent's tokens show to agents.view_all, as below.
+  let others = if kind.is_agent() {
+    Capability::AgentsViewAll
+  } else {
+    Capability::UsersView
+  };
+  let target = target(state, identity, id, others, kind).await?;
   match target.relation {
     Relation::Myself => {}
     Relation::Owner => {
@@ -231,7 +238,13 @@ pub async fn create(
 ) -> Result<CreatedPersonalTokenResponse, HttpError> {
   require_mutation(identity, headers)?;
   require_recent_browser_auth(identity)?;
-  let target = target(state, identity, id, Capability::UsersManage, kind).await?;
+  // Someone else's agent gets tokens from agents.manage, as in require_issuer.
+  let others = if kind.is_agent() {
+    Capability::AgentsManage
+  } else {
+    Capability::UsersManage
+  };
+  let target = target(state, identity, id, others, kind).await?;
   require_issuer(state, identity, &target).await?;
   if request.replace_existing {
     // People keep the tokens they made; only an AI agent's are swapped.
@@ -387,7 +400,13 @@ pub async fn revoke(
   kind: Kind,
 ) -> Result<PersonalTokenResponse, HttpError> {
   require_mutation(identity, headers)?;
-  let target = target(state, identity, id, Capability::TokensRevokeOthers, kind).await?;
+  // Someone else's agent loses tokens through agents.manage, as below.
+  let others = if kind.is_agent() {
+    Capability::AgentsManage
+  } else {
+    Capability::TokensRevokeOthers
+  };
+  let target = target(state, identity, id, others, kind).await?;
   match target.relation {
     Relation::Myself => {}
     Relation::Owner => {

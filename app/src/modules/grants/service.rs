@@ -403,23 +403,21 @@ pub async fn user_access(
   let id = if id == "me" { actor_id } else { id };
   if id != actor_id {
     // An AI agent's access shows to its owner and to agents.view_all;
-    // a person's to users.view. Only the agent endpoints look for an agent,
-    // so on the people endpoints an agent's id takes a missing id's path.
-    let agent = match kind {
+    // a person's to users.view. A missing id, or one of the other kind,
+    // needs what someone else's account of this kind does, so it can't be
+    // told apart from one the caller may not see.
+    let owner = match kind {
       Kind::Agent => users::repository::agent(state.db.pool(), id).await?,
       Kind::User => None,
     };
-    match agent {
-      Some(owner) if owner.as_deref() == Some(actor_id) => {
-        require_capability(identity, Capability::AgentsView)?;
+    let needed = match (kind, owner) {
+      (Kind::Agent, Some(owner)) if owner.as_deref() == Some(actor_id) => {
+        Capability::AgentsView
       }
-      Some(_) => {
-        require_capability(identity, Capability::AgentsViewAll)?;
-      }
-      None => {
-        require_capability(identity, Capability::UsersView)?;
-      }
-    }
+      (Kind::Agent, _) => Capability::AgentsViewAll,
+      (Kind::User, _) => Capability::UsersView,
+    };
+    require_capability(identity, needed)?;
   }
   let mut conn = state.db.pool().acquire().await?;
   let email: Option<String> = sqlx::query_scalar(

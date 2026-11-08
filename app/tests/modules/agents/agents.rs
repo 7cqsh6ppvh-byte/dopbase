@@ -859,6 +859,58 @@ async fn an_agent_owner_cant_probe_other_accounts() {
 }
 
 #[tokio::test]
+async fn an_agent_id_that_doesnt_exist_is_missing_to_whoever_manages_agents() {
+  let (_dir, state, router) = test_app().await;
+  let (root, _) = instance(&state, &router).await;
+  let maya = person(&router, &root, "maya@dopbase.com", "member").await;
+  let bot = agent(&router, &maya, "maya-bot").await;
+
+  // Someone who sees and manages every agent, but no people, hears that a
+  // mistyped agent id doesn't exist, on every agent endpoint.
+  let lead_role = custom_role(
+    &router,
+    &root,
+    "Agent admin",
+    &["agents.view", "agents.view_all", "agents.manage"],
+  )
+  .await;
+  let lead = with_role(&router, &root, "lead@dopbase.com", &lead_role).await;
+  for (method, path, body) in [
+    ("GET", "/api/v1/agents/agt_typo", None),
+    ("GET", "/api/v1/agents/agt_typo/access", None),
+    ("GET", "/api/v1/agents/agt_typo/tokens", None),
+    (
+      "POST",
+      "/api/v1/agents/agt_typo/tokens",
+      Some(json!({"name":"x","level":"read"})),
+    ),
+    ("POST", "/api/v1/agents/agt_typo/tokens/pat_x/revoke", None),
+  ] {
+    let (status, response) = send(&router, method, path, lead.browser(), body).await;
+    assert_eq!(status, 404, "{method} {path}: {response}");
+    assert!(
+      response["error"]["AGENT_NOT_FOUND"].is_string(),
+      "{method} {path}: {response}"
+    );
+  }
+
+  // Someone who sees only people gets the same answer for an agent that
+  // exists as for one that doesn't, so agent ids can't be probed.
+  let people_role = custom_role(&router, &root, "People viewer", &["users.view"]).await;
+  let viewer = with_role(&router, &root, "viewer@dopbase.com", &people_role).await;
+  for tail in ["access", "tokens"] {
+    let real = format!("/api/v1/agents/{bot}/{tail}");
+    let missing = format!("/api/v1/agents/agt_missing/{tail}");
+    let (status, response) = send(&router, "GET", &real, viewer.browser(), None).await;
+    let (missing_status, missing_response) =
+      send(&router, "GET", &missing, viewer.browser(), None).await;
+    assert_eq!(status, missing_status, "{real}: {response}");
+    assert_eq!(response["error"], missing_response["error"], "{real}");
+  }
+  state.db.close().await;
+}
+
+#[tokio::test]
 async fn people_and_agents_stay_on_their_own_endpoints() {
   let (_dir, state, router) = test_app().await;
   let (root, _) = instance(&state, &router).await;
