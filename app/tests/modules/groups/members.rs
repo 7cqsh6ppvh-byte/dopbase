@@ -501,5 +501,8 @@ async fn joining_a_group_follows_the_rule_for_direct_grants() {
     })
     .collect();
   assert!(kinds.contains(&(bob.id.clone(), "user".into())), "{detail}");
-  assert!(kinds.contains(&(agent_id.clone(), "agent".into())), "{detail}");
+  assert!(
+    kinds.contains(&(agent_id.clone(), "agent".into())),
+    "{detail}"
+  );
 }
