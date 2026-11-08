@@ -132,6 +132,7 @@ export function useInvalidate({ refetch = true }: { refetch?: boolean } = {}) {
         keys.access.root,
         keys.groups.root,
         keys.users.root,
+        keys.agents.root,
         keys.projects,
         keys.environments.root,
         keys.audit.root,
@@ -143,16 +144,33 @@ export function useInvalidate({ refetch = true }: { refetch?: boolean } = {}) {
           keys.groups.root,
           keys.access.root,
           keys.users.root,
+          keys.agents.root,
           keys.projects,
           keys.environments.root,
           keys.audit.root,
         ],
         keep,
       ),
-    /** A user or AI agent was created, edited, disabled or deleted. */
+    /**
+     * A person was created, edited, disabled or deleted. AI agents show
+     * their owner's email, so they refresh too.
+     */
     usersChanged: () =>
       refresh(
         keys.users.root,
+        keys.agents.root,
+        keys.access.root,
+        keys.groups.root,
+        keys.personalTokens.root,
+        keys.audit.root,
+      ),
+    /**
+     * An AI agent was created, renamed, handed over, disabled or deleted.
+     * A new owner revokes its tokens, so those refresh too.
+     */
+    agentsChanged: () =>
+      refresh(
+        keys.agents.root,
         keys.access.root,
         keys.groups.root,
         keys.personalTokens.root,
@@ -163,6 +181,7 @@ export function useInvalidate({ refetch = true }: { refetch?: boolean } = {}) {
       refresh(
         keys.roles,
         keys.users.root,
+        keys.agents.root,
         keys.access.root,
         keys.projects,
         keys.environments.root,

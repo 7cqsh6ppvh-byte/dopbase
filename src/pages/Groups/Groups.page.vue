@@ -32,6 +32,7 @@ const controller = useGroupsController();
 const {
   groups,
   people,
+  agents,
   loadError,
   filter,
   canManage,
@@ -228,6 +229,7 @@ const {
       :open="membersTarget !== null"
       :target="membersTarget"
       :people="people"
+      :agents="agents"
       @close="membersTarget = null"
       @saved="controller.membersAdded" />
 

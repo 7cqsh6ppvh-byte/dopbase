@@ -9,6 +9,7 @@ import type {
 import type { PersonalToken } from "~/services/personal-tokens.api";
 import type { Role } from "~/services/roles.api";
 import type { User } from "~/services/users.api";
+import type { Agent } from "~/services/agents.api";
 import { useAuthStore } from "~/stores/auth.store";
 
 /**
@@ -26,7 +27,6 @@ export function userFixture(overrides: Partial<User> = {}): User {
     role: "member",
     roleId: "rol_member",
     roleName: "Member",
-    ownerId: null,
     createdAt: AT,
     updatedAt: AT,
     hasPassword: true,
@@ -36,12 +36,9 @@ export function userFixture(overrides: Partial<User> = {}): User {
     groups: [],
     ...overrides,
   };
-  // Mirrors the server: active people count, root and AI agents never do.
+  // Mirrors the server: active people count, root never does.
   return {
-    countsTowardLimit:
-      user.role !== "root" &&
-      user.role !== "ai_agent" &&
-      user.status === "active",
+    countsTowardLimit: user.role !== "root" && user.status === "active",
     ...user,
   };
 }
@@ -67,15 +64,24 @@ export const reader = userFixture({
   roleId: "rol_viewer",
   roleName: "Viewer",
 });
-export const reviewBot = userFixture({
-  id: "usr_bot",
-  email: "review-bot",
-  role: "ai_agent",
-  roleId: "rol_ai_agent",
-  roleName: "AI agent",
-  ownerId: "usr_maya",
-  hasPassword: false,
-});
+export function agentFixture(overrides: Partial<Agent> = {}): Agent {
+  return {
+    // A usr_ id, as for an agent restored from 0.1.x.
+    id: "usr_bot",
+    name: "review-bot",
+    roleId: "rol_ai_agent",
+    roleName: "AI agent",
+    ownerId: "usr_maya",
+    ownerEmail: "maya@dopbase.com",
+    status: "active",
+    groups: [],
+    createdAt: AT,
+    updatedAt: AT,
+    ...overrides,
+  };
+}
+
+export const reviewBot = agentFixture();
 
 export function roleFixture(overrides: Partial<Role> = {}): Role {
   return {
@@ -140,7 +146,6 @@ export function grantFixture(overrides: Partial<Grant> = {}): Grant {
     principalType: "user",
     principalId: "usr_maya",
     principalLabel: "maya@dopbase.com",
-    principalAgent: false,
     scopeType: "project",
     scopeId: "prj_pay",
     scopeLabel: "payments",

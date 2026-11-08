@@ -3,11 +3,11 @@ import { toRef } from "vue";
 import { useAddAgentDialog } from "./AddAgentDialog.controller";
 import { DbAlert, DbButton, DbInput, DbModal } from "~/components/ui";
 import type { Role } from "~/services/roles.api";
-import type { User } from "~/services/users.api";
+import type { Agent } from "~/services/agents.api";
 
 /** AddAgentDialog — names a new AI agent; the page opens it after. */
 const props = defineProps<{ open: boolean; role: Role | null }>();
-const emit = defineEmits<{ close: []; added: [agent: User] }>();
+const emit = defineEmits<{ close: []; added: [agent: Agent] }>();
 
 const dialog = useAddAgentDialog(toRef(props, "open"), toRef(props, "role"));
 const { name, saving, nameError, error } = dialog;

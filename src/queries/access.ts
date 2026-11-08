@@ -5,6 +5,7 @@ import {
   fetchProjectAccess,
   fetchUserAccess,
 } from "~/services/access.api";
+import { fetchAgentAccess } from "~/services/agents.api";
 import { keys } from "./keys";
 
 /** Who reaches a project, by name or id, and through which grants. */
@@ -13,10 +14,16 @@ export const projectAccessQuery = defineQueryOptions((projectRef: string) => ({
   query: ({ signal }) => fetchProjectAccess(projectRef, signal),
 }));
 
-/** One account's role cap, groups and grants; `"me"` is the viewer. */
+/** One person's role cap, groups and grants; `"me"` is the viewer. */
 export const userAccessQuery = defineQueryOptions((userId: string) => ({
   key: keys.access.user(userId),
   query: ({ signal }) => fetchUserAccess(userId, signal),
+}));
+
+/** One AI agent's role cap, groups and grants. */
+export const agentAccessQuery = defineQueryOptions((agentId: string) => ({
+  key: keys.access.agent(agentId),
+  query: ({ signal }) => fetchAgentAccess(agentId, signal),
 }));
 
 /** Every group with its member count. */

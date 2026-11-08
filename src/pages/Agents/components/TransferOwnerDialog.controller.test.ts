@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { freshPinia } from "~/tests/pinia";
 import { nextTick, ref } from "vue";
 import { useTransferOwnerDialog } from "./TransferOwnerDialog.controller";
-import * as usersApi from "~/services/users.api";
+import * as agentsApi from "~/services/agents.api";
+import type { Agent } from "~/services/agents.api";
 import type { User } from "~/services/users.api";
 import { ApiError } from "~/services/http.client";
 import { mountController } from "~/tests/mount-controller";
@@ -20,22 +21,17 @@ import {
   viewerRole,
 } from "~/tests/people";
 
-vi.mock("~/services/users.api");
+vi.mock("~/services/agents.api");
 
 const departed = userFixture({
   id: "usr_gone",
   email: "gone@dopbase.com",
   status: "disabled",
 });
-const otherBot = userFixture({
-  ...reviewBot,
-  id: "usr_other",
-  email: "other-bot",
-});
 
 async function openDialog(
-  agent: User | null = reviewBot,
-  people: User[] = [maya, departed, otherBot, lead, reader, root],
+  agent: Agent | null = reviewBot,
+  people: User[] = [maya, departed, lead, reader, root],
 ) {
   const open = ref(false);
   const roles = [adminRole, memberRole, viewerRole, agentRole];
@@ -51,11 +47,11 @@ beforeEach(() => {
   freshPinia();
   vi.clearAllMocks();
   signInAs(["agents.manage"]);
-  vi.mocked(usersApi.updateUser).mockResolvedValue(reviewBot);
+  vi.mocked(agentsApi.updateAgent).mockResolvedValue(reviewBot);
 });
 
 describe("useTransferOwnerDialog", () => {
-  it("offers active people other than the current owner, and no agents", async () => {
+  it("offers active people other than the current owner", async () => {
     const { dialog } = await openDialog();
 
     expect(dialog.options.value).toEqual([
@@ -81,7 +77,7 @@ describe("useTransferOwnerDialog", () => {
 
     expect(await dialog.submit()).toBe(false);
     expect(dialog.error.value).toBe("Choose the new owner.");
-    expect(usersApi.updateUser).not.toHaveBeenCalled();
+    expect(agentsApi.updateAgent).not.toHaveBeenCalled();
   });
 
   it("moves the agent to the chosen owner", async () => {
@@ -89,14 +85,14 @@ describe("useTransferOwnerDialog", () => {
     dialog.ownerId.value = "usr_root";
 
     expect(await dialog.submit()).toBe(true);
-    expect(usersApi.updateUser).toHaveBeenCalledWith("usr_bot", {
+    expect(agentsApi.updateAgent).toHaveBeenCalledWith("usr_bot", {
       ownerId: "usr_root",
     });
     expect(dialog.saving.value).toBe(false);
   });
 
   it("shows the server's reason when the transfer fails", async () => {
-    vi.mocked(usersApi.updateUser).mockRejectedValue(
+    vi.mocked(agentsApi.updateAgent).mockRejectedValue(
       new ApiError(403, {
         OWNER_TOO_LOW: "They reach less than the agent does.",
       }),

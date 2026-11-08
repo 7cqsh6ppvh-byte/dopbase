@@ -19,7 +19,7 @@ const maya: GrantPrincipal = {
   maxLevel: "project_manager",
 };
 const bot: GrantPrincipal = {
-  type: "user",
+  type: "agent",
   id: "usr_bot",
   label: "review-bot",
   maxLevel: "read",

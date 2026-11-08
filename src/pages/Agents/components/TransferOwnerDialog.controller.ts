@@ -1,5 +1,6 @@
 import { computed, ref, watch, type Ref } from "vue";
-import { updateUser } from "~/services/users.api";
+import { updateAgent } from "~/services/agents.api";
+import type { Agent } from "~/services/agents.api";
 import type { User } from "~/services/users.api";
 import type { Role } from "~/services/roles.api";
 import { errorMessage } from "~/services/api-errors";
@@ -12,7 +13,7 @@ import { useReauthentication } from "~/composable/reauthentication";
 export function transferCandidates(
   people: User[],
   roles: Role[],
-  agent: User | null,
+  agent: Agent | null,
 ): User[] {
   const runsAgents = new Set(
     roles
@@ -21,7 +22,6 @@ export function transferCandidates(
   );
   return people.filter(
     (person) =>
-      person.role !== "ai_agent" &&
       person.status !== "disabled" &&
       person.id !== agent?.ownerId &&
       (person.role === "root" || runsAgents.has(person.roleId ?? "")),
@@ -34,7 +34,7 @@ export function transferCandidates(
  */
 export function useTransferOwnerDialog(
   open: Ref<boolean>,
-  agent: Ref<User | null>,
+  agent: Ref<Agent | null>,
   people: Ref<User[]>,
   roles: Ref<Role[]>,
 ) {
@@ -70,7 +70,7 @@ export function useTransferOwnerDialog(
     error.value = null;
     try {
       await runWithReauth(async () => {
-        await updateUser(target.id, { ownerId: ownerId.value });
+        await updateAgent(target.id, { ownerId: ownerId.value });
       });
       return true;
     } catch (cause) {

@@ -13,16 +13,18 @@ import { errorMessage } from "~/services/api-errors";
 import { useReauthentication } from "~/composable/reauthentication";
 import { useAuthStore } from "~/stores/auth.store";
 import {
+  agentAccessQuery,
   groupQuery,
   groupsQuery,
   projectAccessQuery,
   userAccessQuery,
 } from "~/queries/access";
+import { agentQuery, agentsQuery } from "~/queries/agents";
 import { readQuery } from "~/queries/helpers";
 import { useInvalidate } from "~/queries/invalidate";
 import { environmentsQuery, projectsQuery } from "~/queries/projects";
-import { userQuery, usersQuery } from "~/queries/users";
-import type { User } from "~/services/users.api";
+import { usersQuery } from "~/queries/users";
+import type { Agent } from "~/services/agents.api";
 import { pages } from "~/navigation/access-map";
 import type { Breadcrumb } from "~/navigation/breadcrumb";
 import { formatLevel, formatList } from "~/utils/format";
@@ -202,21 +204,26 @@ export function useGiveAccessController() {
       );
       return;
     }
-    const [access, account] = await Promise.all([
-      readQuery(cache, userAccessQuery(id), { fresh }),
-      kind.value === "agent"
-        ? readQuery(cache, userQuery(id), { fresh }).catch(() => null)
+    const type = kind.value === "agent" ? "agent" : "user";
+    const [access, agent] = await Promise.all([
+      readQuery(
+        cache,
+        type === "agent" ? agentAccessQuery(id) : userAccessQuery(id),
+        { fresh },
+      ),
+      type === "agent"
+        ? readQuery(cache, agentQuery(id), { fresh }).catch(() => null)
         : Promise.resolve(null),
     ]);
-    agentOwnerId.value = account?.ownerId ?? null;
+    agentOwnerId.value = agent?.ownerId || null;
     principal.value = {
-      type: "user",
+      type,
       id,
       label: access.email,
       maxLevel: access.maxLevel,
     };
     grants.value = access.grants.filter(
-      (grant) => grant.principalType === "user" && grant.principalId === id,
+      (grant) => grant.principalType === type && grant.principalId === id,
     );
   }
 
@@ -234,16 +241,13 @@ export function useGiveAccessController() {
   }
 
   /**
-   * Whether the server lets you give this account access: people with
-   * users.view, anyone's AI agent with agents.manage, and your own agents.
+   * Whether the server lets you give this AI agent access: anyone's with
+   * agents.manage, and your own with agents.view.
    */
-  function grantable(user: User): boolean {
-    // Without RBAC only AI agents take new access.
-    if (user.role !== "ai_agent")
-      return auth.can("users.view") && auth.hasFeature("rbac");
+  function grantableAgent(agent: Agent): boolean {
     return (
       auth.can("agents.manage") ||
-      (auth.can("agents.view") && user.ownerId === auth.session?.adminId)
+      (auth.can("agents.view") && agent.ownerId === auth.session?.adminId)
     );
   }
 
@@ -254,9 +258,13 @@ export function useGiveAccessController() {
    * yourself access.
    */
   async function loadPrincipals(): Promise<void> {
-    const [users, groups] = await Promise.allSettled([
-      auth.can("users.view", "agents.view", "agents.manage")
+    // Without RBAC only AI agents take new access.
+    const [users, agents, groups] = await Promise.allSettled([
+      auth.can("users.view") && auth.hasFeature("rbac")
         ? readQuery(cache, usersQuery)
+        : Promise.resolve([]),
+      auth.can("agents.view", "agents.manage")
+        ? readQuery(cache, agentsQuery)
         : Promise.resolve([]),
       auth.can("users.view", "groups.manage") && auth.hasFeature("rbac")
         ? readQuery(cache, groupsQuery)
@@ -276,26 +284,26 @@ export function useGiveAccessController() {
         .sort(byName),
       ...(users.status === "fulfilled" ? users.value : [])
         .filter(
-          (user) =>
-            user.role !== "root" &&
-            user.id !== auth.session?.adminId &&
-            grantable(user),
+          (user) => user.role !== "root" && user.id !== auth.session?.adminId,
         )
         .map((user) => ({
           type: "user" as const,
           id: user.id,
           label: user.email,
-          group:
-            user.role === "ai_agent"
-              ? ("agents" as const)
-              : ("people" as const),
+          group: "people" as const,
           detail: user.roleName ?? "",
         }))
-        .sort(
-          (a, b) =>
-            Number(a.group === "agents") - Number(b.group === "agents") ||
-            byName(a, b),
-        ),
+        .sort(byName),
+      ...(agents.status === "fulfilled" ? agents.value : [])
+        .filter(grantableAgent)
+        .map((agent) => ({
+          type: "agent" as const,
+          id: agent.id,
+          label: agent.name,
+          group: "agents" as const,
+          detail: agent.roleName,
+        }))
+        .sort(byName),
     ];
   }
 
@@ -381,11 +389,16 @@ export function useGiveAccessController() {
       return;
     }
     try {
-      const access = await readQuery(cache, userAccessQuery(choice.id));
+      const access = await readQuery(
+        cache,
+        choice.type === "agent"
+          ? agentAccessQuery(choice.id)
+          : userAccessQuery(choice.id),
+      );
       // A later pick wins.
       if (chosenKey.value !== key) return;
       principal.value = {
-        type: "user",
+        type: choice.type,
         id: choice.id,
         label: choice.label,
         maxLevel: access.maxLevel,

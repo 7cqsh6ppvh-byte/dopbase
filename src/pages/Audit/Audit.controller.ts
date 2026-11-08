@@ -15,6 +15,7 @@ import {
 } from "~/queries/helpers";
 import { environmentsQuery, projectsQuery } from "~/queries/projects";
 import { userIdentitiesQuery } from "~/queries/users";
+import { agentsQuery } from "~/queries/agents";
 import { formatDateTime, formatRelativeTime } from "~/utils/format";
 import { eventOrigin } from "~/utils/audit";
 
@@ -145,6 +146,12 @@ export function useAuditController() {
   const peopleOptions = useQuery(() =>
     onlyWhen(auth.can("users.view"), userIdentitiesQuery),
   );
+  const agentOptions = useQuery(() =>
+    onlyWhen(
+      auth.can("users.view", "agents.view", "agents.view_all", "agents.manage"),
+      agentsQuery,
+    ),
+  );
   const projects = computed<Project[]>(() => projectOptions.data.value ?? []);
   const environments = computed<Environment[]>(
     () => environmentOptions.data.value ?? [],
@@ -219,12 +226,15 @@ export function useAuditController() {
   });
 
   /**
-   * People you can see, then anyone in the loaded events, then the actor
-   * in the address so a link from another page always shows its chip.
+   * People and AI agents you can see, then anyone in the loaded events,
+   * then the actor in the address so a link from another page always shows
+   * its chip.
    */
   const actorOptions = computed<FilterOption[]>(() => {
     const options = new Map<string, string>();
     for (const person of people.value) options.set(person.id, person.email);
+    for (const agent of agentOptions.data.value ?? [])
+      options.set(agent.id, agent.name);
     for (const event of items.value) {
       if (event.actorId && !options.has(event.actorId))
         options.set(event.actorId, actorName(event));
@@ -326,6 +336,7 @@ export function useAuditController() {
       projectOptions.refresh(),
       environmentOptions.refresh(),
       peopleOptions.refresh(),
+      agentOptions.refresh(),
     ]);
   }
 

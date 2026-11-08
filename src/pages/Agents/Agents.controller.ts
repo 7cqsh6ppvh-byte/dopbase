@@ -2,8 +2,9 @@ import { computed, ref } from "vue";
 import { useRouter, type RouteLocationRaw } from "vue-router";
 import { useQuery, useQueryCache } from "@pinia/colada";
 import type { User } from "~/services/users.api";
+import type { Agent } from "~/services/agents.api";
 import type { Role } from "~/services/roles.api";
-import { revokePersonalToken } from "~/services/personal-tokens.api";
+import { revokeAgentToken } from "~/services/agents.api";
 import type { Grant } from "~/services/access.api";
 import { errorMessage } from "~/services/api-errors";
 import { useReauthentication } from "~/composable/reauthentication";
@@ -12,13 +13,14 @@ import type {
   PersonalToken,
 } from "~/services/personal-tokens.api";
 import { useAuthStore } from "~/stores/auth.store";
-import { userAccessQuery } from "~/queries/access";
+import { agentAccessQuery } from "~/queries/access";
+import { agentsQuery } from "~/queries/agents";
 import { loadFailure, onlyWhen, readQuery, shownData } from "~/queries/helpers";
 import { useInvalidate } from "~/queries/invalidate";
-import { agentTokensQuery } from "~/queries/personal-tokens";
+import { everyAgentTokensQuery } from "~/queries/personal-tokens";
 import { rolesQuery, usersQuery } from "~/queries/users";
 import { formatDate, formatRelativeTime } from "~/utils/format";
-import { isAgent, tokenState } from "~/pages/Users/people";
+import { tokenState } from "~/pages/Users/people";
 import { useAccountActions } from "~/pages/Users/account-actions";
 import { transferCandidates } from "./components/TransferOwnerDialog.controller";
 
@@ -29,7 +31,7 @@ export type AgentTokenStatus = "active" | "expiring" | "none" | "unknown";
 const EXPIRING_SOON_MS = 7 * 24 * 60 * 60 * 1000;
 
 export interface AgentRow {
-  agent: User;
+  agent: Agent;
   owner: string;
   token: PersonalToken | null;
   status: AgentTokenStatus;
@@ -86,44 +88,47 @@ export function useAgentsController() {
   const invalidate = useInvalidate();
   const markStale = useInvalidate({ refetch: false });
 
-  const accountList = useQuery(usersQuery);
-  // Roles only add detail, so a failure leaves them out.
+  const agentList = useQuery(agentsQuery);
+  // Roles and people only add detail, so a failure leaves them out. People
+  // are the possible new owners.
   const roleList = useQuery(rolesQuery);
-  const accounts = shownData<User[]>(accountList);
+  const peopleList = useQuery(usersQuery);
+  const listed = shownData<Agent[]>(agentList);
   const agentIds = computed(() =>
-    (accounts.value ?? []).filter(isAgent).map((agent) => agent.id),
+    (listed.value ?? []).map((agent) => agent.id),
   );
   // Each agent's tokens through its own entry, which its page reads too. A
   // list that fails shows as an unknown token state.
   const tokenLists = useQuery(() =>
     onlyWhen(
-      accounts.value !== null,
-      agentTokensQuery({ cache, agentIds: agentIds.value }),
+      listed.value !== null,
+      everyAgentTokensQuery({ cache, agentIds: agentIds.value }),
     ),
   );
   // Says so even above the old list, which may be out of date.
-  const loadError = loadFailure(accountList, "Could not load AI agents.", {
+  const loadError = loadFailure(agentList, "Could not load AI agents.", {
     withData: true,
   });
   const tokens = computed<Record<string, PersonalToken[] | null>>(
     () => tokenLists.data.value ?? {},
   );
   /** Null until the agents and their tokens have loaded. */
-  const agents = computed<User[] | null>(() => {
-    if (accounts.value && tokenLists.data.value)
-      return accounts.value.filter(isAgent);
+  const agents = computed<Agent[] | null>(() => {
+    if (listed.value && tokenLists.data.value) return listed.value;
     return loadError.value ? [] : null;
   });
-  const people = computed<User[]>(() =>
-    (accounts.value ?? []).filter((account) => !isAgent(account)),
-  );
+  const people = computed<User[]>(() => peopleList.data.value ?? []);
   const roles = computed<Role[]>(() => roleList.data.value ?? []);
   const filter = ref("");
   const ownerFilter = ref<string | null>(null);
 
   /** Tries again after a failed load. */
   async function load(): Promise<void> {
-    await Promise.all([accountList.refetch(), roleList.refresh()]);
+    await Promise.all([
+      agentList.refetch(),
+      roleList.refresh(),
+      peopleList.refresh(),
+    ]);
     await tokenLists.refresh();
   }
 
@@ -143,7 +148,7 @@ export function useAgentsController() {
   );
 
   /** Its owner while they may run agents, or anyone who manages agents. */
-  function canManageAgent(agent: User): boolean {
+  function canManageAgent(agent: Agent): boolean {
     return (
       auth.can("agents.manage") ||
       (auth.can("agents.view") && agent.ownerId === auth.session?.adminId)
@@ -207,7 +212,7 @@ export function useAgentsController() {
     const needle = filter.value.trim().toLowerCase();
     return rows.value.filter(
       (row) =>
-        (!needle || row.agent.email.toLowerCase().includes(needle)) &&
+        (!needle || row.agent.name.toLowerCase().includes(needle)) &&
         (!ownerFilter.value || row.owner === ownerFilter.value),
     );
   });
@@ -215,9 +220,9 @@ export function useAgentsController() {
   // Add
   const addOpen = ref(false);
 
-  async function added(agent: User): Promise<void> {
+  async function added(agent: Agent): Promise<void> {
     addOpen.value = false;
-    void markStale.usersChanged();
+    void markStale.agentsChanged();
     await router.push({ name: "agent", params: { agentId: agent.id } });
   }
 
@@ -231,7 +236,7 @@ export function useAgentsController() {
     tokenGrants.value = [];
     tokenFor.value = row;
     try {
-      const access = await readQuery(cache, userAccessQuery(row.agent.id));
+      const access = await readQuery(cache, agentAccessQuery(row.agent.id));
       // A later pick wins.
       if (tokenFor.value?.agent.id === row.agent.id)
         tokenGrants.value = access.grants;
@@ -249,11 +254,11 @@ export function useAgentsController() {
   }
 
   // Transfer
-  const transferring = ref<User | null>(null);
+  const transferring = ref<Agent | null>(null);
 
   async function transferred(): Promise<void> {
     transferring.value = null;
-    await invalidate.usersChanged();
+    await invalidate.agentsChanged();
   }
 
   // Revoke
@@ -277,7 +282,7 @@ export function useAgentsController() {
     revokeError.value = null;
     try {
       await runWithReauth(async () => {
-        await revokePersonalToken(row.agent.id, row.token!.id);
+        await revokeAgentToken(row.agent.id, row.token!.id);
       });
       revoking.value = null;
       await invalidate.personalTokensChanged();
@@ -289,7 +294,7 @@ export function useAgentsController() {
     }
   }
 
-  const actions = useAccountActions(() => invalidate.usersChanged());
+  const actions = useAccountActions(() => invalidate.agentsChanged());
 
   /** Root holds no personal tokens, so the hint to make one is for others. */
   const showsPersonalTokenHint = computed(

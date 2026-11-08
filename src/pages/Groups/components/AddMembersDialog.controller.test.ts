@@ -37,12 +37,13 @@ function open(target: MembersTarget | null = backend) {
   return useAddMembersDialog(
     ref(true),
     ref(target),
-    ref([root, lead, maya, reader, reviewBot]),
+    ref([root, lead, maya, reader]),
+    ref([reviewBot]),
   );
 }
 
 describe("useAddMembersDialog", () => {
-  it("offers everyone but root and the people already in the group", () => {
+  it("offers people and agents, but not root or anyone already in the group", () => {
     const dialog = open();
     expect(dialog.candidates.value.map((person) => person.id)).toEqual([
       "usr_lead",
@@ -51,7 +52,7 @@ describe("useAddMembersDialog", () => {
     ]);
   });
 
-  it("filters the list by email", () => {
+  it("filters the list by email or name", () => {
     const dialog = open();
     dialog.filter.value = "READ";
     expect(dialog.visible.value.map((person) => person.id)).toEqual([

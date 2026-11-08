@@ -74,6 +74,7 @@ export const keys = {
     ],
     /** `"me"` is the signed-in account. */
     user: (userId: string): EntryKey => ["access", "user", userId],
+    agent: (agentId: string): EntryKey => ["access", "agent", agentId],
   },
   groups: {
     root: ["groups"],
@@ -86,11 +87,17 @@ export const keys = {
     one: (userId: string): EntryKey => ["users", "one", userId],
     identities: ["users", "identities"],
   },
+  agents: {
+    root: ["agents"],
+    list: ["agents", "list"],
+    one: (agentId: string): EntryKey => ["agents", "one", agentId],
+  },
   roles: ["roles"],
   personalTokens: {
     root: ["personal-tokens"],
     /** `"me"` is the signed-in account. */
     user: (userId: string): EntryKey => ["personal-tokens", "user", userId],
+    agent: (agentId: string): EntryKey => ["personal-tokens", "agent", agentId],
     agents: (agentIds: readonly string[]): EntryKey => [
       "personal-tokens",
       "agents",

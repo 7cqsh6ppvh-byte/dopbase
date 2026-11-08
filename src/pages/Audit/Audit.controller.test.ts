@@ -5,6 +5,7 @@ import * as auditApi from "~/services/audit.api";
 import * as projectsApi from "~/services/projects.api";
 import * as environmentsApi from "~/services/environments.api";
 import * as usersApi from "~/services/users.api";
+import * as agentsApi from "~/services/agents.api";
 import { ApiError } from "~/services/http.client";
 import { mountController } from "~/tests/mount-controller";
 import { maya, reviewBot, settle, signInAs } from "~/tests/people";
@@ -22,6 +23,7 @@ vi.mock("~/services/audit.api");
 vi.mock("~/services/projects.api");
 vi.mock("~/services/environments.api");
 vi.mock("~/services/users.api");
+vi.mock("~/services/agents.api");
 
 const event: auditApi.AuditEvent = {
   id: "aud_1",
@@ -83,8 +85,8 @@ beforeEach(() => {
   ]);
   vi.mocked(usersApi.fetchUserIdentities).mockResolvedValue([
     { id: maya.id, email: maya.email },
-    { id: reviewBot.id, email: reviewBot.email },
   ]);
+  vi.mocked(agentsApi.fetchAgents).mockResolvedValue([reviewBot]);
 });
 
 describe("useAuditController", () => {
@@ -174,7 +176,7 @@ describe("useAuditController", () => {
     ]);
   });
 
-  it("preselects the Actor chip from ?actor= with the person's email", async () => {
+  it("preselects the Actor chip from ?actor= with the agent's name", async () => {
     signInAs(["audit.read", "users.view"]);
     route.query = { actor: "usr_bot" };
     const c = await mounted();

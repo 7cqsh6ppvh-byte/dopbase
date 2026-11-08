@@ -2,13 +2,14 @@
 import { toRef } from "vue";
 import { useTransferOwnerDialog } from "./TransferOwnerDialog.controller";
 import { DbAlert, DbButton, DbModal, DbSelect } from "~/components/ui";
+import type { Agent } from "~/services/agents.api";
 import type { User } from "~/services/users.api";
 import type { Role } from "~/services/roles.api";
 
 /** TransferOwnerDialog — picks the person an AI agent answers to. */
 const props = defineProps<{
   open: boolean;
-  agent: User | null;
+  agent: Agent | null;
   people: User[];
   roles: Role[];
 }>();
@@ -30,7 +31,7 @@ async function save(): Promise<void> {
 <template>
   <DbModal
     :open="open"
-    :title="`Transfer ${agent?.email ?? 'agent'}`"
+    :title="`Transfer ${agent?.name ?? 'agent'}`"
     @close="emit('close')">
     <form
       id="transfer-owner"

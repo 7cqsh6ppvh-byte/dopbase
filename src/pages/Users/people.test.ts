@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { isAgent, roleOf, signInMethod, tokenState, userLimit } from "./people";
+import {
+  accountName,
+  isAgent,
+  roleOf,
+  signInMethod,
+  tokenState,
+  userLimit,
+} from "./people";
 import {
   maya,
   memberRole,
@@ -14,15 +21,17 @@ import {
 const NOW = Date.parse("2026-10-31T12:00:00Z");
 
 describe("isAgent", () => {
-  it("treats only the AI agent role as an agent", () => {
+  it("tells an AI agent, which has a name, from a person, who has an email", () => {
     expect(isAgent(reviewBot)).toBe(true);
     expect(isAgent(maya)).toBe(false);
     expect(isAgent(root)).toBe(false);
+    expect(accountName(reviewBot)).toBe("review-bot");
+    expect(accountName(maya)).toBe("maya@dopbase.com");
   });
 });
 
 describe("userLimit", () => {
-  const people = [root, maya, reader, reviewBot];
+  const people = [root, maya, reader];
 
   it("is null when the server sets no limit", () => {
     expect(userLimit(people, null)).toBeNull();

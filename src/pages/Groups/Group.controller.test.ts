@@ -3,6 +3,7 @@ import { freshPinia } from "~/tests/pinia";
 import { addedLabel, useGroupController } from "./Group.controller";
 import * as accessApi from "~/services/access.api";
 import * as usersApi from "~/services/users.api";
+import * as agentsApi from "~/services/agents.api";
 import { ApiError } from "~/services/http.client";
 import { mountController } from "~/tests/mount-controller";
 import {
@@ -34,6 +35,7 @@ vi.mock("~/services/access.api", async (original) => ({
   deleteGroup: vi.fn(),
 }));
 vi.mock("~/services/users.api");
+vi.mock("~/services/agents.api");
 
 async function liveRoute(): Promise<{
   name: string;
@@ -63,7 +65,8 @@ beforeEach(async () => {
   current.name = "group";
   current.params = { groupId: "grp_backend" };
   vi.mocked(accessApi.fetchGroup).mockResolvedValue(detail);
-  vi.mocked(usersApi.fetchUsers).mockResolvedValue([lead, maya, reviewBot]);
+  vi.mocked(usersApi.fetchUsers).mockResolvedValue([lead, maya]);
+  vi.mocked(agentsApi.fetchAgents).mockResolvedValue([reviewBot]);
 });
 
 describe("addedLabel", () => {
@@ -112,6 +115,7 @@ describe("useGroupController", () => {
     const { controller } = mountController(useGroupController);
     await settle();
     expect(usersApi.fetchUsers).not.toHaveBeenCalled();
+    expect(agentsApi.fetchAgents).not.toHaveBeenCalled();
     expect(controller.memberRows.value.map((row) => row.role)).toEqual([
       "",
       "",

@@ -2,6 +2,7 @@ import { computed, ref, watch, type Ref } from "vue";
 import { addGroupMember } from "~/services/access.api";
 import type { GroupDetail } from "~/services/access.api";
 import type { User } from "~/services/users.api";
+import type { Agent } from "~/services/agents.api";
 import { errorMessage } from "~/services/api-errors";
 import { useReauthentication } from "~/composable/reauthentication";
 
@@ -12,15 +13,24 @@ export interface MembersTarget {
   memberIds: string[];
 }
 
+/** A person or AI agent that could join. */
+export interface MemberCandidate {
+  id: string;
+  /** The person's email, or the agent's name. */
+  label: string;
+  role: string;
+}
+
 /**
- * Add members: pick any number of accounts that aren't in the group yet
- * and add them in one go, behind one password confirmation. Root never
- * joins groups, so it isn't offered.
+ * Add members: pick any number of people and AI agents that aren't in the
+ * group yet and add them in one go, behind one password confirmation.
+ * Root never joins groups, so it isn't offered.
  */
 export function useAddMembersDialog(
   open: Ref<boolean>,
   target: Ref<MembersTarget | null>,
   people: Ref<User[]>,
+  agents: Ref<Agent[]> = ref([]),
 ) {
   const { runWithReauth } = useReauthentication();
 
@@ -30,18 +40,29 @@ export function useAddMembersDialog(
   const error = ref<string | null>(null);
   const saved = ref<GroupDetail | null>(null);
 
-  const candidates = computed(() => {
+  const candidates = computed<MemberCandidate[]>(() => {
     const members = new Set(target.value?.memberIds ?? []);
-    return people.value.filter(
-      (person) => person.role !== "root" && !members.has(person.id),
-    );
+    return [
+      ...people.value
+        .filter((person) => person.role !== "root")
+        .map((person) => ({
+          id: person.id,
+          label: person.email,
+          role: person.roleName ?? person.role,
+        })),
+      ...agents.value.map((agent) => ({
+        id: agent.id,
+        label: agent.name,
+        role: agent.roleName,
+      })),
+    ].filter((candidate) => !members.has(candidate.id));
   });
 
   const visible = computed(() => {
     const needle = filter.value.trim().toLowerCase();
     return needle
-      ? candidates.value.filter((person) =>
-          person.email.toLowerCase().includes(needle),
+      ? candidates.value.filter((candidate) =>
+          candidate.label.toLowerCase().includes(needle),
         )
       : candidates.value;
   });

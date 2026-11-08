@@ -8,19 +8,19 @@ import { fetchRoles } from "~/services/roles.api";
 import { keys } from "./keys";
 import { RARELY_CHANGES } from "./options";
 
-/** Every account, people and AI agents alike. */
+/** Every person who signs in. AI agents are in `agentsQuery`. */
 export const usersQuery = defineQueryOptions({
   key: keys.users.list,
   query: ({ signal }) => fetchUsers(signal),
 });
 
-/** One account. */
+/** One person. */
 export const userQuery = defineQueryOptions((userId: string) => ({
   key: keys.users.one(userId),
   query: ({ signal }) => fetchUser(userId, signal),
 }));
 
-/** Every account's id and email, for filters. */
+/** Every person's id and email, for filters. */
 export const userIdentitiesQuery = defineQueryOptions({
   key: keys.users.identities,
   query: ({ signal }) => fetchUserIdentities(signal),

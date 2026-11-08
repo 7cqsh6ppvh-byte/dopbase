@@ -3,6 +3,7 @@ import { freshPinia } from "~/tests/pinia";
 import { nextTick } from "vue";
 import { useUserController } from "./User.controller";
 import * as usersApi from "~/services/users.api";
+import * as agentsApi from "~/services/agents.api";
 import * as rolesApi from "~/services/roles.api";
 import * as accessApi from "~/services/access.api";
 import * as authApi from "~/services/auth.api";
@@ -46,6 +47,7 @@ vi.mock("vue-router", () => ({
   useRouter: () => ({ push, replace }),
 }));
 vi.mock("~/services/users.api");
+vi.mock("~/services/agents.api");
 vi.mock("~/services/roles.api");
 vi.mock("~/services/auth.api");
 vi.mock("~/services/personal-tokens.api");
@@ -77,6 +79,9 @@ beforeEach(() => {
   route.params = { userId: "usr_maya" };
   vi.mocked(usersApi.fetchUser).mockImplementation(async (id) =>
     id === "usr_maya" ? maya : userFixture({ id, email: `${id}@dopbase.com` }),
+  );
+  vi.mocked(agentsApi.fetchAgent).mockRejectedValue(
+    new ApiError(404, { AGENT_NOT_FOUND: "No agent with that id." }),
   );
   vi.mocked(accessApi.fetchUserAccess).mockResolvedValue(accessFixture());
   vi.mocked(accessApi.fetchGroups).mockResolvedValue([backend, frontend]);
@@ -134,9 +139,14 @@ describe("useUserController", () => {
       expect(c.created.value).not.toBe("");
     });
 
-    it("sends an AI agent to its own page", async () => {
-      vi.mocked(usersApi.fetchUser).mockResolvedValue(reviewBot);
+    it("sends an AI agent's old link to its own page", async () => {
+      route.params = { userId: "usr_bot" };
+      vi.mocked(usersApi.fetchUser).mockRejectedValue(
+        new ApiError(404, { USER_NOT_FOUND: "No account with that id." }),
+      );
+      vi.mocked(agentsApi.fetchAgent).mockResolvedValue(reviewBot);
       const c = await open();
+      await settle();
 
       expect(replace).toHaveBeenCalledWith({
         name: "agent",
@@ -147,8 +157,13 @@ describe("useUserController", () => {
 
     it("sends an AI agent's tokens link to the agent's Tokens tab", async () => {
       route.name = "user-tokens";
-      vi.mocked(usersApi.fetchUser).mockResolvedValue(reviewBot);
+      route.params = { userId: "usr_bot" };
+      vi.mocked(usersApi.fetchUser).mockRejectedValue(
+        new ApiError(404, { USER_NOT_FOUND: "No account with that id." }),
+      );
+      vi.mocked(agentsApi.fetchAgent).mockResolvedValue(reviewBot);
       await open();
+      await settle();
 
       expect(replace).toHaveBeenCalledWith({
         name: "agent-tokens",
@@ -207,7 +222,6 @@ describe("useUserController", () => {
       vi.mocked(usersApi.fetchUser).mockResolvedValue(person);
       vi.mocked(usersApi.fetchUsers).mockResolvedValue([
         root,
-        reviewBot,
         person,
         ...Array.from({ length: active }, (_, index) =>
           userFixture({ id: `usr_p${index}`, email: `p${index}@dopbase.com` }),

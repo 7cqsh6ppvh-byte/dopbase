@@ -53,7 +53,8 @@ export type Capability =
  */
 export type Feature = "sso" | "rbac" | "rbac.roles";
 
-export type PrincipalType = "user" | "group";
+/** A person, an AI agent or a group. */
+export type PrincipalType = "user" | "agent" | "group";
 /** `audit` is for audit tokens only, never a grant. */
 export type ScopeType = "all" | "project" | "environment" | "audit";
 
@@ -61,10 +62,8 @@ export interface Grant {
   id: string;
   principalType: PrincipalType;
   principalId: string;
-  /** The user's email or the group's name. */
+  /** The person's email, or the agent's or group's name. */
   principalLabel: string;
-  /** True when the principal is an AI agent. */
-  principalAgent: boolean;
   scopeType: ScopeType;
   scopeId: string;
   /** `project` or `project/environment`. Empty for all projects. */
@@ -95,8 +94,10 @@ export interface GroupRef {
   name: string;
 }
 
+/** What a person or AI agent reaches. */
 export interface UserAccess {
   userId: string;
+  /** The person's email, or the agent's name. */
   email: string;
   roleName: string;
   maxLevel: Level;
@@ -127,8 +128,10 @@ export interface GroupSummary extends Group {
   grants: Grant[];
 }
 
+/** A person or an AI agent in a group. */
 export interface GroupMember {
   id: string;
+  /** The person's email, or the agent's name. */
   email: string;
   addedAt: string;
   addedBy: AccountRef | null;
