@@ -81,6 +81,10 @@ pipelines and containers, and lets the master key live in a cloud key service.
 - PostgreSQL as a storage backend next to SQLite
 - SDKs for Node.js, Python, and Go
 
+We plan to stop restoring 0.1.x backups in 0.3.0. Move any 0.1.x instance to
+0.2.x first, because going straight from 0.1.x to 0.3.0 won't be supported.
+See [Upgrade to 0.2.0](/self-hosting/upgrade-to-0-2).
+
 ## v0.4.0: Compliance and operations
 
 Version 0.4 is for organizations with audit and compliance requirements, and

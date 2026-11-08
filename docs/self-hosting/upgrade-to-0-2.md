@@ -11,6 +11,9 @@ up first. Instead, you take a backup on 0.1.x and restore it into a fresh
 0.2.0 instance. Restore notices the backup is from 0.1.x and upgrades it on
 the way in.
 
+Don't skip this release. We plan to drop 0.1.x restores in 0.3.0, so a 0.1.x
+instance has to move to 0.2.x before it can move to 0.3.0.
+
 ## Steps
 
 1. On 0.1.x, take a backup and save it to the current folder:
