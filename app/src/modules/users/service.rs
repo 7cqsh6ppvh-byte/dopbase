@@ -307,6 +307,14 @@ async fn require_room(
   Ok(())
 }
 
+/// Refused when a person still owns AI agents.
+fn owns_agents() -> HttpError {
+  HttpError::conflict(
+    "OWNS_AI_AGENTS",
+    "This person owns AI agents. Delete them or give them another owner first.",
+  )
+}
+
 /// Refused when a request gives a person an owner.
 fn only_agents_have_owners() -> HttpError {
   HttpError::bad_request("OWNER_INVALID", "Only AI agents have an owner.")
@@ -873,13 +881,17 @@ pub(crate) async fn delete_account(
   }
   require_account_change(state, identity, id, &account, false).await?;
   if repository::owned_count(state.db.pool(), id).await? > 0 {
-    return Err(HttpError::conflict(
-      "OWNS_AI_AGENTS",
-      "This person owns AI agents. Delete them or give them another owner first.",
-    ));
+    return Err(owns_agents());
   }
   let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
-  repository::delete(&mut tx, id).await?;
+  // An agent handed to them since the count still holds them back: the
+  // owner key refuses the delete.
+  if let Err(error) = repository::delete(&mut tx, id).await {
+    if error.to_string().contains("FOREIGN KEY") {
+      return Err(owns_agents());
+    }
+    return Err(error.into());
+  }
   common::audit(
     &mut tx,
     identity.audit_actor_type(),
