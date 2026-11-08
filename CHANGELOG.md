@@ -181,12 +181,15 @@ All notable changes to Dopbase are documented in this file.
   people only, and answers `400` `ROLE_INVALID` for a role that uses tokens
   only. AI agents use `GET` and `POST /api/v1/agents`, `GET`, `PATCH` and
   `DELETE /api/v1/agents/{id}`, and `/disable`, `/enable`, `/access` and
-  `/tokens` under it. An agent has a `name` instead of an `email`, new ones get
-  an `agt_` id, and an id of the other kind answers `404`. Grants take
-  `principalType` `agent` for an AI agent. The database itself now refuses a
-  session, passcode or single sign-on link for an agent, and an agent owned by
-  anything but a person. Restoring a 0.1.x backup sorts its accounts into the
-  new tables.
+  `/tokens` under it. An agent has a `name` instead of an `email`, and new ones
+  get an `agt_` id. An id of the other kind gets the answer a missing id gets,
+  so the answer doesn't give away which kind an id is. `me` under
+  `/api/v1/agents` only ever means an AI agent. Grants take `principalType`
+  `agent` for an AI agent. The database itself now refuses a session, passcode
+  or single sign-on link for an agent, and an agent owned by anything but a
+  person. An account missing its person or agent details is left out of lists
+  and the **Status** page flags it. Restoring a 0.1.x backup sorts its accounts
+  into the new tables.
 - The role editor no longer lists `grants.manage`, which Dopbase doesn't check
   yet. A role that has it keeps it.
 - **Breaking:** Refused admin requests say `Your role does not allow this operation.`
