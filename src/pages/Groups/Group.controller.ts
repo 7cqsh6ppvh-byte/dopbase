@@ -75,16 +75,14 @@ export function useGroupController() {
   const groupDetail = useQuery(() =>
     onlyWhen(groupId.value !== "", groupQuery(groupId.value)),
   );
-  // Member roles come from the people and agents lists; without the right
-  // to read them the column stays empty.
+  // Member roles come from the people and agents lists: people need
+  // users.view, agents agents.view_all or owning them with agents.view.
+  // Without that the column stays empty.
   const peopleList = useQuery(() =>
     onlyWhen(auth.can("users.view"), usersQuery),
   );
   const agentList = useQuery(() =>
-    onlyWhen(
-      auth.can("users.view", "agents.view", "agents.view_all", "agents.manage"),
-      agentsQuery,
-    ),
+    onlyWhen(auth.can("agents.view", "agents.view_all"), agentsQuery),
   );
   const detail = shownData<GroupDetail>(groupDetail);
   const people = computed<User[]>(() => peopleList.data.value ?? []);

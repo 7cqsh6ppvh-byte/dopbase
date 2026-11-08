@@ -177,7 +177,7 @@ describe("useAuditController", () => {
   });
 
   it("preselects the Actor chip from ?actor= with the agent's name", async () => {
-    signInAs(["audit.read", "users.view"]);
+    signInAs(["audit.read", "agents.view_all"]);
     route.query = { actor: "usr_bot" };
     const c = await mounted();
 

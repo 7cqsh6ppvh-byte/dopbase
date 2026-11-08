@@ -70,16 +70,13 @@ export function useGroupsController() {
   const markStale = useInvalidate({ refetch: false });
 
   const groupList = useQuery(groupsQuery);
-  // Picking people needs users.view, and agents the right to see them;
-  // without either, Add members has nobody.
+  // Picking people needs users.view. Agents show to agents.view_all, and to
+  // their owner with agents.view; without either, Add members has nobody.
   const peopleList = useQuery(() =>
     onlyWhen(auth.can("users.view"), usersQuery),
   );
   const agentList = useQuery(() =>
-    onlyWhen(
-      auth.can("users.view", "agents.view", "agents.view_all", "agents.manage"),
-      agentsQuery,
-    ),
+    onlyWhen(auth.can("agents.view", "agents.view_all"), agentsQuery),
   );
   const groupData = shownData<GroupSummary[]>(groupList);
   // Says so even above the old list, which may be out of date.

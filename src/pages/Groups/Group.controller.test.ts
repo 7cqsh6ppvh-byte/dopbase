@@ -81,7 +81,7 @@ describe("addedLabel", () => {
 
 describe("useGroupController", () => {
   it("loads the group with each member's role and page", async () => {
-    signInAs(["users.view", "groups.manage"]);
+    signInAs(["users.view", "agents.view_all", "groups.manage"]);
     const { controller } = mountController(useGroupController);
     await settle();
     expect(accessApi.fetchGroup).toHaveBeenCalledWith(

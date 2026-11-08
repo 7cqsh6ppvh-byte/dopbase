@@ -147,10 +147,7 @@ export function useAuditController() {
     onlyWhen(auth.can("users.view"), userIdentitiesQuery),
   );
   const agentOptions = useQuery(() =>
-    onlyWhen(
-      auth.can("users.view", "agents.view", "agents.view_all", "agents.manage"),
-      agentsQuery,
-    ),
+    onlyWhen(auth.can("agents.view", "agents.view_all"), agentsQuery),
   );
   const projects = computed<Project[]>(() => projectOptions.data.value ?? []);
   const environments = computed<Environment[]>(

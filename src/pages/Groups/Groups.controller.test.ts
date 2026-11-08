@@ -100,7 +100,7 @@ describe("group rows", () => {
 
 describe("useGroupsController", () => {
   it("loads groups and the people and agents who could join them", async () => {
-    signInAs(["users.view", "groups.manage"]);
+    signInAs(["users.view", "agents.view_all", "groups.manage"]);
     const { controller } = mountController(useGroupsController);
     await controller.load();
     expect(controller.rows.value.map((row) => row.group.name)).toEqual([
@@ -110,6 +110,15 @@ describe("useGroupsController", () => {
     expect(controller.people.value).toHaveLength(4);
     expect(controller.agents.value).toEqual([reviewBot]);
     expect(controller.canManage.value).toBe(true);
+  });
+
+  it("doesn't ask for AI agents with users.view alone, which shows none", async () => {
+    signInAs(["users.view", "groups.manage"]);
+    const { controller } = mountController(useGroupsController);
+    await controller.load();
+    expect(usersApi.fetchUsers).toHaveBeenCalled();
+    expect(agentsApi.fetchAgents).not.toHaveBeenCalled();
+    expect(controller.agents.value).toEqual([]);
   });
 
   it("doesn't ask for people without users.view", async () => {
