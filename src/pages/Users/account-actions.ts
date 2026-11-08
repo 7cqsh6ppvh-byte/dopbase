@@ -101,7 +101,8 @@ export function useAccountActions(
           if (action.kind === "disable") await disableAgent(id);
           else if (action.kind === "enable") await enableAgent(id);
           else if (action.kind === "delete") await deleteAgent(id);
-          // Agents have no single sign-on to unlink.
+          // Agents never sign in, so there's no single sign-on to unlink.
+          else throw new Error("AI agents have no single sign-on to unlink.");
         } else if (action.kind === "disable") await disableUser(id);
         else if (action.kind === "enable") await enableUser(id);
         else if (action.kind === "unlink") await unlinkUserSso(id);

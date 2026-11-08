@@ -107,6 +107,18 @@ describe("useAccountActions", () => {
     expect(usersApi.unlinkUserSso).toHaveBeenCalledWith("usr_maya");
   });
 
+  it("refuses to unlink single sign-on for an AI agent, which has none", async () => {
+    const done = vi.fn();
+    const actions = useAccountActions(done);
+    actions.ask("unlink", reviewBot);
+    await actions.confirm();
+    expect(usersApi.unlinkUserSso).not.toHaveBeenCalled();
+    expect(done).not.toHaveBeenCalled();
+    expect(actions.error.value).toBe(
+      "AI agents have no single sign-on to unlink.",
+    );
+  });
+
   it("asks for the email before deleting an account", async () => {
     const done = vi.fn();
     const actions = useAccountActions(done);
