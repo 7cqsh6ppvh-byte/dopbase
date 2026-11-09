@@ -656,6 +656,22 @@ fn token_create_expiry_flag_accepts_hours_and_days_up_to_a_year() {
       "accepted {value}"
     );
   }
+  // A malformed value gets the runner rule, not the shared one that
+  // offers `never` and three years.
+  let error = Cli::try_parse_from([
+    "dopbase",
+    "token",
+    "create",
+    "env_123456",
+    "--name",
+    "deploy",
+    "--expires-in",
+    "30m",
+  ])
+  .unwrap_err()
+  .to_string();
+  assert!(error.contains("up to 365d"), "{error}");
+  assert!(!error.contains("Use never"), "{error}");
 }
 
 #[test]

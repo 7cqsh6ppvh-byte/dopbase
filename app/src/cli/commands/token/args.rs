@@ -19,7 +19,11 @@ fn parse_runner_expiry(value: &str) -> Result<String, String> {
       "Runner tokens last at most {RUNNER_TOKEN_MAX_DAYS} days."
     )),
     Ok(None) => Err("Runner tokens always expire. Use a number of hours or days.".into()),
-    Err(message) => Err(message.to_owned()),
+    // The shared parser's message offers `never` and three years, which
+    // runner tokens don't allow.
+    Err(_) => Err(format!(
+      "Use a whole number of hours or days, such as 12h or 90d, up to {RUNNER_TOKEN_MAX_DAYS}d. Runner tokens always expire."
+    )),
   }
 }
 
