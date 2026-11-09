@@ -37,7 +37,7 @@ test(
       expect(file.suggestedFilename()).toBe("master.key");
       const saved = await readFile(await file.path());
       const onDisk = await readFile(join(app.dataDir, "master.key"));
-      expect(saved.equals(onDisk)).toBe(true);
+      expect(saved.equals(new Uint8Array(onDisk))).toBe(true);
     });
     await step("The download is confirmed", async () => {
       await expect(
