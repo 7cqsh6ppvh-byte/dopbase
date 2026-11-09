@@ -200,11 +200,15 @@ test(
             env: cleanEnv(cliEnv),
           });
           let stderr = "";
-          const link = new Promise<string>((done) => {
+          // The CLI prints the link, then the code. Stderr can arrive in
+          // several chunks, so wait for the code and the whitespace after it:
+          // by then the link and the code are both complete.
+          const link = new Promise<{ url: string; code: string }>((done) => {
             login.stderr.on("data", (chunk) => {
               stderr += chunk;
-              const url = stderr.match(/(http\S+\/cli\/approve\S*)/)?.[1];
-              if (url) done(url);
+              const url = stderr.match(/(http\S+\/cli\/approve\S*)\s/)?.[1];
+              const code = stderr.match(/shows this code:\s+(\S+)\s/)?.[1];
+              if (url && code) done({ url, code });
             });
           });
           const exited = new Promise<number | null>((done) =>
@@ -212,7 +216,7 @@ test(
           );
           try {
             // Fail fast with the CLI's output if it exits before the link.
-            const url = await Promise.race([
+            const { url, code } = await Promise.race([
               link,
               exited.then((code) => {
                 throw new Error(
@@ -221,7 +225,6 @@ test(
               }),
             ]);
             await memberPage.goto(url);
-            const code = stderr.match(/shows this code:\s+(\S+)/)?.[1];
             // The page checks the session first; wait until it shows either
             // the review or the code form before deciding which one it is.
             const review = memberPage.getByTestId("cli-review");
@@ -229,10 +232,7 @@ test(
               review.or(memberPage.getByTestId("cli-code-form")),
             ).toBeVisible();
             if (!(await review.isVisible())) {
-              await memberPage
-                .getByRole("textbox")
-                .first()
-                .fill(code ?? "");
+              await memberPage.getByRole("textbox").first().fill(code);
               await memberPage
                 .getByRole("button", { name: "Continue" })
                 .click();
