@@ -209,7 +209,8 @@ pub fn require_recent_auth(identity: &AuthIdentity) -> Result<(), HttpError> {
       "Please confirm your password before continuing.",
     ));
   }
-  require_account(identity).map(|_| ())
+  // Only a session can show a recent sign-in. A personal token never can.
+  require_person(identity).map(|_| ())
 }
 
 pub struct OptionalIdentity(pub Option<AuthIdentity>);
