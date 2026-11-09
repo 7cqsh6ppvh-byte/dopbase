@@ -129,7 +129,13 @@ pre.out { background: var(--code); border-radius: 8px; padding: 10px 12px; font-
 
   function esc(s) { return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
   function rich(s) { return esc(s).replace(/\x60([^\x60]+)\x60/g, "<code>$1</code>"); }
-  function link(path) { return "../../" + String(path).split("/").map(encodeURIComponent).join("/"); }
+  // Files under .e2e/ link relative to report/, so the CI artifact (which
+  // holds .e2e/'s contents at its root) still opens them once extracted.
+  function link(path) {
+    var p = String(path);
+    var rel = p.indexOf(".e2e/") === 0 ? "../" + p.slice(".e2e/".length) : "../../" + p;
+    return rel.split("/").map(encodeURIComponent).join("/");
+  }
   function time(ms) {
     if (ms == null) return "";
     if (ms < 1000) return ms + "ms";
@@ -229,7 +235,9 @@ pre.out { background: var(--code); border-radius: 8px; padding: 10px 12px; font-
     }).join("") + "</ol>";
   }
   function rerun(t) {
-    return "bun run test:e2e --project " + t.project + ' --grep "' + t.title.replace(/"/g, '\\"').slice(0, 60) + '"';
+    // Same escaping as e2e/run.ts: a regex for --grep, single-quoted for the shell.
+    var pattern = t.title.slice(0, 60).replace(/[.*+?^$\{}()|[\]\\]/g, "\\$&").replace(/'/g, "'\\''");
+    return "bun run test:e2e --project " + t.project + " --grep '" + pattern + "'";
   }
   function attachmentsHtml(t, failureView) {
     var out = "", files = [];

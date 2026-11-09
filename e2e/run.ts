@@ -212,8 +212,14 @@ function printAgentSummary(
     if (test.attachments.some((a) => a.name === "server.log")) {
       console.log("  server.log: in the report's Failures tab");
     }
+    // --grep is a regex and the shell would expand $ and backticks, so
+    // escape the title for both.
+    const pattern = test.title
+      .slice(0, 60)
+      .replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+      .replace(/'/g, "'\\''");
     console.log(
-      `  rerun: bun run test:e2e --project ${test.project} --grep "${test.title.slice(0, 60)}"`,
+      `  rerun: bun run test:e2e --project ${test.project} --grep '${pattern}'`,
     );
   }
   if (failures.length > 10)
