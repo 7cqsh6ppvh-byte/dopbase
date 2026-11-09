@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-    <b>Dopbase</b>: keep .env secrets away from AI coding agent - Self-hosted, open-source secrets manager for Claude Code, Cursor, and Codex users. Delete the .env, run with secrets, and give agents access to only the secrets they need.
+    <b>Dopbase</b>: keep .env secrets away from AI coding agent<br/>Self-hosted, open-source secrets manager for Claude Code, Cursor, and Codex users.
 </p>
 
 <p align="center">
@@ -43,7 +43,7 @@
   <sub>The Admin UI ships inside the Dopbase executable, so there is no separate frontend to deploy.</sub>
 </p>
 
-Dopbase keeps application secrets organized by project and environment on infrastructure you control. Runtime data stays separate from the executable: its SQLite database, configuration, and master key live under `~/.dopbase` by default.
+Delete the .env, run with secrets, and give agents access to only the secrets they need. Dopbase keeps application secrets organized by project and environment on infrastructure you control. Runtime data stays separate from the executable: its SQLite database, configuration, and master key live under `~/.dopbase` by default.
 
 ## Quick start
 
