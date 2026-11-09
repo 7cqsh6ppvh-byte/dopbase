@@ -103,6 +103,7 @@ function waitForBoot(
       child.stdout?.off("data", onData);
       child.stderr?.off("data", onData);
       child.off("exit", onExit);
+      child.off("error", onError);
       if (error) fail(error);
       else done(boot ?? {});
     };
@@ -118,9 +119,12 @@ function waitForBoot(
     };
     const onExit = (code: number | null) =>
       finish(new Error(`Server exited with code ${code}:\n${output}`));
+    const onError = (error: Error) =>
+      finish(new Error(`Server failed to start: ${error.message}\n${output}`));
     child.stdout?.on("data", onData);
     child.stderr?.on("data", onData);
     child.once("exit", onExit);
+    child.once("error", onError);
     if (!expectToken) {
       waitForHealth(url).then(
         () => finish(),
@@ -168,8 +172,16 @@ async function bootOnce(root: string, opts: ServerOptions): Promise<Server> {
     env: cleanEnv({ HOME: root, DOPBASE_ROOT_EMAIL: "", ...opts.env }),
   });
   // "close" comes after the process exits and both pipes have ended, so no
-  // output arrives after it. It also fires when the spawn itself fails.
-  const closed = new Promise<void>((done) => child.once("close", () => done()));
+  // output arrives after it. A failed spawn (e.g. ENOENT for a missing
+  // binary) emits only "error": without a listener it would crash the
+  // worker, and "close" would never come, so it settles `closed` too.
+  const closed = new Promise<void>((done) => {
+    child.once("close", () => done());
+    child.on("error", (error) => {
+      log.write(`spawn error: ${error.message}\n`);
+      done();
+    });
+  });
   // One listener for the life of the server: it copies the output to the
   // log and keeps the pipes drained, or the server blocks once a pipe
   // buffer fills.

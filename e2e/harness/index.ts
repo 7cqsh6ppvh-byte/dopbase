@@ -314,22 +314,30 @@ export class App {
         const dir = await this.clientDir(account.email);
         const approver = await this.apiAs(account);
         let approval: Promise<unknown> | undefined;
+        // Kept until the login finishes, so a failed approval surfaces as
+        // itself instead of as an unhandled rejection mid-login.
+        let approvalError: { error: unknown } | undefined;
         const result = await runCli(["login", "--browser"], {
           env: { ...this.server.cliEnv, DOPBASE_DATA_DIR: dir },
           timeoutMs: 45_000,
           onStderr: (text) => {
             const code = text.match(/shows this code:\s+(\S+)/)?.[1];
             if (code && !approval) {
-              approval = approver.send(
-                "POST",
-                "/auth/cli/approve",
-                { userCode: code },
-                { record: false },
-              );
+              approval = approver
+                .send(
+                  "POST",
+                  "/auth/cli/approve",
+                  { userCode: code },
+                  { record: false },
+                )
+                .catch((error: unknown) => {
+                  approvalError = { error };
+                });
             }
           },
         });
         const approved = await approval;
+        if (approvalError) throw approvalError.error;
         if (result.code !== 0) {
           throw new Error(
             `dopbase login --browser for ${account.email} failed (exit ${result.code}):\n${result.stderr}\napproval: ${JSON.stringify(approved)}`,

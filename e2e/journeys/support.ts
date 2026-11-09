@@ -182,9 +182,15 @@ export class LocalServer {
     this.child = child;
     // "close" comes after both pipes end, so no chunk reaches an ended log.
     // stop() awaits it too, so the log is complete once the server stops.
-    this.closed = new Promise<void>((done) =>
-      child.once("close", () => log.end(done)),
-    );
+    // A failed spawn (e.g. a missing binary) emits only "error", which would
+    // crash the worker without a listener and never reach "close".
+    this.closed = new Promise<void>((done) => {
+      child.once("close", () => log.end(done));
+      child.on("error", (error) => {
+        log.write(`spawn error: ${error.message}\n`);
+        log.end(done);
+      });
+    });
     let output = "";
     const token = new Promise<void>((done, fail) => {
       const onData = (chunk: Buffer) => {
@@ -202,10 +208,15 @@ export class LocalServer {
       child.once("exit", (code) =>
         fail(new Error(`Server exited with code ${code}:\n${output}`)),
       );
+      child.once("error", (error) =>
+        fail(new Error(`Server failed to start: ${error.message}`)),
+      );
     });
     token.catch(() => undefined);
+    // Settles only on a failure, so a dead server stops the health wait.
+    const died = token.then(() => new Promise<never>(() => undefined));
     try {
-      await waitForHealth(this.url);
+      await Promise.race([waitForHealth(this.url), died]);
       if (fresh) await token;
     } catch (error) {
       // Don't leave a half-started server holding the port and data dir.
@@ -261,22 +272,34 @@ export class LocalServer {
     const env = this.cliEnv(join(this.root, `client-${randomUUID()}`));
     const api = await this.apiAs(account);
     let approval: Promise<unknown> | undefined;
-    const result = await runCli(["login", "--browser"], {
-      env,
-      timeoutMs: 45_000,
-      onStderr: (text) => {
-        const code = text.match(/shows this code:\s+(\S+)/)?.[1];
-        if (code && !approval)
-          approval = api.send(
-            "POST",
-            "/auth/cli/approve",
-            { userCode: code },
-            { record: false },
-          );
-      },
-    });
-    await approval;
-    await api.dispose();
+    // Kept until the login finishes, so a failed approval surfaces as itself
+    // instead of as an unhandled rejection mid-login.
+    let approvalError: { error: unknown } | undefined;
+    let result: Awaited<ReturnType<typeof runCli>>;
+    try {
+      result = await runCli(["login", "--browser"], {
+        env,
+        timeoutMs: 45_000,
+        onStderr: (text) => {
+          const code = text.match(/shows this code:\s+(\S+)/)?.[1];
+          if (code && !approval)
+            approval = api
+              .send(
+                "POST",
+                "/auth/cli/approve",
+                { userCode: code },
+                { record: false },
+              )
+              .catch((error: unknown) => {
+                approvalError = { error };
+              });
+        },
+      });
+      await approval;
+    } finally {
+      await api.dispose();
+    }
+    if (approvalError) throw approvalError.error;
     expect(result.code, result.stderr).toBe(0);
     return env;
   }
