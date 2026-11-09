@@ -61,4 +61,27 @@ const run = spawnSync(
   ],
   { cwd: ROOT, stdio: "inherit" },
 );
+
+// The tests run as root, so on Linux everything they wrote to ./.e2e is
+// owned by root and the next local run can't clean it up. Hand it back,
+// even when the run failed or was interrupted.
+const uid = process.getuid?.();
+const gid = process.getgid?.();
+if (uid !== undefined && gid !== undefined && uid !== 0) {
+  spawnSync(
+    "docker",
+    [
+      "run",
+      "--rm",
+      "--volume",
+      `${join(ROOT, ".e2e")}:/workspace/.e2e`,
+      IMAGE,
+      "chown",
+      "-R",
+      `${uid}:${gid}`,
+      "/workspace/.e2e",
+    ],
+    { cwd: ROOT, stdio: "inherit" },
+  );
+}
 process.exit(run.status ?? 1);
