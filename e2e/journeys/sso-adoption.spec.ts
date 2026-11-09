@@ -213,7 +213,13 @@ test(
           try {
             await memberPage.goto(await link);
             const code = stderr.match(/shows this code:\s+(\S+)/)?.[1];
-            if (!(await memberPage.getByTestId("cli-review").isVisible())) {
+            // The page checks the session first; wait until it shows either
+            // the review or the code form before deciding which one it is.
+            const review = memberPage.getByTestId("cli-review");
+            await expect(
+              review.or(memberPage.getByTestId("cli-code-form")),
+            ).toBeVisible();
+            if (!(await review.isVisible())) {
               await memberPage
                 .getByRole("textbox")
                 .first()
@@ -226,7 +232,14 @@ test(
               memberPage.getByTestId("cli-account-email"),
             ).toHaveText(member.email);
             await memberPage.getByTestId("cli-approve").click();
-            expect(await exited, stderr).toBe(0);
+            await expect(memberPage.getByTestId("cli-done")).toBeVisible();
+            const exitCode = await Promise.race([
+              exited,
+              new Promise<"timeout">((done) =>
+                setTimeout(() => done("timeout"), 30_000),
+              ),
+            ]);
+            expect(exitCode, stderr).toBe(0);
           } finally {
             login.kill();
           }
