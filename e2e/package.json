@@ -3,12 +3,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "bun run test:cli && bun run test:api && bun run test:ui",
-    "test:cli": "bun test ./cli --timeout 30000",
-    "test:api": "playwright test --project=api",
-    "test:ui": "playwright test --project=ui",
+    "test": "bun ./run.ts",
     "typecheck": "tsc6 -p .",
-    "install:browsers": "playwright install chromium"
+    "install:browsers": "playwright install chromium",
+    "fixture:upgrade": "bun ./fixtures/upgrade/build.ts"
   },
   "devDependencies": {
     "@playwright/test": "1.64.1",
