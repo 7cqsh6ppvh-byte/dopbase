@@ -28,11 +28,18 @@ there.
 
 ## Repository layout
 
-| Path    | Purpose                                           |
-| ------- | ------------------------------------------------- |
-| `app/`  | Rust service, command-line application, and tests |
-| `src/`  | Vue application, frontend tests, and shared setup |
-| `docs/` | Public VitePress documentation                    |
+| Path       | Purpose                                           |
+| ---------- | ------------------------------------------------- |
+| `app/`     | Rust service, command-line application, and tests |
+| `ui/`      | Vue application, frontend tests, and shared setup |
+| `docs/`    | Public VitePress documentation                    |
+| `e2e/`     | End-to-end tests that drive the release binary    |
+| `config/`  | Build settings shared by `ui/` and `docs/`        |
+| `scripts/` | Development, release, and GitHub template scripts |
+
+`ui/`, `docs/`, and `e2e/` are Bun workspaces. Each declares its own packages
+in its `package.json`, and `bun install` at the root installs all of them. Run
+every command from the root; the root scripts hand off to the right folder.
 
 The Rust service and Vue application are still scaffolding. Product behavior should stay consistent with the public documentation, but implementation findings may require the documentation to change.
 
@@ -72,7 +79,7 @@ GitHub fills new pull requests with the repository template. Complete every
 section and check each checklist item. The template check must pass before the
 pull request can merge.
 
-Do not commit generated output from `dist/`, `docs/.vitepress/dist/`, coverage reports, editor settings, local databases, credentials, or `.env` files.
+Do not commit generated output from `ui/dist/`, `docs/.vitepress/dist/`, `e2e/test-results/`, coverage reports, editor settings, local databases, credentials, or `.env` files.
 
 Use commit messages that explain the change in plain language. A pull request should explain:
 
@@ -197,8 +204,8 @@ bun run test
 bun run build
 ```
 
-`test` covers the Admin UI and Rust app. Documentation, installer, and GitHub
-template tests have separate commands.
+`test` covers the Admin UI and Rust app. Documentation, end-to-end, installer,
+and GitHub template tests have separate commands.
 
 Frontend:
 
@@ -238,6 +245,22 @@ The container builds the real Vue Admin UI, embeds it in the release binary,
 then launches that binary from a clean temporary directory. It verifies the UI,
 health API, OpenAPI document, Swagger UI, and default storage layout without
 mounting or modifying a host database.
+
+End-to-end:
+
+```bash
+bun run --cwd e2e install:browsers
+bun run test:e2e
+```
+
+`test:e2e` builds the release binary, then runs three suites against it. Each
+suite starts its own server on a temporary data directory and claims root with
+the setup token, so it never touches your development data. The CLI suite in
+`e2e/cli/` runs on `bun test`. The API suite in `e2e/api/` and the browser suite
+in `e2e/ui/` run on Playwright, which needs Node.js and a one-time Chromium
+download from `install:browsers`. Run one suite with `bun run test:e2e:cli`,
+`test:e2e:api`, or `test:e2e:ui` after `bun run build:app`. Set `DOPBASE_BIN`
+to test a different build.
 
 Documentation:
 

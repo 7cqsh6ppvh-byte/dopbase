@@ -43,10 +43,10 @@ client is the only place that calls `fetch`.
 ## State and logic boundaries
 
 - **Server data**: Data a screen reads from the API lives in the query cache
-  (`src/queries`), not in a store. See [Reading data](#reading-data).
+  (`ui/src/queries`), not in a store. See [Reading data](#reading-data).
 - **Stores**: Use a store only when state is shared across multiple screens.
-- **Utilities**: Keep pure parsing, formatting, and validation in `src/utils`.
-- **Composables**: Put reactive behavior shared by multiple controllers in `src/composable`.
+- **Utilities**: Keep pure parsing, formatting, and validation in `ui/src/utils`.
+- **Composables**: Put reactive behavior shared by multiple controllers in `ui/src/composable`.
 
 ## Action tracing and errors
 
@@ -59,14 +59,14 @@ operation messages. Never branch on English server messages.
 ## Reading data
 
 Screens read server data through **Pinia Colada** its a vue native data fetching
-queries defined in `src/queries`. A controller calls `useQuery()` with a factory
+queries defined in `ui/src/queries`. A controller calls `useQuery()` with a factory
 from that folder and returns the result in the shape its page already binds:
 `null` while nothing has loaded, then the data. Services stay plain transport
 functions. Query factories call them and pass the `AbortSignal` the cache gives
 them.
 
 Each area has its own factory file, such as `projects.ts` or `users.ts`, and
-every key comes from `src/queries/keys.ts`. Keys are arrays, and everything the
+every key comes from `ui/src/queries/keys.ts`. Keys are arrays, and everything the
 result depends on goes in the key, as in `keys.secrets.of(environmentId)`. When
 the route moves to another environment the key changes, so the screen shows its
 loading state at once, and a late answer for the old environment lands in the
@@ -84,11 +84,11 @@ window focus or reconnect refreshes it in the background. Data no screen uses is
 dropped after five minutes. The audit feed and secret history don't refresh on
 focus, because that would refetch every page already loaded.
 
-Freshness and lifetime are set in `src/queries/options.ts` or in a factory,
+Freshness and lifetime are set in `ui/src/queries/options.ts` or in a factory,
 never by a screen. Colada keeps one set of options per cache entry, so a
 screen-level override would apply to every screen showing the same data. For
 the same reason, turn a query off with `onlyWhen(condition, factory(...))` from
-`src/queries/helpers.ts` instead of `enabled`.
+`ui/src/queries/helpers.ts` instead of `enabled`.
 
 The same file has `shownData()` and `loadFailure()`, which map a query to a
 controller's data and error refs. A failed background refresh keeps the last
@@ -149,16 +149,16 @@ Only pre-session reads under the `public` key prefix stay.
 
 ### Tests
 
-`src/tests/setup.ts` gives every test a fresh Pinia with the query layer, and
+`ui/src/tests/setup.ts` gives every test a fresh Pinia with the query layer, and
 `mountController` installs it on the test app. A test that mounts a screen again
-with different fixtures calls `forgetQueries()` from `src/tests/pinia.ts` first.
+with different fixtures calls `forgetQueries()` from `ui/src/tests/pinia.ts` first.
 `cacheContents()` returns everything the cache holds, for checks that a value
 was never cached.
 
 ## Pages and controllers
 
 Each screen is two files: one that renders and one that decides. In
-`src/pages/Projects`, `Projects.page.vue` holds the template and
+`ui/src/pages/Projects`, `Projects.page.vue` holds the template and
 `Projects.controller.ts` exports `useProjectsController()`. The controller owns
 state, validation, API calls, navigation and messages. The page calls it once
 and binds what it returns.
@@ -174,19 +174,19 @@ next to it: `components/SecretsPanel.vue` and
 emits events needs no controller.
 
 Test controllers on their own in `*.controller.test.ts`, using
-`src/tests/mount-controller.ts`.
+`ui/src/tests/mount-controller.ts`.
 
 ## Where components live
 
-| Folder                        | What goes there                                                                             | Logic                                 |
-| ----------------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------- |
-| `src/components/ui`           | Low-level `Db*` building blocks: buttons, inputs, tables, menus, dialogs, badges            | None                                  |
-| `src/components/app`          | App-aware pieces used on more than one page, such as `ReauthModal` and `OneTimeTokenDialog` | Allowed, through a controller         |
-| `src/pages/<Name>/components` | Components that only one page uses                                                          | Allowed, through a sibling controller |
+| Folder                           | What goes there                                                                             | Logic                                 |
+| -------------------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------- |
+| `ui/src/components/ui`           | Low-level `Db*` building blocks: buttons, inputs, tables, menus, dialogs, badges            | None                                  |
+| `ui/src/components/app`          | App-aware pieces used on more than one page, such as `ReauthModal` and `OneTimeTokenDialog` | Allowed, through a controller         |
+| `ui/src/pages/<Name>/components` | Components that only one page uses                                                          | Allowed, through a sibling controller |
 
 ### Keep `ui` components dumb
 
-A component in `src/components/ui` has no business logic. It takes data through
+A component in `ui/src/components/ui` has no business logic. It takes data through
 props, reports what the user did through events, and leaves every decision to
 its caller. `DbButton` doesn't know which action it triggers. A table renders
 the rows and columns it's given without knowing what a secret or a grant is. A
@@ -195,7 +195,7 @@ access.
 
 These components don't call APIs, read stores, use the router or check
 capabilities. ESLint blocks imports from `~/stores`, `~/services`, `~/pages` and
-`~/router` under `src/components/ui/**`. Review catches the rest: domain words
+`~/router` under `ui/src/components/ui/**`. Review catches the rest: domain words
 such as project, role or secret in a `ui` component, or a branch on a business
 rule, mean the code belongs one layer up.
 
@@ -203,47 +203,47 @@ rule, mean the code belongs one layer up.
 
 When only one page needs a component, put it in that page's `components/`
 folder, even if it looks reusable. Move it once a second page needs it: to
-`src/components/app` if it still knows about Dopbase, or to `src/components/ui`
+`ui/src/components/app` if it still knows about Dopbase, or to `ui/src/components/ui`
 after its domain knowledge moves out into props. A page never imports another
 page's components.
 
 ## Design source
 
-Its Foundations page uses the same tokens as `src/style.css`, and its
+Its Foundations page uses the same tokens as `ui/src/style.css`, and its
 Components page holds the shared set every screen is built from. Each Figma
 component maps to one component in code:
 
-| Figma component                              | Code                                               | Status                    |
-| -------------------------------------------- | -------------------------------------------------- | ------------------------- |
-| Button                                       | `DbButton`                                         | Exists; restyle to Figma  |
-| IconButton                                   | `DbMenu`'s ⋯ trigger, `DbCopyButton` `icon-only`   | Partly built              |
-| Badge                                        | `DbBadge`                                          | Exists                    |
-| LevelBadge, RoleChip                         | `DbLevelBadge` (with `levelMeter()`), `DbRoleChip` | LevelBadge exists         |
-| EnvSwitcher, EnvMenu                         | `ContextBar` in `src/pages/Projects/components`    | Exist                     |
-| Kbd                                          | `DbKbd`                                            | Exists                    |
-| Input, Select, Checkbox, Switch              | `DbInput`, `DbSelect`, `DbCheckbox`, `DbSwitch`    | Exist; restyle to Figma   |
-| SearchField                                  | `DbSearchField`                                    | Exists                    |
-| Segment                                      | `DbSegment`                                        | Exists                    |
-| RadioCard                                    | `DbRadioCard`                                      | Exists                    |
-| Tab, FilterChip                              | `ProjectTabs`; filter chips inside `ActivityPanel` | Built where used          |
-| SelectMenu, SelectOption, Combobox           | `DbSelectMenu`, `DbSelectOption`, `DbCombobox`     | To build                  |
-| Menu, MenuItem, row ⋯ menu                   | `DbMenu` (⋯ trigger by default), `DbMenuItem`      | Exist                     |
-| Toast                                        | `DbToast` and a `useToast` store                   | To build                  |
-| Alert                                        | `DbAlert`                                          | Exists; add the warn tone |
-| EmptyState                                   | `DbEmptyState`                                     | Exists                    |
-| CopyField, CodeSnippet                       | `DbCopyButton`, `DbCode`                           | Exist; restyle to Figma   |
-| Table rows on every screen                   | `DbTable`                                          | To build                  |
-| Modal, Drawer, mobile Sheet                  | `DbModal`, `DbSheet` (`side="left"` or `"bottom"`) | Exist                     |
-| PageHeader, Card, Stat                       | `DbPageHeader`, `DbCard`, `DbStat`                 | To build                  |
-| Sidebar, SidebarItem, AccountMenu            | `DashboardNav`, `AccountMenu` in `src/layouts`     | Exist                     |
-| ProjectTabs, Context bar                     | `ProjectTabs`, `ContextBar`                        | Exist                     |
-| ProjectTreeRow, EnvTreeRow, ProjectAccordion | `ProjectTree` in `src/pages/Projects/components`   | Exist                     |
+| Figma component                              | Code                                                | Status                    |
+| -------------------------------------------- | --------------------------------------------------- | ------------------------- |
+| Button                                       | `DbButton`                                          | Exists; restyle to Figma  |
+| IconButton                                   | `DbMenu`'s ⋯ trigger, `DbCopyButton` `icon-only`    | Partly built              |
+| Badge                                        | `DbBadge`                                           | Exists                    |
+| LevelBadge, RoleChip                         | `DbLevelBadge` (with `levelMeter()`), `DbRoleChip`  | LevelBadge exists         |
+| EnvSwitcher, EnvMenu                         | `ContextBar` in `ui/src/pages/Projects/components`  | Exist                     |
+| Kbd                                          | `DbKbd`                                             | Exists                    |
+| Input, Select, Checkbox, Switch              | `DbInput`, `DbSelect`, `DbCheckbox`, `DbSwitch`     | Exist; restyle to Figma   |
+| SearchField                                  | `DbSearchField`                                     | Exists                    |
+| Segment                                      | `DbSegment`                                         | Exists                    |
+| RadioCard                                    | `DbRadioCard`                                       | Exists                    |
+| Tab, FilterChip                              | `ProjectTabs`; filter chips inside `ActivityPanel`  | Built where used          |
+| SelectMenu, SelectOption, Combobox           | `DbSelectMenu`, `DbSelectOption`, `DbCombobox`      | To build                  |
+| Menu, MenuItem, row ⋯ menu                   | `DbMenu` (⋯ trigger by default), `DbMenuItem`       | Exist                     |
+| Toast                                        | `DbToast` and a `useToast` store                    | To build                  |
+| Alert                                        | `DbAlert`                                           | Exists; add the warn tone |
+| EmptyState                                   | `DbEmptyState`                                      | Exists                    |
+| CopyField, CodeSnippet                       | `DbCopyButton`, `DbCode`                            | Exist; restyle to Figma   |
+| Table rows on every screen                   | `DbTable`                                           | To build                  |
+| Modal, Drawer, mobile Sheet                  | `DbModal`, `DbSheet` (`side="left"` or `"bottom"`)  | Exist                     |
+| PageHeader, Card, Stat                       | `DbPageHeader`, `DbCard`, `DbStat`                  | To build                  |
+| Sidebar, SidebarItem, AccountMenu            | `DashboardNav`, `AccountMenu` in `ui/src/layouts`   | Exist                     |
+| ProjectTabs, Context bar                     | `ProjectTabs`, `ContextBar`                         | Exist                     |
+| ProjectTreeRow, EnvTreeRow, ProjectAccordion | `ProjectTree` in `ui/src/pages/Projects/components` | Exist                     |
 
 Sidebar and project pieces know about Dopbase, so they live with their layout or
-page rather than in `src/components/ui`.
+page rather than in `ui/src/components/ui`.
 
 Every signed-in page puts its content in one column: the `page-width`
-utility in `src/style.css` centres it in the area beside the sidebar, 1440px
+utility in `ui/src/style.css` centres it in the area beside the sidebar, 1440px
 at most, with the same side padding everywhere. The sidebar stays pinned to
 the left edge at every width. Bars that run edge to edge, such as the project context
 bar and tabs, keep their border full width and put their contents in the
@@ -253,7 +253,7 @@ research behind this choice: an edge-pinned nav is the easiest mouse target,
 and centred content keeps the work where the eyes rest.
 
 Corners stay small. `--radius-card` and Tailwind's own `rounded-lg` and up
-are capped at 6px in `src/style.css`, and `--radius-control` is 5px. Use
+are capped at 6px in `ui/src/style.css`, and `--radius-control` is 5px. Use
 `rounded-full` only for dots, thin bars and radio buttons, where it never
 reads as a rounded box.
 
@@ -265,15 +265,15 @@ tint (`--color-brand-mark-overlap`, `#af8ef0`), never a different hue. In the
 console, `DopbaseIcon` draws the mark on its own, without a tile, gradient or
 outline.
 
-| File                     | Use                                                                |
-| ------------------------ | ------------------------------------------------------------------ |
-| `public/logo.svg`        | Lavender mark, for dark backgrounds and the docs site in dark mode |
-| `public/logo-violet.svg` | Violet mark, for light backgrounds and the docs site in light mode |
-| `public/logo-github.svg` | Mark and wordmark in a violet that reads on both GitHub themes     |
-| `public/favicon.svg`     | Violet app icon, also rendered to `favicon.ico`                    |
-| `public/og-image.jpg`    | Social preview, from the GitHub social preview banner in Figma     |
+| File                        | Use                                                                |
+| --------------------------- | ------------------------------------------------------------------ |
+| `ui/public/logo.svg`        | Lavender mark, for dark backgrounds and the docs site in dark mode |
+| `ui/public/logo-violet.svg` | Violet mark, for light backgrounds and the docs site in light mode |
+| `ui/public/logo-github.svg` | Mark and wordmark in a violet that reads on both GitHub themes     |
+| `ui/public/favicon.svg`     | Violet app icon, also rendered to `favicon.ico`                    |
+| `ui/public/og-image.jpg`    | Social preview, from the GitHub social preview banner in Figma     |
 
-Icons live in `src/assets/icons` as one `*.icon.vue` file each, exported from
+Icons live in `ui/src/assets/icons` as one `*.icon.vue` file each, exported from
 `index.ts`. They follow the Figma icon set: Lucide shapes on a 24px grid with a
 2px stroke in `currentColor`. Add an icon to Figma first, then add the matching
 file here. Delete an icon file once nothing imports it.
@@ -303,7 +303,7 @@ last opened in the context bar. The selection still lives only in the URL.
 Older addresses still work. `/instance`, `/projects/p/:projectRef` and
 `/projects/p/:projectRef/access` are plain redirects.
 `/projects/p/:projectRef/e/:environmentId` (and its `tokens` and `import`
-children) runs `redirectLegacyEnvironment` in `src/router.legacy.ts`, which
+children) runs `redirectLegacyEnvironment` in `ui/src/router.legacy.ts`, which
 looks the id up and moves to the named address, or to the project if the
 environment is gone. Because `p` is a fixed segment, a project literally named `p` can't open `/projects/p/access` or `/projects/p/settings`; the legacy redirect wins there.
 
@@ -312,7 +312,7 @@ renames.
 
 ## Capability map
 
-`src/navigation/access-map.ts` says which capabilities open each signed-in
+`ui/src/navigation/access-map.ts` says which capabilities open each signed-in
 page. A page opens for anyone holding one of them; a page with none listed, or
 a route that isn't in the map, opens for every signed-in account. Two things
 read it:
