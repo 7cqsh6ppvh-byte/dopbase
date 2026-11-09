@@ -5,7 +5,7 @@
 import { mkdirSync, readdirSync, renameSync } from "node:fs";
 import { join, dirname, relative } from "node:path";
 
-const dist = new URL("../docs/.vitepress/dist", import.meta.url).pathname;
+const dist = new URL("../.vitepress/dist", import.meta.url).pathname;
 
 function collectHtmlFiles(dir, out = []) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {

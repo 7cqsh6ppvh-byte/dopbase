@@ -2,13 +2,14 @@ FROM oven/bun:1 AS admin-ui
 
 WORKDIR /workspace
 
+# A workspace install needs every member's package.json.
 COPY package.json bun.lock ./
+COPY ui/package.json ./ui/
+COPY docs/package.json ./docs/
 RUN bun install --frozen-lockfile
 
-COPY index.html vite.config.ts tsconfig*.json eslint.config.js ./
 COPY config ./config
-COPY public ./public
-COPY src ./src
+COPY ui ./ui
 RUN bun run build:ui
 
 FROM rust:1.98-bookworm
@@ -28,7 +29,7 @@ COPY app/tests ./app/tests
 COPY app/migrations ./app/migrations
 COPY app/migrations-legacy ./app/migrations-legacy
 COPY app/scripts ./app/scripts
-COPY --from=admin-ui /workspace/dist ./dist
+COPY --from=admin-ui /workspace/ui/dist ./ui/dist
 
 WORKDIR /workspace/app
 

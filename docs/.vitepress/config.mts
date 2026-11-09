@@ -236,7 +236,7 @@ const config = defineConfig({
     },
   },
   vite: {
-    publicDir: "../public",
+    publicDir: "../ui/public",
     plugins: [documentationVersionPlugin()],
     optimizeDeps: {
       include: ["mermaid", "fastdom"],

@@ -7,9 +7,9 @@ cargo fmt --check
 cargo clippy --locked --all-targets --all-features -- -D warnings
 cargo test --locked --all-targets --all-features -- --test-threads=1
 
-# Release builds embed ../dist/ at compile time (rust-embed).
-if [[ ! -f ../dist/index.html ]]; then
-  echo "error: dist/index.html not found. Run 'bun run build:ui' first." >&2
+# Release builds embed ../ui/dist/ at compile time (rust-embed).
+if [[ ! -f ../ui/dist/index.html ]]; then
+  echo "error: ui/dist/index.html not found. Run 'bun run build:ui' first." >&2
   exit 1
 fi
 cargo build --locked --release

@@ -3,10 +3,11 @@ import { fileURLToPath, URL } from "node:url";
 import { defineConfig } from "vitest/config";
 import vue from "@vitejs/plugin-vue";
 import tailwindcss from "@tailwindcss/vite";
-import { assetFileNames } from "./config/asset-file-names.ts";
+import { assetFileNames } from "../config/asset-file-names.ts";
 
+// The release version lives in the root package.json, next to app/Cargo.toml.
 const pkg = JSON.parse(
-  readFileSync(new URL("./package.json", import.meta.url), "utf8"),
+  readFileSync(new URL("../package.json", import.meta.url), "utf8"),
 ) as { version: string };
 
 // Dates render in the browser's locale, and tests assert US-style text such
@@ -20,7 +21,7 @@ if (process.env.VITEST) {
 
 // https://vite.dev/config/
 export default defineConfig({
-  // The backend serves the UI root-mounted from ../dist (rust-embed), so
+  // The backend serves the UI root-mounted from ui/dist (rust-embed), so
   // assets must use absolute URLs — relative ones break on nested SPA routes.
   base: "/",
   plugins: [vue(), tailwindcss()],
@@ -75,7 +76,6 @@ export default defineConfig({
       "src/**/*.route.ts",
       "src/**/*.story.vue",
       "src/assets/**",
-      "scripts/**/*.test.mjs",
     ],
     coverage: {
       provider: "v8",

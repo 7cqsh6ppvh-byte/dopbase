@@ -66,7 +66,7 @@ jobs:
           key: bun-${{ runner.os }}-${{ env.BUN_VERSION }}-${{ hashFiles('bun.lock') }}
           restore-keys: bun-${{ runner.os }}-${{ env.BUN_VERSION }}-
 
-      # The server embeds the Admin UI from dist/ at compile time, and the
+      # The server embeds the Admin UI from ui/dist/ at compile time, and the
       # tests serve its index.html and favicon.
       - name: Build Admin UI
         working-directory: .

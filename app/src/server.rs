@@ -632,7 +632,7 @@ async fn static_fallback(
 }
 
 #[derive(rust_embed::RustEmbed)]
-#[folder = "../dist/"]
+#[folder = "../ui/dist/"]
 struct AdminAssets;
 
 fn looks_like_asset(path: &str) -> bool {

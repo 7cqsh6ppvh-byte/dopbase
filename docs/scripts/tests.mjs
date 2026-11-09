@@ -3,20 +3,21 @@ import { readdir, readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { Window } from "happy-dom";
 import { createMarkdownRenderer } from "vitepress";
-import pkg from "../package.json" with { type: "json" };
-import config from "../docs/.vitepress/config.mts";
+import pkg from "../../package.json" with { type: "json" };
+import config from "../.vitepress/config.mts";
 import {
   documentationVersion,
   documentationVersionPlugin,
   replaceVersionPlaceholder,
-} from "../docs/.vitepress/version.ts";
+} from "../.vitepress/version.ts";
 
-const docsDirectory = new URL("../docs", import.meta.url).pathname;
+const docsDirectory = new URL("..", import.meta.url).pathname;
 
 async function collectMarkdownFiles(directory) {
   const files = [];
 
   for (const entry of await readdir(directory, { withFileTypes: true })) {
+    if (entry.name === "node_modules") continue;
     const path = join(directory, entry.name);
     if (entry.isDirectory()) {
       files.push(...(await collectMarkdownFiles(path)));
