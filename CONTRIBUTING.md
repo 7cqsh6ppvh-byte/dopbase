@@ -28,11 +28,18 @@ there.
 
 ## Repository layout
 
-| Path    | Purpose                                           |
-| ------- | ------------------------------------------------- |
-| `app/`  | Rust service, command-line application, and tests |
-| `src/`  | Vue application, frontend tests, and shared setup |
-| `docs/` | Public VitePress documentation                    |
+| Path       | Purpose                                           |
+| ---------- | ------------------------------------------------- |
+| `app/`     | Rust service, command-line application, and tests |
+| `ui/`      | Vue application, frontend tests, and shared setup |
+| `docs/`    | Public VitePress documentation                    |
+| `e2e/`     | End-to-end tests that drive the release binary    |
+| `config/`  | Build settings shared by `ui/` and `docs/`        |
+| `scripts/` | Development, release, and GitHub template scripts |
+
+`ui/`, `docs/`, and `e2e/` are Bun workspaces. Each declares its own packages
+in its `package.json`, and `bun install` at the root installs all of them. Run
+every command from the root; the root scripts hand off to the right folder.
 
 The Rust service and Vue application are still scaffolding. Product behavior should stay consistent with the public documentation, but implementation findings may require the documentation to change.
 
@@ -72,7 +79,7 @@ GitHub fills new pull requests with the repository template. Complete every
 section and check each checklist item. The template check must pass before the
 pull request can merge.
 
-Do not commit generated output from `dist/`, `docs/.vitepress/dist/`, coverage reports, editor settings, local databases, credentials, or `.env` files.
+Do not commit generated output from `ui/dist/`, `docs/.vitepress/dist/`, `.e2e/`, coverage reports, editor settings, local databases, credentials, or `.env` files.
 
 Use commit messages that explain the change in plain language. A pull request should explain:
 
@@ -197,8 +204,9 @@ bun run test
 bun run build
 ```
 
-`test` covers the Admin UI and Rust app. Documentation, installer, and GitHub
-template tests have separate commands.
+`test` covers the Admin UI and Rust app. Documentation, end-to-end, installer,
+and GitHub template tests have separate commands, and `test:all` runs every
+layer including end-to-end.
 
 Frontend:
 
@@ -224,20 +232,50 @@ bun run typecheck:app
 bun run test:app
 ```
 
-Changes that affect migrations or multiple backend modules must also pass the
-isolated Docker verification:
+End-to-end:
 
 ```bash
-docker build -f app/Dockerfile.test -t dopbase-backend-test .
-docker run --rm --name dopbase-backend-test-run dopbase-backend-test
-docker image rm dopbase-backend-test
-docker image prune -f --filter label=dopbase.test=true
+bun run --cwd e2e install:browsers
+bun run typecheck:e2e
+bun run test:e2e
 ```
 
-The container builds the real Vue Admin UI, embeds it in the release binary,
-then launches that binary from a clean temporary directory. It verifies the UI,
-health API, OpenAPI document, Swagger UI, and default storage layout without
-mounting or modifying a host database.
+The e2e suites drive the release binary the way people use Dopbase: the CLI,
+the HTTP API, the Admin UI in Chromium, and journeys that cross all three.
+Every CLI command, API route and UI page has a test, so they catch changes
+that break something you didn't touch. Each spec file starts its own server on
+a temporary data directory and claims root with the setup token, so a run
+never touches your development data.
+
+`test:e2e` rebuilds the release binary first when `app/src`, `app/migrations`
+or `ui/src` changed, runs the suites, checks coverage and writes an HTML
+report. Useful variations:
+
+```bash
+bun run test:e2e --agent           # short summary: one line per suite, then each failure
+bun run test:e2e:api               # one suite: test:e2e:cli, :api, :ui or :journeys
+bun run test:e2e --grep @secrets   # one area, by tag
+bun run test:e2e:report            # open the last report
+```
+
+Set `DOPBASE_BIN` to test another build, or pass `--skip-build`. Everything a
+run writes goes to `.e2e/`, which git ignores; the report is
+`.e2e/report/index.html`. A new CLI command, API route or UI page needs an e2e
+test in its suite, or an entry with the reason in `e2e/coverage/skips/`. See
+`e2e/README.md` for how to write one.
+
+Before a large change, or when your local state is in doubt, run every layer:
+
+```bash
+bun run test:all          # format, lint, typecheck, UI and Rust unit tests, then e2e
+bun run test:e2e:docker   # the same, inside a clean Docker image
+```
+
+`test:all` stops at the first failing layer. `test:e2e:docker` builds
+`e2e/docker/Dockerfile` and keeps Cargo's cache in Docker volumes, so only the
+first run builds everything. The `E2E` workflow runs it on release pull
+requests into `main`, and a release tag runs the e2e suites against the linux
+amd64 release binary before publishing.
 
 Documentation:
 

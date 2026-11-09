@@ -215,12 +215,13 @@ See [server and client](./docs/guide/server-client.md) for the full walkthrough.
 
 ## Repository layout
 
-| Path         | Purpose                                         | Current state                 |
-| ------------ | ----------------------------------------------- | ----------------------------- |
-| `app/`       | Rust service and command-line application       | v0.2.0 backend implementation |
-| `app/tests/` | Rust integration tests                          | Backend and CLI test suite    |
-| `src/`       | Vue administration interface and frontend tests | Embedded Admin UI             |
-| `docs/`      | VitePress product documentation                 | Active public specification   |
+| Path         | Purpose                                             | Current state                 |
+| ------------ | --------------------------------------------------- | ----------------------------- |
+| `app/`       | Rust service and command-line application           | v0.2.0 backend implementation |
+| `app/tests/` | Rust integration tests                              | Backend and CLI test suite    |
+| `ui/`        | Vue administration interface and its unit tests     | Embedded Admin UI             |
+| `docs/`      | VitePress product documentation                     | Active public specification   |
+| `e2e/`       | End-to-end tests for the CLI, REST API and Admin UI | Runs the release binary       |
 
 ## Development
 
@@ -248,6 +249,7 @@ Scripts use the `action:target` pattern. The targets are `ui`, `app`, and
 | `bun run test`       | Run the Admin UI and Rust application tests |
 | `bun run test:ui`    | Run only the Admin UI tests                 |
 | `bun run test:app`   | Run only the Rust application and CLI tests |
+| `bun run test:e2e`   | Build the release binary and run e2e tests  |
 
 `bun run dev` and `bun run dev:app` automatically enter setup on fresh storage.
 Use a separate `DOPBASE_DATA_DIR` for development. Open the printed setup link or

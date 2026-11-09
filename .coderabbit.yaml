@@ -57,11 +57,11 @@ reviews:
         stops a supported older backup from restoring.
     - path: "app/src/{modules/backups/**,services/legacy_schema.rs,services/db.rs}"
       instructions: *migrations
-    - path: "src/**/*.{vue,ts}"
+    - path: "ui/src/**/*.{vue,ts}"
       instructions: |
         Vue admin console. Text people see goes through i18n
-        (src/i18n/locales), not hard-coded strings. Server reads go through the
-        shared query cache in src/queries. Forms and dialogs need labels,
+        (ui/src/i18n/locales), not hard-coded strings. Server reads go through the
+        shared query cache in ui/src/queries. Forms and dialogs need labels,
         visible focus, and keyboard use.
     - path: "{docs/**,CHANGELOG.md}"
       instructions: |
