@@ -69,7 +69,9 @@ test(
 - `app.api` is a browser session as root. `app.apiAs(user)`,
   `app.anonymousApi()` and `app.apiWithToken(token)` give other sessions.
 - `app.make` creates test data through the API: `project()`, `environment()`,
-  `secret()`, `user({ role })`, `value()`.
+  `secret()`, `user({ role })`, `value()`. People, roles, groups and grants
+  need RBAC, which is off by default: use `useServer({ env: { DOPBASE_RBAC:
+"true" } })` in files that create users.
 - `app.signIn(page, user)` signs a browser page in with a launch link.
 
 Every test needs a description (`about(…)`) and at least one `step(…)`. The
