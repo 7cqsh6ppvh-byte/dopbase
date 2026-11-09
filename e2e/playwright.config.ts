@@ -20,6 +20,10 @@ export default defineConfig({
     [agent ? "null" : "list"],
   ],
   use: {
+    // A click or fill that can't happen fails in 15 s with a clear message
+    // instead of waiting out the whole test.
+    actionTimeout: 15_000,
+    navigationTimeout: 30_000,
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
     video: "retain-on-failure",
