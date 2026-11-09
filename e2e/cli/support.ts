@@ -95,7 +95,8 @@ export async function pty(
   };
   const onData = (chunk: Buffer) => {
     raw += chunk.toString();
-    const marker = raw.match(new RegExp(`${EXIT_MARKER}(\\d+)`));
+    // Wait for the newline printf ends with: a chunk can split the code.
+    const marker = raw.match(new RegExp(`${EXIT_MARKER}(\\d+)\\r?\\n`));
     if (marker && !exited) {
       code = Number(marker[1]);
       raw = raw.slice(0, marker.index);
