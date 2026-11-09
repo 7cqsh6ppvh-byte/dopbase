@@ -132,8 +132,10 @@ All notable changes to Dopbase are documented in this file.
 - **Breaking:** Backups are written as `DOPBASE_BACKUP_V3`, which 0.1.x can't
   restore.
 - **Breaking:** Restore during setup checks the setup token before it reads the
-  file. Send it in `X-Dopbase-Setup-Token` or as the form field before `file`;
-  otherwise it answers `400` `SETUP_TOKEN_REQUIRED`.
+  file or the master key. Send it in `X-Dopbase-Setup-Token` or as the form
+  field before `file` and `master_key`; otherwise it answers `400`
+  `SETUP_TOKEN_REQUIRED`. A `setup_token` field over 256 bytes or a
+  `master_key` field over 1 KiB answers `400` `MULTIPART_FIELD_TOO_LARGE`.
 - **Breaking:** Runner tokens always expire: 90 days by default, a year at
   most. `--expires-in never` and `expiresIn: "never"` answer `400`
   `EXPIRY_INVALID`. Runner tokens restored from 0.1.x expire within 365 days.
