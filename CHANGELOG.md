@@ -147,6 +147,10 @@ All notable changes to Dopbase are documented in this file.
   milliseconds and `Z` instead of `+00:00`.
 - Uploading and restoring a backup get 15 minutes before they time out,
   instead of 30 seconds.
+- CLI commands against an `http://` server start about 100 ms faster on macOS,
+  because they no longer load the system root certificates they don't need.
+  Single sign-on builds its HTTP client once per server process instead of
+  once per sign-in.
 
 - Example emails in CLI help, the sign-in and setup placeholders, and the docs
   use `dopbase.com` addresses, such as `root@dopbase.com`.
