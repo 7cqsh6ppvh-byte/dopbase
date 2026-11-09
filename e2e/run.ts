@@ -292,6 +292,8 @@ async function main(): Promise<number> {
   if (args.open) openFile(report);
 
   if (testExit !== 0) return testExit ?? 1;
+  // Report-only mode allows missing entries, not a check that never ran.
+  if (fullRun && !coverage) return 1;
   if (coverage && !coverage.passed) return 1;
   return 0;
 }
