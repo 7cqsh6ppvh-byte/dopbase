@@ -86,7 +86,7 @@ Commands:
   server   Set up, start, stop, inspect, and read logs from a local Dopbase server
   client   Connect the CLI to a Dopbase server (`client connect <url>`)
   login    Authenticate with the active server
-  logout   Remove the saved credential for the active server
+  logout   End the saved login for the active server and remove it
   status   Alias for `dopbase client status`
   init     Create a project, its first environment, and import secrets
   project  Manage projects (create, list, show, rename, delete)
@@ -94,7 +94,8 @@ Commands:
   secret   Manage secrets in an environment (list, set, get, delete, history, rollback)
   import   Bulk-import secrets into an environment from a dotenv, JSON, YAML, or TOML source
   export   Export secrets as dotenv, JSON, YAML, TOML, or a Docker env file
-  token    Manage CI/runner access tokens for an environment
+  token    Manage runner tokens for an environment, and your personal tokens
+  access   Show what you, or the personal token in DOPBASE_TOKEN, can reach
   audit    Verify the integrity of the audit log (administrator only)
   run      Run a command with an environment's secrets injected as env vars
   cache    Inspect and clean the encrypted runtime cache for the active server
@@ -124,12 +125,10 @@ Options:
 
 Quickstart:
   dopbase server setup                     # initialize the local instance once
-  dopbase server start                     # start on http://localhost:8840; fresh instances enter setup
-  dopbase server start --background        # run the server in the background (also -b)
+  dopbase server start                     # start on http://localhost:8840
   dopbase server stop                      # stop the background server
   dopbase server restart                   # restart with saved launch settings
   dopbase login                            # authenticate with the active server
-  dopbase init                             # create a project + environment from ./.env
   dopbase init myapp/dev --from .env       # create a project + environment from a secrets file
   dopbase secret set myapp/dev API_KEY     # prompts for the value, the web UI works too
   dopbase run myapp/dev -- node server.js  # run with secrets injected as env vars
