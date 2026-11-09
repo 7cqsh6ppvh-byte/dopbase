@@ -171,7 +171,7 @@ test(
           const status = await fetch(
             `${server.url}/api/v1/bootstrap/status`,
           ).then((res) => res.json());
-          expect(JSON.stringify(status)).toContain("setupRequired");
+          expect(status.data.state).toBe("setupRequired");
         },
       );
 

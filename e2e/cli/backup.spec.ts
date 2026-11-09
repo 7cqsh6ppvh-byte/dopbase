@@ -202,6 +202,7 @@ test(
         "It fails with an error after the progress lines",
         async () => {
           expect(result.stderr).toMatch(/^Error: /m);
+          expect(result.stderr).toContain("BACKUP_DECRYPT_FAILED");
         },
       );
       await step("The target still needs setup", async () => {
