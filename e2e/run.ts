@@ -123,13 +123,17 @@ function ensureBinary(agent: boolean): void {
 }
 
 function clean(): void {
-  for (const name of [
+  const names = [
     "results",
     "playwright",
     "report",
     "last-run.json",
     "coverage.json",
-  ]) {
+  ];
+  // test:all writes unit.json right before it starts this run. In any other
+  // run it is left over from an earlier test:all and would show old results.
+  if (!process.env.E2E_FROM_TEST_ALL) names.push("unit.json");
+  for (const name of names) {
     rmSync(join(OUT, name), { recursive: true, force: true });
   }
 }
@@ -288,6 +292,8 @@ async function main(): Promise<number> {
   if (args.open) openFile(report);
 
   if (testExit !== 0) return testExit ?? 1;
+  // Report-only mode allows missing entries, not a check that never ran.
+  if (fullRun && !coverage) return 1;
   if (coverage && !coverage.passed) return 1;
   return 0;
 }

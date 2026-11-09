@@ -37,7 +37,8 @@ export function buildReport(): string {
   };
   // Embedded as JSON in a script tag; escape < so no value can close it.
   const json = JSON.stringify(data).replace(/</g, "\\u003c");
-  const html = PAGE.replace("/*__DATA__*/null", json);
+  // A function, so `$&` and friends in test output aren't read as patterns.
+  const html = PAGE.replace("/*__DATA__*/null", () => json);
   const dir = join(OUT, "report");
   mkdirSync(dir, { recursive: true });
   const file = join(dir, "index.html");

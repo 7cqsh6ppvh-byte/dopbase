@@ -75,9 +75,9 @@ test(
 - `app.signIn(page, user)` signs a browser page in with a launch link.
 
 Every test needs a description (`about(…)`) and at least one `step(…)`. The
-report shows them as a scenario, and the coverage check fails a test without
-them. In a test that uses `page`, `step()` attaches a screenshot after each
-step.
+report shows them as a scenario, and the coverage check lists a test without
+them. With `strict` on in `coverage/manifest.ts`, a full run then fails. In a
+test that uses `page`, `step()` attaches a screenshot after each step.
 
 ## Coverage
 

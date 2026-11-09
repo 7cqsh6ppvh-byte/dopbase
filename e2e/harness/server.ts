@@ -6,7 +6,7 @@
 // (Node) and under Bun scripts such as e2e/coverage/check.ts.
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { createWriteStream, existsSync, type WriteStream } from "node:fs";
+import { createWriteStream, existsSync } from "node:fs";
 import { cp, mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -86,11 +86,11 @@ export function freePort(): Promise<number> {
 type Boot = { setupToken?: string };
 
 // Resolves once the server prints its setup token, or, for a data dir that
-// is already set up, once it answers health.
+// is already set up, once it answers health. It only reads the boot output
+// and lets go of it afterwards; bootOnce writes the log.
 function waitForBoot(
   child: ChildProcess,
   url: string,
-  log: WriteStream,
   expectToken: boolean,
 ): Promise<Boot> {
   return new Promise((done, fail) => {
@@ -100,6 +100,9 @@ function waitForBoot(
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      child.stdout?.off("data", onData);
+      child.stderr?.off("data", onData);
+      child.off("exit", onExit);
       if (error) fail(error);
       else done(boot ?? {});
     };
@@ -108,16 +111,15 @@ function waitForBoot(
       20_000,
     );
     const onData = (chunk: Buffer) => {
-      log.write(chunk);
       output += chunk.toString();
       const match = output.match(/^setup_\S+/m);
       if (expectToken && match) finish(undefined, { setupToken: match[0] });
     };
+    const onExit = (code: number | null) =>
+      finish(new Error(`Server exited with code ${code}:\n${output}`));
     child.stdout?.on("data", onData);
     child.stderr?.on("data", onData);
-    child.once("exit", (code) =>
-      finish(new Error(`Server exited with code ${code}:\n${output}`)),
-    );
+    child.once("exit", onExit);
     if (!expectToken) {
       waitForHealth(url).then(
         () => finish(),
@@ -164,22 +166,27 @@ async function bootOnce(root: string, opts: ServerOptions): Promise<Server> {
   const child = spawn(binaryPath(), args, {
     env: cleanEnv({ HOME: root, DOPBASE_ROOT_EMAIL: "", ...opts.env }),
   });
-  // Keep draining the pipes for the life of the server, or it blocks once
-  // the pipe buffer fills.
-  child.stdout?.on("data", () => {});
-  child.stderr?.on("data", () => {});
+  // "close" comes after the process exits and both pipes have ended, so no
+  // output arrives after it. It also fires when the spawn itself fails.
+  const closed = new Promise<void>((done) => child.once("close", () => done()));
+  // One listener for the life of the server: it copies the output to the
+  // log and keeps the pipes drained, or the server blocks once a pipe
+  // buffer fills.
+  const toLog = (chunk: Buffer) => log.write(chunk);
+  child.stdout?.on("data", toLog);
+  child.stderr?.on("data", toLog);
 
   const stopChild = async () => {
     if (child.exitCode === null && child.signalCode === null) {
       child.kill("SIGTERM");
-      await once(child, "exit");
     }
+    await closed;
     await new Promise<void>((done) => log.end(done));
   };
 
   let boot: Boot;
   try {
-    boot = await waitForBoot(child, url, log, !opts.dataDir);
+    boot = await waitForBoot(child, url, !opts.dataDir);
     await waitForHealth(url);
   } catch (error) {
     await stopChild();
