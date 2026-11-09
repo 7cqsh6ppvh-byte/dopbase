@@ -848,11 +848,8 @@ test(
             },
           ),
       );
-      await step("It cleared the log and Ctrl+C ends the watch", async () => {
-        // The watch installs its Ctrl+C handler only after printing the
-        // waiting line, so a Ctrl+C sent right away can land first and end
-        // it with the default SIGINT exit (130) instead of 0.
-        expect([0, 130]).toContain(interrupted.code);
+      await step("It cleared the log and Ctrl+C exits 0", async () => {
+        expect(interrupted.code).toBe(0);
         expect(interrupted.output).toContain("Background server log cleared.");
         expect(await readFile(started.log_file, "utf8")).not.toContain(marker);
       });
