@@ -243,22 +243,25 @@ export async function browserLogin(
   const route =
     opts.decision === "deny" ? "/auth/cli/deny" : "/auth/cli/approve";
   let answered: Promise<unknown> | undefined;
+  // Kept until the login finishes, so a failed approval surfaces as itself
+  // instead of as an unhandled rejection mid-login.
+  let answerError: { error: unknown } | undefined;
   const result = await app.cliRaw(["login", "--browser"], {
     env,
     timeoutMs: 45_000,
     onStderr: (text) => {
       const code = text.match(/shows this code:\s+(\S+)/)?.[1];
       if (code && !answered) {
-        answered = approver.send(
-          "POST",
-          route,
-          { userCode: code },
-          { record: false },
-        );
+        answered = approver
+          .send("POST", route, { userCode: code }, { record: false })
+          .catch((error: unknown) => {
+            answerError = { error };
+          });
       }
     },
   });
   await answered;
+  if (answerError) throw answerError.error;
   return result;
 }
 
