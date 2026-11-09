@@ -24,7 +24,10 @@ export type ServerOptions = {
   claimRoot?: boolean;
   /** Serve Swagger UI at /api/docs. */
   docs?: boolean;
-  /** Serve the Admin UI. */
+  /**
+   * Serve the Admin UI. `false` passes --no-web-ui, which only boots a data
+   * dir that is already set up (a fresh one asks for `dopbase server setup`).
+   */
   webUi?: boolean;
   /** Extra arguments for `server start`. */
   args?: string[];

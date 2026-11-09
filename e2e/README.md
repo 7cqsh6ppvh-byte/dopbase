@@ -49,7 +49,9 @@ test(
     const env = await app.make.environment();
     await step("dopbase secret set (twice)", async () => {
       await app
-        .cli(["secret", "set", env.ref, "API_KEY"], { stdin: app.value() })
+        .cli(["secret", "set", env.ref, "API_KEY", "--stdin"], {
+          stdin: app.value(),
+        })
         .ok();
     });
     // …
@@ -59,7 +61,7 @@ test(
 
 - `useServer()` boots a server on a free port with its own temp data dir and
   HOME, claims root, and stops it after the file. Options: `env`,
-  `claimRoot: false`, `docs`, `webUi: false`, `dataDir` (a fixture to copy),
+  `claimRoot: false`, `docs`, `dataDir` (a fixture to copy),
   `sso: true` (starts the fake OIDC provider as `app.oidc`).
 - `app.cli(args)` runs the CLI signed in as root through `login --browser`.
   Pass `{ as: user }` for another account or `{ as: "anonymous" }`.
