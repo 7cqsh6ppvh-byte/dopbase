@@ -3,6 +3,9 @@
 // target dir live in Docker volumes so later runs don't rebuild everything.
 //
 //   bun run test:e2e:docker [-- <args for test:all>]
+//
+// With no args the image runs `test:all -- --agent`. Args replace that
+// default, so add --agent yourself if you want the short summary.
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -28,6 +31,7 @@ const build = spawnSync(
   ["build", "--file", "e2e/docker/Dockerfile", "--tag", IMAGE, "."],
   { cwd: ROOT, stdio: "inherit" },
 );
+if (build.error) console.error(`Cannot run docker: ${build.error.message}`);
 if (build.status !== 0) process.exit(build.status ?? 1);
 
 mkdirSync(join(ROOT, ".e2e"), { recursive: true });
