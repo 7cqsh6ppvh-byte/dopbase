@@ -5,6 +5,7 @@
 // /authorize signs in whoever the test chose with `nextUser()` straight
 // away and redirects back with a code; there is no login page.
 import {
+  createHash,
   generateKeyPairSync,
   randomBytes,
   sign,
@@ -19,7 +20,7 @@ import {
 import type { AddressInfo } from "node:net";
 
 export type OidcUser = {
-  /** Stable subject; defaults to one derived from the email. */
+  /** Stable subject; defaults to one derived from the lowercased email. */
   subject?: string;
   email: string;
   /** Omit to leave the claim out. */
@@ -155,9 +156,11 @@ export class OidcStub {
     const claims: Record<string, unknown> = {
       iss: this.url,
       aud: grant.clientId,
+      // A real provider's subject never changes with the email's case, and
+      // two people never share one: hash the whole lowercased address.
       sub:
         grant.user.subject ??
-        `sub-${Buffer.from(grant.user.email).toString("hex").slice(0, 24)}`,
+        `sub-${createHash("sha256").update(grant.user.email.toLowerCase()).digest("hex").slice(0, 24)}`,
       email: grant.user.email,
       iat: now,
       exp: now + 300,
