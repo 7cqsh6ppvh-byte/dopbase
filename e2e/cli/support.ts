@@ -5,7 +5,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { createWriteStream } from "node:fs";
-import { mkdir, mkdtemp, readFile, writeFile, chmod } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import {
   createServer,
   connect,
@@ -64,53 +64,65 @@ export async function pty(
     timeoutMs?: number;
   },
 ): Promise<PtyResult> {
-  const bin = binaryPath();
-  const [command, commandArgs] =
+  // script(1) refuses a socket or a FIFO as its input on macOS, and Node's
+  // stdio is a socket, so keystrokes reach it through `cat |`. cat only ends
+  // when its input closes, so script's exit code comes back as a marker
+  // line, and seeing it closes the input.
+  const inner = [binaryPath(), ...args].map(shellQuote).join(" ");
+  const scriptCommand =
     process.platform === "darwin"
-      ? ["script", ["-q", "/dev/null", bin, ...args]]
-      : [
-          "script",
-          ["-qfec", [bin, ...args].map(shellQuote).join(" "), "/dev/null"],
-        ];
-  const child = spawn(command, commandArgs as string[], {
+      ? `script -q /dev/null ${inner}`
+      : `script -qfec ${shellQuote(inner)} /dev/null`;
+  const run = `cat | { ${scriptCommand}; printf '\\n${EXIT_MARKER}%s\\n' "$?"; }`;
+  const child = spawn("sh", ["-c", run], {
     env: cleanEnv({ TERM: "xterm-256color", ...opts.env }),
   });
   let raw = "";
+  let code: number | null = null;
+  let exited = false;
   let waiter: (() => void) | undefined;
   const onData = (chunk: Buffer) => {
     raw += chunk.toString();
+    const marker = raw.match(new RegExp(`${EXIT_MARKER}(\\d+)`));
+    if (marker && !exited) {
+      code = Number(marker[1]);
+      raw = raw.slice(0, marker.index);
+      exited = true;
+      child.stdin.end();
+    }
     waiter?.();
   };
   child.stdout.on("data", onData);
   child.stderr.on("data", onData);
-  const closed = once(child, "close") as Promise<[number | null]>;
+  const closed = once(child, "close").then(() => {
+    exited = true;
+    waiter?.();
+  });
   const timer = setTimeout(
     () => child.kill("SIGKILL"),
     opts.timeoutMs ?? 30_000,
   );
 
   let cursor = 0;
-  let exited = false;
-  closed.then(() => {
-    exited = true;
-    waiter?.();
-  });
   try {
     for (const step of opts.steps ?? []) {
       await new Promise<void>((done, fail) => {
         const check = () => {
           const text = plain(raw).slice(cursor);
-          const match =
-            typeof step.wait === "string"
-              ? { index: text.indexOf(step.wait), length: step.wait.length }
-              : (() => {
-                  const found = step.wait.exec(text);
-                  return found
-                    ? { index: found.index, length: found[0].length }
-                    : { index: -1, length: 0 };
-                })();
-          if (match.index >= 0) {
-            cursor += match.index + match.length;
+          let index = -1;
+          let length = 0;
+          if (typeof step.wait === "string") {
+            index = text.indexOf(step.wait);
+            length = step.wait.length;
+          } else {
+            const found = step.wait.exec(text);
+            if (found) {
+              index = found.index;
+              length = found[0].length;
+            }
+          }
+          if (index >= 0) {
+            cursor += index + length;
             waiter = undefined;
             done();
           } else if (exited) {
@@ -127,12 +139,14 @@ export async function pty(
       });
       child.stdin.write(step.send);
     }
-    const [code] = await closed;
+    await closed;
     return { code, output: plain(raw) };
   } finally {
     clearTimeout(timer);
-    child.stdin.end();
-    if (!exited) child.kill("SIGKILL");
+    if (child.exitCode === null && child.signalCode === null) {
+      child.stdin.end();
+      child.kill("SIGKILL");
+    }
     try {
       await test.info().attach(`pty: dopbase ${args.join(" ")}`, {
         body: plain(raw),
@@ -143,6 +157,8 @@ export async function pty(
     }
   }
 }
+
+const EXIT_MARKER = "__dopbase_pty_exit__:";
 
 /** A fresh directory under the file's server root. */
 export async function tempDir(app: App, prefix: string): Promise<string> {
