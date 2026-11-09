@@ -126,9 +126,9 @@ Use a lowercase `snake_case` name, keep one logical change per pair, and make
 the down file reverse exactly that change.
 
 Do not edit or rename a migration after it ships in a release: sqlx checksums
-applied migrations and refuses to start when one changes. Databases created by
-0.1.9 or earlier are moved onto the timestamped versions automatically at
-startup; see [`app/migrations/README.md`](./app/migrations/README.md).
+applied migrations and refuses to start when one changes. The 0.1.x migrations
+live in `app/migrations-legacy/` and only run when a 0.1.x backup is restored;
+see [Upgrade to 0.2.0](./docs/self-hosting/upgrade-to-0-2.md).
 
 ### Add a single sign-on preset
 

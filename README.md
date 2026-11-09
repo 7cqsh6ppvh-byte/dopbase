@@ -1,6 +1,6 @@
 <p align="center">
   <a href="https://dopbase.com">
-    <img src="./public/logo-github.svg" alt="Dopbase" width="300" />
+    <img src="./ui/public/logo-github.svg" alt="Dopbase" width="300" />
   </a>
 </p>
 
