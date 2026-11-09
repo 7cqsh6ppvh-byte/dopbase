@@ -186,9 +186,9 @@ const expiresClass: Record<string, string> = {
 <template>
   <div class="flex flex-col gap-4">
     <p class="text-sm leading-[22px] text-ink-muted">
-      Runner tokens let a deployed app read one environment's values. They
-      can't change values or reach other environments. For your own scripts
-      or an AI agent, use a personal token from your account menu.
+      Runner tokens let a deployed app read one environment's values. They can't
+      change values or reach other environments. For your own scripts or an AI
+      agent, use a personal token from your account menu.
     </p>
 
     <div class="flex flex-wrap items-center gap-2">
