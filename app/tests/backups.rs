@@ -1340,7 +1340,19 @@ async fn bootstrap_restore_checks_the_setup_token_before_reading_the_file() {
   // A file before any token is refused without reading it.
   let head =
     b"--XyZ\r\nContent-Disposition: form-data; name=\"file\"; filename=\"big.dop\"\r\n\r\nPK";
-  let status = partial_restore(router, "", head).await;
+  let status = partial_restore(router.clone(), "", head).await;
+  assert_eq!(status.as_deref(), Some("HTTP/1.1 400 Bad Request"));
+
+  // So is a master key before any token.
+  let head = b"--XyZ\r\nContent-Disposition: form-data; name=\"master_key\"; filename=\"master.key\"\r\n\r\nAA";
+  let status = partial_restore(router.clone(), "", head).await;
+  assert_eq!(status.as_deref(), Some("HTTP/1.1 400 Bad Request"));
+
+  // A setup token field that never ends is refused once it's too long to
+  // be one, not read to the end of the upload.
+  let mut head = b"--XyZ\r\nContent-Disposition: form-data; name=\"setup_token\"\r\n\r\n".to_vec();
+  head.extend(std::iter::repeat_n(b'a', 64 * 1024));
+  let status = partial_restore(router, "", &head).await;
   assert_eq!(status.as_deref(), Some("HTTP/1.1 400 Bad Request"));
   state.db.close().await;
 }

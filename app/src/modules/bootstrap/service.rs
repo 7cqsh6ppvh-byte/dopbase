@@ -237,7 +237,6 @@ pub async fn restore_bootstrap(
     ));
   }
 
-  // 1. Try decrypting with current system master key first.
   // 1. Try decrypting with this server's master key, then the given one.
   let opened = match snapshot::open_file(state, bytes, provided_master_key).await? {
     Ok(opened) => opened,

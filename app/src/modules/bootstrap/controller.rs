@@ -1,5 +1,6 @@
 use super::{error::BootstrapError, model::*, service};
 use crate::{
+  constants::limits::{MAX_MASTER_KEY_FIELD_BYTES, MAX_SETUP_TOKEN_FIELD_BYTES},
   http::{HttpResponse, HttpResponseFormat},
   state::AppState,
 };
@@ -132,12 +133,18 @@ pub async fn restore(
         file_bytes = Some(data.to_vec());
       }
       Some("key") | Some("master_key") => {
-        let data = field.bytes().await.map_err(|_| {
-          crate::http::HttpError::bad_request(
-            "MULTIPART_ERROR",
-            "Failed to read uploaded master key.",
-          )
-        })?;
+        if setup_token.is_none() {
+          return Err(crate::http::HttpError::bad_request(
+            "SETUP_TOKEN_REQUIRED",
+            "Send the setup token before the master key.",
+          ));
+        }
+        let data = read_small_field(
+          field,
+          MAX_MASTER_KEY_FIELD_BYTES,
+          "Failed to read uploaded master key.",
+        )
+        .await?;
         if !data.is_empty() {
           let parsed = crate::services::crypto::parse_master_key(&data).map_err(|e| {
             crate::http::HttpError::bad_request("INVALID_MASTER_KEY", &e.to_string())
@@ -146,7 +153,13 @@ pub async fn restore(
         }
       }
       Some("setup_token") | Some("setupToken") => {
-        let data = field.text().await.map_err(|_| {
+        let data = read_small_field(
+          field,
+          MAX_SETUP_TOKEN_FIELD_BYTES,
+          "Failed to read setup token.",
+        )
+        .await?;
+        let data = String::from_utf8(data).map_err(|_| {
           crate::http::HttpError::bad_request("MULTIPART_ERROR", "Failed to read setup token.")
         })?;
         if setup_token.is_none() {
@@ -176,4 +189,28 @@ pub async fn restore(
   )
   .await?;
   Ok(HttpResponse::ok(response, "BACKUP_RESTORED"))
+}
+
+/// Reads a small form field, giving up once it passes `limit` bytes, so an
+/// oversized field is never held in memory in full.
+async fn read_small_field(
+  mut field: axum::extract::multipart::Field<'_>,
+  limit: usize,
+  failure: &str,
+) -> Result<Vec<u8>, crate::http::HttpError> {
+  let mut data = Vec::new();
+  while let Some(chunk) = field
+    .chunk()
+    .await
+    .map_err(|_| crate::http::HttpError::bad_request("MULTIPART_ERROR", failure))?
+  {
+    if data.len() + chunk.len() > limit {
+      return Err(crate::http::HttpError::bad_request(
+        "MULTIPART_FIELD_TOO_LARGE",
+        "A form field is larger than this request allows.",
+      ));
+    }
+    data.extend_from_slice(&chunk);
+  }
+  Ok(data)
 }
