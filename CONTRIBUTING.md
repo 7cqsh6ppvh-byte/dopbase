@@ -236,6 +236,7 @@ End-to-end:
 
 ```bash
 bun run --cwd e2e install:browsers
+bun run typecheck:e2e
 bun run test:e2e
 ```
 
