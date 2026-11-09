@@ -73,52 +73,53 @@ export const CEILING: Record<Subject, Level> = {
 
 type Row = [Outcome, Outcome, Outcome, Outcome, Outcome, Outcome];
 
-//                         list read  write mgmt token audit
+// Columns: list, read value, write, manage env, create token, read audit.
+// prettier-ignore
 export const EXPECTED: Record<Subject, Record<Level, Row>> = {
   // Ceiling project manager, audit.read: sees audit on projects it reaches.
   Admin: {
-    none: /*            */ [N, N, N, N, N, N],
-    metadata: /*        */ [Y, N, N, N, N, Y],
-    read: /*            */ [Y, Y, N, N, N, Y],
-    write: /*           */ [Y, Y, Y, N, N, Y],
-    manage: /*          */ [Y, Y, Y, Y, Y, Y],
-    project_manager: /* */ [Y, Y, Y, Y, Y, Y],
+    none:            [N, N, N, N, N, N],
+    metadata:        [Y, N, N, N, N, Y],
+    read:            [Y, Y, N, N, N, Y],
+    write:           [Y, Y, Y, N, N, Y],
+    manage:          [Y, Y, Y, Y, Y, Y],
+    project_manager: [Y, Y, Y, Y, Y, Y],
   },
   // Ceiling manage, no audit.read: only ever its own audit events.
   Member: {
-    none: /*            */ [N, N, N, N, N, N],
-    metadata: /*        */ [Y, N, N, N, N, N],
-    read: /*            */ [Y, Y, N, N, N, N],
-    write: /*           */ [Y, Y, Y, N, N, N],
-    manage: /*          */ [Y, Y, Y, Y, Y, N],
-    project_manager: /* */ [Y, Y, Y, Y, Y, N],
+    none:            [N, N, N, N, N, N],
+    metadata:        [Y, N, N, N, N, N],
+    read:            [Y, Y, N, N, N, N],
+    write:           [Y, Y, Y, N, N, N],
+    manage:          [Y, Y, Y, Y, Y, N],
+    project_manager: [Y, Y, Y, Y, Y, N],
   },
   // Ceiling metadata, audit.read_all: names only, but every audit event.
   Auditor: {
-    none: /*            */ [N, N, N, N, N, Y],
-    metadata: /*        */ [Y, N, N, N, N, Y],
-    read: /*            */ [Y, N, N, N, N, Y],
-    write: /*           */ [Y, N, N, N, N, Y],
-    manage: /*          */ [Y, N, N, N, N, Y],
-    project_manager: /* */ [Y, N, N, N, N, Y],
+    none:            [N, N, N, N, N, Y],
+    metadata:        [Y, N, N, N, N, Y],
+    read:            [Y, N, N, N, N, Y],
+    write:           [Y, N, N, N, N, Y],
+    manage:          [Y, N, N, N, N, Y],
+    project_manager: [Y, N, N, N, N, Y],
   },
   // Ceiling write, tokens only: a data token never manages or reads audit.
   "AI agent": {
-    none: /*            */ [N, N, N, N, N, N],
-    metadata: /*        */ [Y, N, N, N, N, N],
-    read: /*            */ [Y, Y, N, N, N, N],
-    write: /*           */ [Y, Y, Y, N, N, N],
-    manage: /*          */ [Y, Y, Y, N, N, N],
-    project_manager: /* */ [Y, Y, Y, N, N, N],
+    none:            [N, N, N, N, N, N],
+    metadata:        [Y, N, N, N, N, N],
+    read:            [Y, Y, N, N, N, N],
+    write:           [Y, Y, Y, N, N, N],
+    manage:          [Y, Y, Y, N, N, N],
+    project_manager: [Y, Y, Y, N, N, N],
   },
   // Ceiling read, audit.read.
   Custom: {
-    none: /*            */ [N, N, N, N, N, N],
-    metadata: /*        */ [Y, N, N, N, N, Y],
-    read: /*            */ [Y, Y, N, N, N, Y],
-    write: /*           */ [Y, Y, N, N, N, Y],
-    manage: /*          */ [Y, Y, N, N, N, Y],
-    project_manager: /* */ [Y, Y, N, N, N, Y],
+    none:            [N, N, N, N, N, N],
+    metadata:        [Y, N, N, N, N, Y],
+    read:            [Y, Y, N, N, N, Y],
+    write:           [Y, Y, N, N, N, Y],
+    manage:          [Y, Y, N, N, N, Y],
+    project_manager: [Y, Y, N, N, N, Y],
   },
 };
 
@@ -127,45 +128,48 @@ export const EXPECTED: Record<Subject, Record<Level, Row>> = {
  * doesn't reach it, project manager does (as manage), and an environment
  * grant reaches it at its own level.
  */
-//                                       list read  write mgmt token audit
+// Columns: list, read value, write, manage env, create token, read audit.
+// prettier-ignore
 export const PROTECTED: Record<string, Row> = {
-  "project grant · metadata": /*      */ [N, N, N, N, N, Y],
-  "project grant · read": /*          */ [N, N, N, N, N, Y],
-  "project grant · write": /*         */ [N, N, N, N, N, Y],
-  "project grant · manage": /*        */ [N, N, N, N, N, Y],
-  "project grant · project_manager": /**/ [Y, Y, Y, Y, Y, Y],
-  "environment grant · read": /*      */ [Y, Y, N, N, N, Y],
-  "environment grant · manage": /*    */ [Y, Y, Y, Y, Y, Y],
+  "project grant · metadata":        [N, N, N, N, N, Y],
+  "project grant · read":            [N, N, N, N, N, Y],
+  "project grant · write":           [N, N, N, N, N, Y],
+  "project grant · manage":          [N, N, N, N, N, Y],
+  "project grant · project_manager": [Y, Y, Y, Y, Y, Y],
+  "environment grant · read":        [Y, Y, N, N, N, Y],
+  "environment grant · manage":      [Y, Y, Y, Y, Y, Y],
 };
 
 /**
  * Group and direct grants for a Member. Within one tier the higher level
  * wins; a more specific tier wins even when it is lower.
  */
-//                                                        list read  write mgmt
+// Columns: list, read value, write, manage env.
+// prettier-ignore
 export const COMBINED: Record<string, [Outcome, Outcome, Outcome, Outcome]> = {
-  "group project read + direct project write": /*      */ [Y, Y, Y, N],
-  "group project manage + direct project read": /*     */ [Y, Y, Y, Y],
-  "group project manage + direct environment read": /* */ [Y, Y, N, N],
+  "group project read + direct project write":          [Y, Y, Y, N],
+  "group project manage + direct project read":         [Y, Y, Y, Y],
+  "group project manage + direct environment read":     [Y, Y, N, N],
   "direct project manage + group environment metadata": [Y, N, N, N],
-  "group all-projects write + nothing else": /*        */ [Y, Y, Y, N],
-  "two groups: project read and project write": /*     */ [Y, Y, Y, N],
+  "group all-projects write + nothing else":            [Y, Y, Y, N],
+  "two groups: project read and project write":         [Y, Y, Y, N],
 };
 
 /**
  * Personal and agent tokens. The owner is a Member; each token reaches at
  * most what its owner and its own scope and level allow.
  */
-//                                                          list read  write
+// Columns: list, read value, write.
+// prettier-ignore
 export const TOKENS: Record<string, [Outcome, Outcome, Outcome]> = {
-  "owner write · token read, all projects": /*         */ [Y, Y, N],
-  "owner write · token write, all projects": /*        */ [Y, Y, Y],
-  "owner read · token write, all projects": /*         */ [Y, Y, N],
-  "owner metadata · token write, all projects": /*     */ [Y, N, N],
-  "owner write · token write, other project only": /* */ [N, N, N],
-  "owner write · token write, this environment": /*   */ [Y, Y, Y],
-  "agent write · owner read · token write": /*         */ [Y, Y, N],
-  "agent write · owner write · token read": /*         */ [Y, Y, N],
-  "agent read · owner write · token write": /*         */ [Y, Y, N],
-  "agent write · owner none · token write": /*         */ [N, N, N],
+  "owner write · token read, all projects":        [Y, Y, N],
+  "owner write · token write, all projects":       [Y, Y, Y],
+  "owner read · token write, all projects":        [Y, Y, N],
+  "owner metadata · token write, all projects":    [Y, N, N],
+  "owner write · token write, other project only": [N, N, N],
+  "owner write · token write, this environment":   [Y, Y, Y],
+  "agent write · owner read · token write":        [Y, Y, N],
+  "agent write · owner write · token read":        [Y, Y, N],
+  "agent read · owner write · token write":        [Y, Y, N],
+  "agent write · owner none · token write":        [N, N, N],
 };
