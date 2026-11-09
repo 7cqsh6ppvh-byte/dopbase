@@ -121,9 +121,29 @@ async function boot(binary: string, work: string): Promise<Old> {
   let output = "";
   child.stdout.on("data", (chunk) => (output += chunk));
   child.stderr.on("data", (chunk) => (output += chunk));
+  const stop = async () => {
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    child.kill("SIGTERM");
+    await once(child, "exit");
+  };
+  try {
+    return await claim(url, () => output, stop);
+  } catch (error) {
+    // Don't leave the old server running on a data dir main() deletes.
+    await stop();
+    throw error;
+  }
+}
+
+/** Claims root on a booted 0.1.9 server and signs in with a browser session. */
+async function claim(
+  url: string,
+  log: () => string,
+  stop: () => Promise<void>,
+): Promise<Old> {
   await waitForHealth(url);
-  const setupToken = output.match(/setup_[A-Za-z0-9_-]+/)?.[0];
-  if (!setupToken) throw new Error(`No setup token in:\n${output}`);
+  const setupToken = log().match(/setup_[A-Za-z0-9_-]+/)?.[0];
+  if (!setupToken) throw new Error(`No setup token in:\n${log()}`);
   const json = async (res: Response) => {
     const body: any = await res.json();
     if (!res.ok) throw new Error(`${res.url}: ${JSON.stringify(body)}`);
@@ -170,10 +190,7 @@ async function boot(binary: string, work: string): Promise<Old> {
           }),
         )
       ).data,
-    stop: async () => {
-      child.kill("SIGTERM");
-      await once(child, "exit");
-    },
+    stop,
   };
 }
 
@@ -283,8 +300,12 @@ async function main() {
     const binary = await download(work);
     console.log(`dopbase ${run(binary, ["--version"]).trim()} downloaded`);
     const old = await boot(binary, work);
-    const seeded = await seed(old);
-    await old.stop();
+    let seeded: Awaited<ReturnType<typeof seed>>;
+    try {
+      seeded = await seed(old);
+    } finally {
+      await old.stop();
+    }
     await rm(OUT, { recursive: true, force: true });
     await mkdir(OUT, { recursive: true });
     await copyFile(

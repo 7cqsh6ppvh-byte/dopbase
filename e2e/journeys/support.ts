@@ -138,6 +138,7 @@ export class LocalServer {
   url = "";
   setupToken?: string;
   private child?: ChildProcess;
+  private closed?: Promise<void>;
 
   constructor(root: string) {
     this.root = root;
@@ -179,15 +180,20 @@ export class LocalServer {
       { env: cleanEnv({ HOME: this.root, DOPBASE_ROOT_EMAIL: "" }) },
     );
     this.child = child;
-    child.once("exit", () => log.end());
+    // "close" comes after both pipes end, so no chunk reaches an ended log.
+    // stop() awaits it too, so the log is complete once the server stops.
+    this.closed = new Promise<void>((done) =>
+      child.once("close", () => log.end(done)),
+    );
     let output = "";
     const token = new Promise<void>((done, fail) => {
       const onData = (chunk: Buffer) => {
         log.write(chunk);
         output += chunk.toString();
-        const match = output.match(/^setup_\S+/m);
+        // The trailing \s waits for the whole token when a chunk splits it.
+        const match = output.match(/^(setup_\S+)\s/m);
         if (match && !this.setupToken) {
-          this.setupToken = match[0];
+          this.setupToken = match[1];
           done();
         }
       };
@@ -198,17 +204,27 @@ export class LocalServer {
       );
     });
     token.catch(() => undefined);
-    await waitForHealth(this.url);
-    if (fresh) await token;
+    try {
+      await waitForHealth(this.url);
+      if (fresh) await token;
+    } catch (error) {
+      // Don't leave a half-started server holding the port and data dir.
+      await this.stop();
+      throw error;
+    }
   }
 
   /** Stops the process and keeps every file. */
   async stop(): Promise<void> {
     const child = this.child;
+    const closed = this.closed;
     this.child = undefined;
-    if (!child || child.exitCode !== null || child.signalCode !== null) return;
-    child.kill("SIGTERM");
-    await once(child, "exit");
+    this.closed = undefined;
+    if (!child) return;
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill("SIGTERM");
+    }
+    await closed;
   }
 
   async log(): Promise<string> {
@@ -303,7 +319,8 @@ export async function runInTerminal(
   child.stdout.on("data", onData);
   child.stderr.on("data", onData);
   const timer = setTimeout(() => child.kill("SIGKILL"), 60_000);
-  const [code] = (await once(child, "exit")) as [number | null];
+  // "close" waits for both pipes too, so the tail of the output is kept.
+  const [code] = (await once(child, "close")) as [number | null];
   clearTimeout(timer);
   // Drop terminal escapes so the output reads like a log.
   return { code, output: output.replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, "") };

@@ -75,5 +75,7 @@ console.log("\n▶ E2E: bun run test:e2e");
 const { status } = spawnSync("bun", ["run", "test:e2e", ...e2eArgs], {
   cwd: ROOT,
   stdio: "inherit",
+  // Tells e2e/run.ts to keep the unit.json written above.
+  env: { ...process.env, E2E_FROM_TEST_ALL: "1" },
 });
 process.exit(status ?? 1);

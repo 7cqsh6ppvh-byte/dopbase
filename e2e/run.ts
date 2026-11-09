@@ -69,7 +69,8 @@ function newestMtime(path: string): number {
   if (!existsSync(path)) return 0;
   const stat = statSync(path);
   if (!stat.isDirectory()) return stat.mtimeMs;
-  let newest = 0;
+  // The directory's own time moves when a file in it is deleted or renamed.
+  let newest = stat.mtimeMs;
   for (const entry of readdirSync(path)) {
     if (
       entry === "node_modules" ||
@@ -102,11 +103,14 @@ function ensureBinary(agent: boolean): void {
   if (process.env.DOPBASE_BIN) return;
   const binary = join(ROOT, "app/target/release/dopbase");
   const uiIndex = join(ROOT, "ui/dist/index.html");
-  const uiStale =
-    newestMtime(join(ROOT, "ui/src")) > newestMtime(uiIndex) ||
-    !existsSync(uiIndex);
+  const uiSources = Math.max(
+    newestMtime(join(ROOT, "ui/src")),
+    newestMtime(join(ROOT, "ui/public")),
+    newestMtime(join(ROOT, "ui/index.html")),
+  );
+  const uiStale = uiSources > newestMtime(uiIndex) || !existsSync(uiIndex);
   if (uiStale) {
-    if (agent) console.log("Building the Admin UI (ui/src changed)…");
+    if (agent) console.log("Building the Admin UI (its sources changed)…");
     if (run("bun", ["run", "build:ui"], agent) !== 0) process.exit(1);
   }
   const sources = Math.max(
@@ -123,13 +127,17 @@ function ensureBinary(agent: boolean): void {
 }
 
 function clean(): void {
-  for (const name of [
+  const names = [
     "results",
     "playwright",
     "report",
     "last-run.json",
     "coverage.json",
-  ]) {
+  ];
+  // test:all writes unit.json right before it starts this run. In any other
+  // run it is left over from an earlier test:all and would show old results.
+  if (!process.env.E2E_FROM_TEST_ALL) names.push("unit.json");
+  for (const name of names) {
     rmSync(join(OUT, name), { recursive: true, force: true });
   }
 }
@@ -288,6 +296,8 @@ async function main(): Promise<number> {
   if (args.open) openFile(report);
 
   if (testExit !== 0) return testExit ?? 1;
+  // Report-only mode allows missing entries, not a check that never ran.
+  if (fullRun && !coverage) return 1;
   if (coverage && !coverage.passed) return 1;
   return 0;
 }
