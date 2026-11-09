@@ -1,19 +1,15 @@
 import { randomBytes } from "node:crypto";
+import { printVar, tempDir, tokenEnv } from "../harness/helpers.ts";
 import {
   about,
   expect,
   step,
+  stepOn,
   test,
   useServer,
   type Environment,
 } from "../harness/index.ts";
-import {
-  freshClientDir,
-  printVar,
-  stepOn,
-  tokenEnv,
-  withReauth,
-} from "./support.ts";
+import { confirmPasswordWhenAsked } from "../ui/support.ts";
 
 // Adding people and giving them access needs RBAC on.
 const app = useServer({ env: { DOPBASE_RBAC: "true" } });
@@ -36,6 +32,7 @@ test(
 
     await step(`Root creates project ${project} in the Admin UI`, async () => {
       await app.signIn(page);
+      await confirmPasswordWhenAsked(page);
       await page.goto("/projects");
       await page.getByTestId("new-project").click();
       const dialog = page.getByRole("dialog", { name: "New project" });
@@ -87,12 +84,8 @@ test(
       await expect(
         dialog.getByRole("radio", { name: /^Member/ }),
       ).toBeChecked();
-      await withReauth(
-        page,
-        () => dialog.getByRole("button", { name: "Add user" }).click(),
-        dialog,
-        { hidden: true },
-      );
+      await dialog.getByRole("button", { name: "Add user" }).click();
+      await expect(dialog).toBeHidden();
       // A new person opens on their Access tab, with nothing there yet.
       await expect(page.getByRole("heading", { name: email })).toBeVisible();
       await expect(
@@ -128,11 +121,8 @@ test(
         await expect(review.getByTestId("planned-grant")).toContainText(
           `${project} / development`,
         );
-        await withReauth(
-          page,
-          () => page.getByTestId("give-access-submit").click(),
-          page.getByTestId("access-grants"),
-        );
+        await page.getByTestId("give-access-submit").click();
+        await expect(page.getByTestId("access-grants")).toBeVisible();
         await expect(page.getByTestId("access-grants")).toContainText(email);
       },
     );
@@ -230,7 +220,7 @@ test(
       },
     );
 
-    const laptop = await freshClientDir(app, "laptop");
+    const laptop = await tempDir(app, "laptop");
 
     await step(
       "Their app runs with `dopbase run billing/development` and gets API_KEY",

@@ -1,23 +1,19 @@
-import { spawn } from "node:child_process";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
+import { grant, printVar } from "../harness/helpers.ts";
 import {
   about,
   expect,
   ROOT,
   ROOT_EMAIL,
   step,
+  stepOn,
   test,
   useServer,
 } from "../harness/index.ts";
-import { binaryPath, cleanEnv } from "../harness/server.ts";
-import {
-  grantEnvironment,
-  printVar,
-  runInTerminal,
-  stepOn,
-  withReauth,
-} from "./support.ts";
+import { startBrowserLogin } from "../harness/server.ts";
+import { pty } from "../harness/terminal.ts";
+import { confirmPasswordWhenAsked } from "../ui/support.ts";
 
 // SSO needs the feature flag; adding a person needs RBAC.
 const app = useServer({
@@ -41,13 +37,14 @@ test(
     });
     const apiKey = await app.make.secret(env, "API_KEY");
     const member = await app.make.user({ role: "Member" });
-    await grantEnvironment(app, member, env.id, "read");
+    await grant(app, member, "read", { environment: env.id });
     const status = page.getByTestId("sso-status");
 
     await step(
       "Root enters the provider on the Single sign-on page",
       async () => {
         await app.signIn(page);
+        await confirmPasswordWhenAsked(page);
         await page.goto("/sso");
         await expect(status).toHaveText("Not set up");
         const form = page.getByTestId("sso-form");
@@ -55,11 +52,8 @@ test(
         await form.getByLabel("Client ID").fill(oidc.clientId);
         await form.getByLabel("Client secret").fill(oidc.clientSecret);
         await form.getByLabel("Button label").fill("Acme SSO");
-        await withReauth(
-          page,
-          () => form.getByRole("button", { name: "Save", exact: true }).click(),
-          status.getByText("Untested"),
-        );
+        await form.getByRole("button", { name: "Save", exact: true }).click();
+        await expect(status.getByText("Untested")).toBeVisible();
       },
     );
 
@@ -75,11 +69,8 @@ test(
     );
 
     await step("Root turns single sign-on on", async () => {
-      await withReauth(
-        page,
-        () => page.getByTestId("sso-toggle").click(),
-        status.getByText("On", { exact: true }),
-      );
+      await page.getByTestId("sso-toggle").click();
+      await expect(status.getByText("On", { exact: true })).toBeVisible();
     });
 
     const clientDir = join(app.server.root, app.uniq("member-cli"));
@@ -115,15 +106,10 @@ test(
         const confirm = page.getByRole("dialog", {
           name: "Require single sign-on?",
         });
-        await withReauth(
-          page,
-          () =>
-            confirm
-              .getByRole("button", { name: "Require single sign-on" })
-              .click(),
-          confirm,
-          { hidden: true },
-        );
+        await confirm
+          .getByRole("button", { name: "Require single sign-on" })
+          .click();
+        await expect(confirm).toBeHidden();
         await expect(
           page.getByText("Single sign-on is now required."),
         ).toBeVisible();
@@ -146,16 +132,12 @@ test(
           );
           await expect(memberPage).toHaveURL(/\/login/);
 
-          const cli = await runInTerminal(["login", "--password"], {
+          const cli = await pty(["login", "--password"], {
             env: cliEnv,
-            replies: [
-              { prompt: /Email:/, text: member.email },
-              { prompt: /Password:/, text: member.password },
+            steps: [
+              { wait: "Email:", send: `${member.email}\r` },
+              { wait: "Password:", send: `${member.password}\r` },
             ],
-          });
-          await test.info().attach("cli: dopbase login --password", {
-            body: `exit ${cli.code}\n\n${cli.output}`,
-            contentType: "text/plain",
           });
           expect(cli.code, cli.output).not.toBe(0);
           expect(cli.output).toContain("PASSWORD_LOGIN_DISABLED");
@@ -196,34 +178,15 @@ test(
         memberPage,
         "`dopbase login --browser` is approved in the SSO session",
         async () => {
-          const login = spawn(binaryPath(), ["login", "--browser"], {
-            env: cleanEnv(cliEnv),
-          });
-          let stderr = "";
-          // The CLI prints the link, then the code. Stderr can arrive in
-          // several chunks, so wait for the code and the whitespace after it:
-          // by then the link and the code are both complete.
-          const link = new Promise<{ url: string; code: string }>((done) => {
-            login.stderr.on("data", (chunk) => {
-              stderr += chunk;
-              const url = stderr.match(/(http\S+\/cli\/approve\S*)\s/)?.[1];
-              const code = stderr.match(/shows this code:\s+(\S+)\s/)?.[1];
-              if (url && code) done({ url, code });
-            });
-          });
-          const exited = new Promise<number | null>((done) =>
-            login.once("exit", done),
+          const login = startBrowserLogin((run) =>
+            app.cliRaw(["login", "--browser"], {
+              ...run,
+              env: cliEnv,
+              timeoutMs: 45_000,
+            }),
           );
           try {
-            // Fail fast with the CLI's output if it exits before the link.
-            const { url, code } = await Promise.race([
-              link,
-              exited.then((code) => {
-                throw new Error(
-                  `dopbase login --browser exited ${code} before printing the approval link:\n${stderr}`,
-                );
-              }),
-            ]);
+            const { url, code } = await login.prompt;
             await memberPage.goto(url);
             // The page checks the session first; wait until it shows either
             // the review or the code form before deciding which one it is.
@@ -242,21 +205,10 @@ test(
             ).toHaveText(member.email);
             await memberPage.getByTestId("cli-approve").click();
             await expect(memberPage.getByTestId("cli-done")).toBeVisible();
-            let timer: ReturnType<typeof setTimeout> | undefined;
-            const exitCode = await Promise.race([
-              exited,
-              new Promise<"timeout">((done) => {
-                timer = setTimeout(() => done("timeout"), 30_000);
-              }),
-            ]);
-            clearTimeout(timer);
-            expect(exitCode, stderr).toBe(0);
+            await login.run.ok();
           } finally {
-            login.kill();
-            await test.info().attach("cli: dopbase login --browser", {
-              body: stderr,
-              contentType: "text/plain",
-            });
+            login.cancel();
+            await login.run;
           }
         },
       );

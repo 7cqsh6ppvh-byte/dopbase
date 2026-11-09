@@ -2,6 +2,7 @@
 // access-matrix.table.ts; each test runs every cell, attaches the grid for
 // the HTML report, and only then fails, listing every cell that differed.
 import type { ApiClient } from "../harness/api.ts";
+import { grant } from "../harness/helpers.ts";
 import {
   about,
   expect,
@@ -32,7 +33,6 @@ import {
   ALL_FEATURES,
   customRole,
   expectOk,
-  grant,
   personalToken,
   QUIET,
   userWithRole,

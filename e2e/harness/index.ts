@@ -25,7 +25,9 @@ import {
   ROOT_PASSWORD,
   mintLaunchLink,
   runCli,
+  startBrowserLogin,
   startServer,
+  type CliResult,
   type RunOptions,
   type Server,
   type ServerOptions,
@@ -89,13 +91,21 @@ export const test = base.extend({
  * A named step. It shows in the report as one line of the scenario. In a
  * test that uses a browser page, a screenshot is attached after the step.
  */
-export async function step<T>(
+export function step<T>(title: string, body: () => Promise<T>): Promise<T> {
+  return stepOn(currentPage, title, body);
+}
+
+/**
+ * A named step whose screenshot comes from `page`, e.g. a second person's
+ * browser. `step()` always shoots the test's own `page`.
+ */
+export async function stepOn<T>(
+  page: Page | undefined,
   title: string,
   body: () => Promise<T>,
 ): Promise<T> {
   return test.step(title, async () => {
     const result = await body();
-    const page = currentPage;
     if (page && !page.isClosed()) {
       try {
         await test.info().attach(`screenshot: ${title}`, {
@@ -108,6 +118,36 @@ export async function step<T>(
     }
     return result;
   });
+}
+
+/**
+ * Runs `dopbase login --browser` through `start` and answers the code it
+ * prints over `approver`'s API session, the way a person would in the Admin
+ * UI. Resolves with the CLI's result once it exits.
+ */
+export async function answerBrowserLogin(
+  start: (
+    opts: Pick<RunOptions, "onStderr" | "signal">,
+  ) => PromiseLike<CliResult>,
+  approver: ApiClient,
+  decision: "approve" | "deny" = "approve",
+): Promise<CliResult> {
+  const login = startBrowserLogin(start);
+  try {
+    const { code } = await login.prompt;
+    await approver.must(
+      "POST",
+      `/auth/cli/${decision}`,
+      { userCode: code },
+      { record: false },
+    );
+  } catch (error) {
+    // Nobody will answer now: stop the CLI instead of letting it time out.
+    login.cancel();
+    await login.run;
+    throw error;
+  }
+  return login.run;
 }
 
 /** Boots a fresh server for this spec file. Call once, at the top level. */
@@ -214,33 +254,9 @@ export class App {
 
   /** The API signed in as `account` with a browser session (cookie + CSRF). */
   apiAs(account: Account): Promise<ApiClient> {
-    return this.client(`browser:${account.email}`, async () => {
-      const client = await ApiClient.create(
-        this.url,
-        account.email,
-        this.calls,
-      );
-      const login = await client.send(
-        "POST",
-        "/auth/login",
-        {
-          email: account.email,
-          password: account.password,
-          sessionKind: "browser",
-        },
-        { record: false },
-      );
-      if (!login.ok) {
-        throw new Error(
-          `Signing in ${account.email} failed: ${login.status} ${JSON.stringify(login.body)}`,
-        );
-      }
-      await client.dispose();
-      return ApiClient.create(this.url, account.email, this.calls, {
-        "x-dopbase-csrf": login.data.csrfToken,
-        cookie: login.cookies.join("; "),
-      });
-    });
+    return this.client(`browser:${account.email}`, () =>
+      ApiClient.signIn(this.url, account, this.calls),
+    );
   }
 
   /** The API with `Authorization: Bearer <token>`, e.g. a personal or runner token. */
@@ -312,35 +328,18 @@ export class App {
     if (!login) {
       login = (async () => {
         const dir = await this.clientDir(account.email);
-        const approver = await this.apiAs(account);
-        let approval: Promise<unknown> | undefined;
-        // Kept until the login finishes, so a failed approval surfaces as
-        // itself instead of as an unhandled rejection mid-login.
-        let approvalError: { error: unknown } | undefined;
-        const result = await runCli(["login", "--browser"], {
-          env: { ...this.server.cliEnv, DOPBASE_DATA_DIR: dir },
-          timeoutMs: 45_000,
-          onStderr: (text) => {
-            const code = text.match(/shows this code:\s+(\S+)/)?.[1];
-            if (code && !approval) {
-              approval = approver
-                .send(
-                  "POST",
-                  "/auth/cli/approve",
-                  { userCode: code },
-                  { record: false },
-                )
-                .catch((error: unknown) => {
-                  approvalError = { error };
-                });
-            }
-          },
-        });
-        const approved = await approval;
-        if (approvalError) throw approvalError.error;
+        const result = await answerBrowserLogin(
+          (opts) =>
+            runCli(["login", "--browser"], {
+              ...opts,
+              env: { ...this.server.cliEnv, DOPBASE_DATA_DIR: dir },
+              timeoutMs: 45_000,
+            }),
+          await this.apiAs(account),
+        );
         if (result.code !== 0) {
           throw new Error(
-            `dopbase login --browser for ${account.email} failed (exit ${result.code}):\n${result.stderr}\napproval: ${JSON.stringify(approved)}`,
+            `dopbase login --browser for ${account.email} failed (exit ${result.code}):\n${result.stderr}`,
           );
         }
         return dir;

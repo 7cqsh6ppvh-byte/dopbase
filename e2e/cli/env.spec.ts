@@ -6,7 +6,8 @@ import {
   test,
   useServer,
 } from "../harness/index.ts";
-import { injected, pty, script, signedInEnv } from "./support.ts";
+import { pty } from "../harness/terminal.ts";
+import { injected, script, signedInEnv } from "./support.ts";
 
 const app = useServer();
 

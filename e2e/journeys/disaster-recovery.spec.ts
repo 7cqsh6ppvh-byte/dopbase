@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
+import { printVar } from "../harness/helpers.ts";
 import {
   about,
   expect,
@@ -12,7 +13,9 @@ import {
   useServer,
 } from "../harness/index.ts";
 import { mintLaunchLink } from "../harness/server.ts";
-import { LocalServer, printVar, runInTerminal, withReauth } from "./support.ts";
+import { pty } from "../harness/terminal.ts";
+import { confirmPasswordWhenAsked } from "../ui/support.ts";
+import { LocalServer } from "./support.ts";
 
 // The file's own server only lends its temp dir and helpers: factory reset
 // needs a server this test can stop without losing its files.
@@ -83,6 +86,7 @@ test(
       await step("Root creates a backup on the Backups page", async () => {
         await page.goto(`${server.url}${await mintLaunchLink(server.dataDir)}`);
         await expect(page).not.toHaveURL(/\/launch/);
+        await confirmPasswordWhenAsked(page);
         await page.goto(`${server.url}/backups`);
         await page.getByTestId("create-backup").click();
         const dialog = page.getByRole("dialog", { name: "Create backup" });
@@ -90,11 +94,8 @@ test(
         const row = page
           .getByTestId("backup-row")
           .filter({ hasText: "before-reset" });
-        await withReauth(
-          page,
-          () => dialog.getByRole("button", { name: "Create backup" }).click(),
-          row,
-        );
+        await dialog.getByRole("button", { name: "Create backup" }).click();
+        await expect(row).toBeVisible();
       });
 
       await step(
@@ -109,12 +110,10 @@ test(
           await (await backup).saveAs(backupFile);
 
           const key = page.waitForEvent("download");
-          await withReauth(
-            page,
-            () =>
-              page.getByRole("button", { name: "Download master key" }).click(),
-            page.getByText("Master key downloaded."),
-          );
+          await page
+            .getByRole("button", { name: "Download master key" })
+            .click();
+          await expect(page.getByText("Master key downloaded.")).toBeVisible();
           await (await key).saveAs(keyFile);
           expect(existsSync(backupFile)).toBe(true);
           expect(existsSync(keyFile)).toBe(true);
@@ -132,26 +131,22 @@ test(
       await step(
         "Root wipes it with `dopbase admin factory-reset`",
         async () => {
-          const reset = await runInTerminal(
+          const reset = await pty(
             ["--data-dir", server.dataDir, "admin", "factory-reset"],
             {
               env: { HOME: server.root },
-              replies: [
+              steps: [
                 {
-                  prompt: /Type please-wipe-out-system to continue:/,
-                  text: "please-wipe-out-system",
+                  wait: "Type please-wipe-out-system to continue:",
+                  send: "please-wipe-out-system\r",
                 },
                 {
-                  prompt: /Root password for root@dopbase\.com:/,
-                  text: ROOT_PASSWORD,
+                  wait: "Root password for root@dopbase.com:",
+                  send: `${ROOT_PASSWORD}\r`,
                 },
               ],
             },
           );
-          await test.info().attach("cli: dopbase admin factory-reset", {
-            body: `exit ${reset.code}\n\n${reset.output}`,
-            contentType: "text/plain",
-          });
           expect(reset.code, reset.output).toBe(0);
           expect(reset.output).toContain("Factory reset complete.");
           expect(existsSync(server.dataDir)).toBe(false);

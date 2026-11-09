@@ -1,18 +1,8 @@
+import { grant, printVar, tempDir, tokenEnv } from "../harness/helpers.ts";
 import { about, expect, step, test, useServer } from "../harness/index.ts";
-import { grant, printVar, tempDir } from "./support.ts";
 
 // Members and personal tokens need people management turned on.
 const app = useServer({ env: { DOPBASE_RBAC: "true" } });
-
-/** Env for a machine that holds only `token`. */
-async function tokenEnv(token: string): Promise<Record<string, string>> {
-  return {
-    HOME: app.server.root,
-    DOPBASE_URL: app.url,
-    DOPBASE_TOKEN: token,
-    DOPBASE_DATA_DIR: await tempDir(app, "token"),
-  };
-}
 
 test(
   "runner token create, list and revoke",
@@ -127,7 +117,11 @@ test(
     const created = await app
       .cli(["--json", "token", "create", env.ref, "--name", "ci"])
       .json();
-    const ci = await tokenEnv(created.plaintextToken);
+    const ci = tokenEnv(
+      app,
+      created.plaintextToken,
+      await tempDir(app, "token"),
+    );
     await step("DOPBASE_TOKEN=dbs_… dopbase run -- … works", async () => {
       const result = await app
         .cliRaw(["run", "--", ...printVar("API_KEY")], { env: ci })
@@ -167,7 +161,7 @@ test(
   async () => {
     const member = await app.make.user({ role: "Member" });
     const project = await app.make.project();
-    await grant(app, member, project.name, "write");
+    await grant(app, member, "write", { project: project.name });
     const created = await step(
       `dopbase --json token personal create --name laptop --level metadata --project ${project.name}`,
       async () =>
@@ -246,7 +240,11 @@ test(
     await step("The revoked token no longer works", async () => {
       const refused = await app
         .cliRaw(["project", "list"], {
-          env: await tokenEnv(created.plaintextToken),
+          env: tokenEnv(
+            app,
+            created.plaintextToken,
+            await tempDir(app, "token"),
+          ),
         })
         .fails(1);
       expect(refused.stderr).toMatch(/^Error: AUTHENTICATION_INVALID: /);
@@ -276,8 +274,8 @@ test(
     const outOfScope = await app.make.environment();
     await app.make.secret(inScope, "API_KEY");
     await app.make.secret(outOfScope, "API_KEY");
-    await grant(app, member, inScope.projectName, "write");
-    await grant(app, member, outOfScope.projectName, "write");
+    await grant(app, member, "write", { project: inScope.projectName });
+    await grant(app, member, "write", { project: outOfScope.projectName });
     const created = await app
       .cli(
         [
@@ -295,7 +293,11 @@ test(
         { as: member },
       )
       .json();
-    const env = await tokenEnv(created.plaintextToken);
+    const env = tokenEnv(
+      app,
+      created.plaintextToken,
+      await tempDir(app, "token"),
+    );
 
     await step(
       `DOPBASE_TOKEN=dpp_… dopbase secret list ${inScope.ref}`,

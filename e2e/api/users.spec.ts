@@ -1,12 +1,7 @@
 import { ApiClient } from "../harness/api.ts";
+import { grant } from "../harness/helpers.ts";
 import { about, expect, step, test, useServer } from "../harness/index.ts";
-import {
-  expectError,
-  expectOk,
-  grant,
-  personalToken,
-  QUIET,
-} from "./support.ts";
+import { expectError, expectOk, personalToken, QUIET } from "./support.ts";
 
 const app = useServer({ env: { DOPBASE_RBAC: "true" } });
 

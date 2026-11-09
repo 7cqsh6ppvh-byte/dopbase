@@ -1,3 +1,4 @@
+import { printVar, tempDir } from "../harness/helpers.ts";
 import {
   about,
   expect,
@@ -6,7 +7,7 @@ import {
   useServer,
   type Environment,
 } from "../harness/index.ts";
-import { Proxy, printVar, tempDir } from "./support.ts";
+import { Proxy } from "./support.ts";
 
 const app = useServer();
 

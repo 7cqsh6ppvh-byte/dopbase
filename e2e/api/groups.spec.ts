@@ -1,11 +1,6 @@
+import { grant } from "../harness/helpers.ts";
 import { about, expect, step, test, useServer } from "../harness/index.ts";
-import {
-  ALL_FEATURES,
-  expectError,
-  expectOk,
-  grant,
-  QUIET,
-} from "./support.ts";
+import { ALL_FEATURES, expectError, expectOk, QUIET } from "./support.ts";
 
 const app = useServer({ env: ALL_FEATURES });
 

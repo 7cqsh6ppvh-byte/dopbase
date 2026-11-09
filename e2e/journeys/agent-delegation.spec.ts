@@ -1,19 +1,14 @@
+import { grant, printVar, tempDir, tokenEnv } from "../harness/helpers.ts";
 import {
   about,
   expect,
   step,
+  stepOn,
   test,
   useServer,
   type Environment,
 } from "../harness/index.ts";
-import {
-  freshClientDir,
-  grantEnvironment,
-  printVar,
-  stepOn,
-  tokenEnv,
-  withReauth,
-} from "./support.ts";
+import { confirmPasswordWhenAsked } from "../ui/support.ts";
 
 // People with grants, and AI agents owned by them, need RBAC on.
 const app = useServer({ env: { DOPBASE_RBAC: "true" } });
@@ -33,7 +28,7 @@ test(
     const apiKey = await app.make.secret(dev, "API_KEY");
     await app.make.secret(prod, "API_KEY");
     const owner = await app.make.user({ role: "Member" });
-    await grantEnvironment(app, owner, dev.id, "read");
+    await grant(app, owner, "read", { environment: dev.id });
     const agentName = app.uniq("review-bot");
     let agentId = "";
     let token = "";
@@ -42,6 +37,7 @@ test(
       "The owner adds the AI agent on the AI agents page",
       async () => {
         await app.signIn(page, owner);
+        await confirmPasswordWhenAsked(page, owner.password);
         await page.goto("/agents");
         await page.getByTestId("add-agent").click();
         const dialog = page.getByRole("dialog", { name: "Add AI agent" });
@@ -77,12 +73,8 @@ test(
           levels.getByRole("radio", { name: /^Write/ }),
         ).toBeDisabled();
         await levels.getByText("Read", { exact: true }).click();
-        await withReauth(
-          page,
-          () => page.getByTestId("give-access-submit").click(),
-          page.getByTestId("grants-table"),
-          { password: owner.password },
-        );
+        await page.getByTestId("give-access-submit").click();
+        await expect(page.getByTestId("grants-table")).toBeVisible();
         await expect(page.getByTestId("grant-row")).toHaveCount(1);
         await expect(
           page.getByRole("checkbox", { name: `Select ${dev.ref}` }),
@@ -106,12 +98,8 @@ test(
         .getByText("Write", { exact: true })
         .click();
       const copy = page.getByRole("dialog", { name: "Copy the agent's token" });
-      await withReauth(
-        page,
-        () => dialog.getByRole("button", { name: "Create token" }).click(),
-        copy,
-        { password: owner.password },
-      );
+      await dialog.getByRole("button", { name: "Create token" }).click();
+      await expect(copy).toBeVisible();
       token = await copy.getByLabel("Generated token").inputValue();
       expect(token).toMatch(/^dpp_/);
       await copy.getByRole("button", { name: "I've stored it" }).click();
@@ -120,7 +108,7 @@ test(
       );
     });
 
-    const agentBox = await freshClientDir(app, "agent");
+    const agentBox = await tempDir(app, "agent");
     const asAgent = (args: string[], stdin?: string) =>
       app.cliRaw(args, { env: tokenEnv(app, token, agentBox), stdin });
 
@@ -236,6 +224,7 @@ test(
         "Root removes the owner's access to dev on the project's Access tab",
         async () => {
           await app.signIn(rootPage);
+          await confirmPasswordWhenAsked(rootPage);
           await rootPage.goto(`/projects/${project.name}/access`);
           await rootPage
             .getByRole("button", { name: `Actions for ${owner.email}` })
@@ -246,13 +235,8 @@ test(
           const confirm = rootPage.getByRole("dialog", {
             name: "Remove access",
           });
-          await withReauth(
-            rootPage,
-            () =>
-              confirm.getByRole("button", { name: "Remove access" }).click(),
-            confirm,
-            { hidden: true },
-          );
+          await confirm.getByRole("button", { name: "Remove access" }).click();
+          await expect(confirm).toBeHidden();
           await expect(
             rootPage.getByRole("button", {
               name: `Actions for ${owner.email}`,

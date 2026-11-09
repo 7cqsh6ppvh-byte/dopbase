@@ -1,5 +1,5 @@
+import { grant, printVar } from "../harness/helpers.ts";
 import { about, expect, step, test, useServer } from "../harness/index.ts";
-import { grantEnvironment, printVar } from "./support.ts";
 
 // Adding a teammate and giving them access needs RBAC on.
 const app = useServer({ env: { DOPBASE_RBAC: "true" } });
@@ -18,7 +18,7 @@ test(
       name: "dev",
     });
     const ops = await app.make.user({ role: "Member" });
-    await grantEnvironment(app, ops, env.id, "write");
+    await grant(app, ops, "write", { environment: env.id });
     const first = app.value();
     const second = app.value();
     const history = page.getByRole("dialog", { name: "Secrets history" });

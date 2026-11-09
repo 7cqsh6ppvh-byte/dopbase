@@ -1,5 +1,6 @@
+import { printVar, tempDir } from "../harness/helpers.ts";
 import { about, expect, step, test, useServer } from "../harness/index.ts";
-import { browserLogin, freshClientEnv, printVar, tempDir } from "./support.ts";
+import { browserLogin, freshClientEnv } from "./support.ts";
 
 const app = useServer();
 

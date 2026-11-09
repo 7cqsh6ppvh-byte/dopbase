@@ -66,6 +66,38 @@ export class ApiClient {
     return new ApiClient(label, context, calls);
   }
 
+  /**
+   * A browser session (cookie plus CSRF header) signed in with a password.
+   * Some writes, such as adding people, only take this kind of session.
+   */
+  static async signIn(
+    baseURL: string,
+    account: { email: string; password: string },
+    calls: ApiCall[] = [],
+  ): Promise<ApiClient> {
+    const anonymous = await ApiClient.create(baseURL, account.email, calls);
+    const login = await anonymous.send(
+      "POST",
+      "/auth/login",
+      {
+        email: account.email,
+        password: account.password,
+        sessionKind: "browser",
+      },
+      { record: false },
+    );
+    await anonymous.dispose();
+    if (!login.ok) {
+      throw new Error(
+        `Signing in ${account.email} failed: ${login.status} ${JSON.stringify(login.body)}`,
+      );
+    }
+    return ApiClient.create(baseURL, account.email, calls, {
+      "x-dopbase-csrf": login.data.csrfToken,
+      cookie: login.cookies.join("; "),
+    });
+  }
+
   async send<T = any>(
     method: string,
     path: string,

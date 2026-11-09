@@ -1,5 +1,6 @@
 import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
+import { grant, tempDir } from "../harness/helpers.ts";
 import {
   ROOT_PASSWORD,
   about,
@@ -9,14 +10,8 @@ import {
   useServer,
   type Environment,
 } from "../harness/index.ts";
-import {
-  grant,
-  injected,
-  pty,
-  signedInEnv,
-  tempDir,
-  writeTemp,
-} from "./support.ts";
+import { pty } from "../harness/terminal.ts";
+import { injected, signedInEnv, writeTemp } from "./support.ts";
 
 // Members and personal tokens need people management turned on.
 const app = useServer({ env: { DOPBASE_RBAC: "true" } });
@@ -27,7 +22,7 @@ const app = useServer({ env: { DOPBASE_RBAC: "true" } });
  */
 async function readerToken(env: Environment): Promise<Record<string, string>> {
   const member = await app.make.user({ role: "Member" });
-  await grant(app, member, env.projectName, "read");
+  await grant(app, member, "read", { project: env.projectName });
   const created = await app
     .cli(
       [

@@ -1,5 +1,6 @@
+import { grant } from "../harness/helpers.ts";
 import { about, expect, step, test, useServer } from "../harness/index.ts";
-import { expectError, expectOk, grant } from "./support.ts";
+import { expectError, expectOk } from "./support.ts";
 
 // History keeps 3 versions here, so the retention test can push past it.
 // Members (for the 403 cases) need RBAC.

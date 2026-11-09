@@ -1,5 +1,4 @@
-import { mkdir } from "node:fs/promises";
-import { join } from "node:path";
+import { tempDir } from "../harness/helpers.ts";
 import {
   ROOT_EMAIL,
   about,
@@ -10,6 +9,7 @@ import {
   type App,
 } from "../harness/index.ts";
 import type { CliRun } from "../harness/cli.ts";
+import { startBrowserLogin } from "../harness/server.ts";
 import { confirmPasswordWhenAsked } from "./support.ts";
 
 const app = useServer();
@@ -22,30 +22,15 @@ type PendingLogin = { run: CliRun; url: string; code: string };
  * terminal. The CLI keeps waiting for the browser after that.
  */
 async function startCliLogin(app: App): Promise<PendingLogin> {
-  const dir = join(app.server.root, app.uniq("client-approve"));
-  await mkdir(dir, { recursive: true });
-  let printed: (found: { url: string; code: string }) => void;
-  const shown = new Promise<{ url: string; code: string }>(
-    (done) => (printed = done),
-  );
-  const run = app.cliRaw(["login", "--browser"], {
-    env: { ...app.server.cliEnv, DOPBASE_DATA_DIR: dir },
-    timeoutMs: 45_000,
-    onStderr: (text) => {
-      const url = text.match(/(http\S+\/cli\/approve\S*)/)?.[1];
-      const code = text.match(/shows this code:\s+(\S+)/)?.[1];
-      if (url && code) printed({ url, code });
-    },
-  });
-  const found = await Promise.race([
-    shown,
-    run.then((result) => {
-      throw new Error(
-        `dopbase login --browser exited early:\n${result.stderr}`,
-      );
+  const dir = await tempDir(app, "client-approve");
+  const login = startBrowserLogin((run) =>
+    app.cliRaw(["login", "--browser"], {
+      ...run,
+      env: { ...app.server.cliEnv, DOPBASE_DATA_DIR: dir },
+      timeoutMs: 45_000,
     }),
-  ]);
-  return { run, ...found };
+  );
+  return { run: login.run, ...(await login.prompt) };
 }
 
 test(

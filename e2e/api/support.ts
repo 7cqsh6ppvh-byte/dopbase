@@ -5,6 +5,7 @@ import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
+  ROOT,
   expect,
   type ApiResult,
   type App,
@@ -12,7 +13,8 @@ import {
   type User,
 } from "../harness/index.ts";
 import { ApiClient } from "../harness/api.ts";
-import { ROOT_EMAIL, ROOT_PASSWORD, startServer } from "../harness/server.ts";
+import type { Level } from "../harness/helpers.ts";
+import { startServer } from "../harness/server.ts";
 
 /** Every optional feature on: people and groups, custom roles, SSO. */
 export const ALL_FEATURES: Record<string, string> = {
@@ -22,9 +24,6 @@ export const ALL_FEATURES: Record<string, string> = {
 };
 
 export const QUIET = { record: false } as const;
-
-export type Level =
-  "none" | "metadata" | "read" | "write" | "manage" | "project_manager";
 
 /** Asserts an error answer: the status and the error code in `error`. */
 export function expectError(
@@ -54,58 +53,11 @@ export function expectOk<T = any>(result: ApiResult<T>, status = 200): T {
  * tests that end sessions (role changes, password changes, logout) and
  * need to sign in again. Dispose it when done.
  */
-export async function freshSession(
+export function freshSession(
   app: App,
   account: { email: string; password: string },
 ): Promise<ApiClient> {
-  const client = await ApiClient.create(app.url, "login", []);
-  const login = await client.send(
-    "POST",
-    "/auth/login",
-    {
-      email: account.email,
-      password: account.password,
-      sessionKind: "browser",
-    },
-    QUIET,
-  );
-  await client.dispose();
-  expect(
-    login.ok,
-    `login ${account.email}: ${JSON.stringify(login.body)}`,
-  ).toBe(true);
-  return ApiClient.create(app.url, account.email, [], {
-    cookie: login.cookies.join("; "),
-    "x-dopbase-csrf": login.data.csrfToken,
-  });
-}
-
-/** Gives `principal` a level on all projects, a project or an environment. */
-export async function grant(
-  app: App,
-  principal: { type?: "user" | "agent" | "group"; id: string },
-  level: Level,
-  scope: { all: true } | { project: string } | { environment: string } = {
-    all: true,
-  },
-): Promise<{ id: string }> {
-  const body =
-    "all" in scope
-      ? { scopeType: "all" }
-      : "project" in scope
-        ? { scopeType: "project", scope: scope.project }
-        : { scopeType: "environment", scope: scope.environment };
-  return app.api.must(
-    "PUT",
-    "/grants",
-    {
-      principalType: principal.type ?? "user",
-      principalId: principal.id,
-      level,
-      ...body,
-    },
-    QUIET,
-  );
+  return ApiClient.signIn(app.url, account);
 }
 
 /** A role id by name, or a new custom role. */
@@ -291,42 +243,16 @@ export async function withSeedServer<T>(
   const source = await startServer({ env });
   try {
     // A browser session: some writes, such as adding people, only take one.
-    const login = await fetch(`${source.url}/api/v1/auth/login`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        email: ROOT_EMAIL,
-        password: ROOT_PASSWORD,
-        sessionKind: "browser",
-      }),
-    });
-    const loginBody: any = await login.json();
-    if (!login.ok) {
-      throw new Error(`Seed server login: ${JSON.stringify(loginBody)}`);
+    const api = await ApiClient.signIn(source.url, ROOT);
+    try {
+      const seeded = await seed((method, path, body) =>
+        api.must(method, path, body, QUIET),
+      );
+      await keep(source.dataDir, seeded);
+      return seeded;
+    } finally {
+      await api.dispose();
     }
-    const csrf = loginBody.data.csrfToken as string;
-    const cookie = login.headers
-      .getSetCookie()
-      .map((c) => c.split(";")[0])
-      .join("; ");
-    const call: SeedCall = async (method, path, body) => {
-      const res = await fetch(`${source.url}/api/v1${path}`, {
-        method,
-        headers: {
-          cookie,
-          "x-dopbase-csrf": csrf,
-          "content-type": "application/json",
-        },
-        body: body === undefined ? undefined : JSON.stringify(body),
-      });
-      const json: any = await res.json();
-      if (!res.ok)
-        throw new Error(`${method} ${path}: ${JSON.stringify(json)}`);
-      return json.data;
-    };
-    const seeded = await seed(call);
-    await keep(source.dataDir, seeded);
-    return seeded;
   } finally {
     await source.stop();
   }

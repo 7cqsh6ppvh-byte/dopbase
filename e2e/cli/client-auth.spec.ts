@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { tempDir } from "../harness/helpers.ts";
 import {
   ROOT_EMAIL,
   about,
@@ -8,7 +9,8 @@ import {
   useServer,
 } from "../harness/index.ts";
 import { freePort } from "../harness/server.ts";
-import { browserLogin, freshClientEnv, pty, tempDir } from "./support.ts";
+import { pty } from "../harness/terminal.ts";
+import { browserLogin, freshClientEnv } from "./support.ts";
 
 const app = useServer({ env: { DOPBASE_RBAC: "true" } });
 

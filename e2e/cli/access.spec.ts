@@ -1,5 +1,5 @@
+import { grant, tempDir } from "../harness/helpers.ts";
 import { about, expect, step, test, useServer } from "../harness/index.ts";
-import { grant, tempDir } from "./support.ts";
 
 // Members and personal tokens need people management turned on.
 const app = useServer({ env: { DOPBASE_RBAC: "true" } });
@@ -15,7 +15,7 @@ test(
   async () => {
     const member = await app.make.user({ role: "Member" });
     const project = await app.make.project();
-    await grant(app, member, project.name, "read");
+    await grant(app, member, "read", { project: project.name });
     const json = await step("dopbase --json access as the member", async () =>
       app.cli(["--json", "access"], { as: member }).json(),
     );
@@ -77,7 +77,7 @@ test(
   async () => {
     const member = await app.make.user({ role: "Member" });
     const project = await app.make.project();
-    await grant(app, member, project.name, "write");
+    await grant(app, member, "write", { project: project.name });
     const created = await app
       .cli(
         [

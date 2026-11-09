@@ -1,5 +1,6 @@
+import { printVar, tempDir, tokenEnv } from "../harness/helpers.ts";
 import { about, expect, step, test, useServer } from "../harness/index.ts";
-import { freshClientDir, printVar, tokenEnv, withReauth } from "./support.ts";
+import { confirmPasswordWhenAsked } from "../ui/support.ts";
 
 const app = useServer();
 
@@ -20,6 +21,7 @@ test(
 
     await step("Root opens the prod Tokens tab in the Admin UI", async () => {
       await app.signIn(page);
+      await confirmPasswordWhenAsked(page);
       await page.goto(`/projects/${project.name}/prod/tokens`);
       await expect(
         page.getByRole("heading", { name: "No runner tokens yet" }),
@@ -31,18 +33,15 @@ test(
       const dialog = page.getByRole("dialog", { name: "New runner token" });
       await dialog.getByLabel("Name").fill(tokenName);
       const copy = page.getByRole("dialog", { name: "Copy your token" });
-      await withReauth(
-        page,
-        () => dialog.getByRole("button", { name: "Create token" }).click(),
-        copy,
-      );
+      await dialog.getByRole("button", { name: "Create token" }).click();
+      await expect(copy).toBeVisible();
       token = await copy.getByLabel("Generated token").inputValue();
       expect(token).not.toBe("");
       await copy.getByRole("button", { name: "I've stored it" }).click();
       await expect(page.getByTestId("token-row")).toContainText(tokenName);
     });
 
-    const runner = await freshClientDir(app, "ci");
+    const runner = await tempDir(app, "ci");
 
     await step(
       "The pipeline runs `dopbase run -- printenv API_KEY` with DOPBASE_TOKEN",
@@ -79,12 +78,8 @@ test(
       await confirm
         .getByLabel(`Type "${tokenName}" to confirm`)
         .fill(tokenName);
-      await withReauth(
-        page,
-        () => confirm.getByRole("button", { name: "Revoke token" }).click(),
-        confirm,
-        { hidden: true },
-      );
+      await confirm.getByRole("button", { name: "Revoke token" }).click();
+      await expect(confirm).toBeHidden();
       await expect(
         page.getByRole("button", { name: `Actions for ${tokenName}` }),
       ).toBeVisible();

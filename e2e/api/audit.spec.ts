@@ -1,10 +1,10 @@
+import { grant } from "../harness/helpers.ts";
 import { about, expect, step, test, useServer } from "../harness/index.ts";
 import {
   ALL_FEATURES,
   auditEvents,
   expectError,
   expectOk,
-  grant,
   QUIET,
   type AuditEvent,
 } from "./support.ts";

@@ -7,7 +7,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { createWriteStream, existsSync } from "node:fs";
-import { cp, mkdtemp, readFile, rm } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -31,6 +31,8 @@ export type ServerOptions = {
   webUi?: boolean;
   /** Extra arguments for `server start`. */
   args?: string[];
+  /** Listen on this port instead of a free one. A taken port isn't retried. */
+  port?: number;
 };
 
 export type Server = {
@@ -46,6 +48,9 @@ export type Server = {
   cliEnv: Record<string, string>;
   /** Reads everything the server has written to stdout and stderr so far. */
   log: () => Promise<string>;
+  /** Stops the process and keeps every file, so it can start again. */
+  halt: () => Promise<void>;
+  /** Stops the process and deletes `root`. */
   stop: () => Promise<void>;
 };
 
@@ -149,7 +154,9 @@ export async function waitForHealth(url: string): Promise<void> {
 async function bootOnce(root: string, opts: ServerOptions): Promise<Server> {
   const dataDir = join(root, "data");
   const logPath = join(root, "server.log");
-  const port = await freePort();
+  // An empty data dir prints a setup token; a set-up one only answers health.
+  const fresh = !opts.dataDir && !existsSync(join(dataDir, "dopbase.db"));
+  const port = opts.port ?? (await freePort());
   const url = `http://127.0.0.1:${port}`;
   const args = [
     "--data-dir",
@@ -167,6 +174,7 @@ async function bootOnce(root: string, opts: ServerOptions): Promise<Server> {
   if (opts.webUi === false) args.push("--no-web-ui");
   args.push(...(opts.args ?? []));
 
+  await mkdir(root, { recursive: true });
   const log = createWriteStream(logPath, { flags: "a" });
   const child = spawn(binaryPath(), args, {
     env: cleanEnv({ HOME: root, DOPBASE_ROOT_EMAIL: "", ...opts.env }),
@@ -189,17 +197,20 @@ async function bootOnce(root: string, opts: ServerOptions): Promise<Server> {
   child.stdout?.on("data", toLog);
   child.stderr?.on("data", toLog);
 
-  const stopChild = async () => {
-    if (child.exitCode === null && child.signalCode === null) {
-      child.kill("SIGTERM");
-    }
-    await closed;
-    await new Promise<void>((done) => log.end(done));
-  };
+  // Once only: a second call waits for the first instead of ending the log twice.
+  let stopping: Promise<void> | undefined;
+  const stopChild = () =>
+    (stopping ??= (async () => {
+      if (child.exitCode === null && child.signalCode === null) {
+        child.kill("SIGTERM");
+      }
+      await closed;
+      await new Promise<void>((done) => log.end(done));
+    })());
 
   let boot: Boot;
   try {
-    boot = await waitForBoot(child, url, !opts.dataDir);
+    boot = await waitForBoot(child, url, fresh);
     await waitForHealth(url);
   } catch (error) {
     await stopChild();
@@ -220,6 +231,7 @@ async function bootOnce(root: string, opts: ServerOptions): Promise<Server> {
     },
     log: async () =>
       existsSync(logPath) ? await readFile(logPath, "utf8") : "",
+    halt: stopChild,
     stop: async () => {
       await stopChild();
       await rm(root, { recursive: true, force: true });
@@ -233,7 +245,27 @@ export async function startServer(opts: ServerOptions = {}): Promise<Server> {
   if (opts.dataDir) {
     await cp(opts.dataDir, join(root, "data"), { recursive: true });
   }
+  try {
+    return await startServerIn(root, {
+      ...opts,
+      claimRoot: opts.claimRoot ?? !opts.dataDir,
+    });
+  } catch (error) {
+    await rm(root, { recursive: true, force: true });
+    throw error;
+  }
+}
 
+/**
+ * Starts a server on `root/data`, with HOME and the log in `root`, and
+ * claims root only with `claimRoot: true`. Unlike `startServer` the files
+ * are the caller's: use `halt()` to stop it and start it again later, e.g.
+ * around offline commands such as `admin factory-reset`.
+ */
+export async function startServerIn(
+  root: string,
+  opts: ServerOptions = {},
+): Promise<Server> {
   // Another worker can take the same free port between the probe and the
   // bind, so a failed boot is retried on a new port.
   let server: Server | undefined;
@@ -243,20 +275,16 @@ export async function startServer(opts: ServerOptions = {}): Promise<Server> {
       server = await bootOnce(root, opts);
     } catch (error) {
       lastError = error;
-      if (!String(error).includes("in use")) break;
+      if (opts.port || !String(error).includes("in use")) break;
     }
   }
-  if (!server) {
-    await rm(root, { recursive: true, force: true });
-    throw lastError;
-  }
+  if (!server) throw lastError;
 
-  const claim = opts.claimRoot ?? !opts.dataDir;
-  if (claim) {
+  if (opts.claimRoot) {
     try {
       await claimRoot(server);
     } catch (error) {
-      await server.stop();
+      await server.halt();
       throw error;
     }
   }
@@ -288,6 +316,8 @@ export type RunOptions = {
   /** Called with each chunk of stderr, e.g. to read a login code. */
   onStderr?: (text: string) => void;
   timeoutMs?: number;
+  /** Aborting it kills the CLI, e.g. a login nobody will approve. */
+  signal?: AbortSignal;
   /** False keeps setup and cleanup calls out of CLI coverage. */
   record?: boolean;
 };
@@ -307,13 +337,58 @@ export async function runCli(
   });
   if (opts.stdin !== undefined) child.stdin.write(opts.stdin);
   child.stdin.end();
-  const timer = setTimeout(
-    () => child.kill("SIGKILL"),
-    opts.timeoutMs ?? 60_000,
-  );
+  const kill = () => child.kill("SIGKILL");
+  const timer = setTimeout(kill, opts.timeoutMs ?? 60_000);
+  opts.signal?.addEventListener("abort", kill, { once: true });
   const [code] = (await once(child, "close")) as [number | null];
   clearTimeout(timer);
+  opts.signal?.removeEventListener("abort", kill);
   return { code, stdout, stderr };
+}
+
+/** What `dopbase login --browser` prints for the person to act on. */
+export type LoginPrompt = { url: string; code: string };
+
+/** A `dopbase login --browser` that is running and waiting for the browser. */
+export type PendingLogin<R> = {
+  /** The approval link and code; rejects if the CLI exits before both show. */
+  prompt: Promise<LoginPrompt>;
+  /** The CLI run itself. Settles once it exits. */
+  run: R;
+  /** Kills the CLI. */
+  cancel: () => void;
+};
+
+/**
+ * Starts `dopbase login --browser` through `start` (e.g. `runCli` or
+ * `app.cliRaw` with these options merged in) and reads the approval link and
+ * code off stderr. Stderr can split them across chunks, so each counts only
+ * once the whitespace after it has arrived.
+ */
+export function startBrowserLogin<R extends PromiseLike<CliResult>>(
+  start: (opts: Pick<RunOptions, "onStderr" | "signal">) => R,
+): PendingLogin<R> {
+  const abort = new AbortController();
+  let found!: (prompt: LoginPrompt) => void;
+  const shown = new Promise<LoginPrompt>((done) => (found = done));
+  const run = start({
+    signal: abort.signal,
+    onStderr: (text) => {
+      const url = text.match(/(http\S+\/cli\/approve\S*)\s/)?.[1];
+      const code = text.match(/shows this code:\s+(\S+)\s/)?.[1];
+      if (url && code) found({ url, code });
+    },
+  });
+  const exited = Promise.resolve(run).then((result): never => {
+    throw new Error(
+      `dopbase login --browser exited ${result.code} before printing the approval link:\n${result.stderr}`,
+    );
+  });
+  return {
+    prompt: Promise.race([shown, exited]),
+    run,
+    cancel: () => abort.abort(),
+  };
 }
 
 /** Mints a one-time /launch link with `dopbase admin passcode`. */

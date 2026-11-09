@@ -9,7 +9,8 @@ import {
   test,
   useServer,
 } from "../harness/index.ts";
-import { Instance, passwordLogin, pty } from "./support.ts";
+import { pty } from "../harness/terminal.ts";
+import { Instance, passwordLogin } from "./support.ts";
 
 const app = useServer();
 

@@ -1,5 +1,6 @@
+import { grant } from "../harness/helpers.ts";
 import { about, expect, step, test, useServer } from "../harness/index.ts";
-import { expectError, expectOk, grant } from "./support.ts";
+import { expectError, expectOk } from "./support.ts";
 
 // Members (for the 403 case) need RBAC.
 const app = useServer({ env: { DOPBASE_RBAC: "true" } });

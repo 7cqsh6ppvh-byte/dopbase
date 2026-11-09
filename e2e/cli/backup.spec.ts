@@ -2,9 +2,9 @@ import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { printVar, tempDir } from "../harness/helpers.ts";
 import { about, expect, step, test, useServer } from "../harness/index.ts";
 import { startServer, type Server } from "../harness/server.ts";
-import { printVar, tempDir } from "./support.ts";
 
 const app = useServer();
 

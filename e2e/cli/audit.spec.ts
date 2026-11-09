@@ -1,7 +1,8 @@
 import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
+import { tempDir } from "../harness/helpers.ts";
 import { about, expect, step, test, useServer } from "../harness/index.ts";
-import { query, sql, tempDir } from "./support.ts";
+import { query, sql } from "./support.ts";
 
 // The non-admin test needs a Member, so people management is on.
 const app = useServer({ env: { DOPBASE_RBAC: "true" } });
