@@ -29,7 +29,7 @@ test(
       "Root sets up an OpenID Connect provider in the Admin UI and a teammate links their identity; once SSO is required, the teammate's password stops working and both the browser and `dopbase login --browser` go through the provider.",
     ),
   },
-  async ({ browser, page }) => {
+  async ({ newContext, page }) => {
     const oidc = app.oidc!;
     const env = await app.make.environment({
       project: await app.make.project(app.uniq("billing")),
@@ -76,7 +76,7 @@ test(
     const clientDir = join(app.server.root, app.uniq("member-cli"));
     await mkdir(clientDir, { recursive: true });
     const cliEnv = { ...app.server.cliEnv, DOPBASE_DATA_DIR: clientDir };
-    const memberContext = await browser.newContext({ baseURL: app.url });
+    const memberContext = await newContext("teammate", { baseURL: app.url });
     const memberPage = await memberContext.newPage();
     try {
       await stepOn(

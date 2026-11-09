@@ -36,7 +36,9 @@ export default defineConfig({
       name: "journeys",
       testDir: "./journeys",
       timeout: 120_000,
-      use: { ...devices["Desktop Chrome"] },
+      // Journeys are whole tasks a person would do, so every run keeps a
+      // video to watch, passed or not. The other suites keep one on failure.
+      use: { ...devices["Desktop Chrome"], video: "on" },
     },
   ],
 });

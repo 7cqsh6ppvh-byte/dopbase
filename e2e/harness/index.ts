@@ -8,11 +8,13 @@
 //     await step("…", async () => { … });
 //   });
 import { randomBytes } from "node:crypto";
-import { mkdir } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
   test as base,
   expect,
+  type BrowserContext,
+  type BrowserContextOptions,
   type Page,
   type TestInfo,
 } from "@playwright/test";
@@ -57,7 +59,57 @@ export type CliOptions = Omit<RunOptions, "env"> & {
 let currentApp: App | undefined;
 let currentPage: Page | undefined;
 
-export const test = base.extend({
+/** Opens another browser in the same test, e.g. a teammate's. */
+export type NewContext = (
+  /** Whose browser this is. The report labels its video with it. */
+  name: string,
+  options?: BrowserContextOptions,
+) => Promise<BrowserContext>;
+
+export const test = base.extend<{ newContext: NewContext }>({
+  // browser.newContext() doesn't record video, even when the project does.
+  // This one follows the project's `video` setting, so a journey's second
+  // browser shows up in the report next to the main one.
+  newContext: async ({ browser, video }, use, testInfo) => {
+    const mode = typeof video === "string" ? video : video.mode;
+    const opened: { name: string; context: BrowserContext; pages: Page[] }[] =
+      [];
+    await use(async (name, options = {}) => {
+      const dir = testInfo.outputPath(`video-${opened.length + 1}`);
+      const context = await browser.newContext({
+        ...(mode === "off" ? {} : { recordVideo: { dir } }),
+        ...options,
+      });
+      const entry = { name, context, pages: [] as Page[] };
+      context.on("page", (page) => entry.pages.push(page));
+      opened.push(entry);
+      return context;
+    });
+    const failed = testInfo.status !== testInfo.expectedStatus;
+    const keep = mode === "on" || (mode !== "off" && failed);
+    for (const [index, { name, context, pages }] of opened.entries()) {
+      await context.close().catch(() => {});
+      for (const page of pages) {
+        const path = await page
+          .video()
+          ?.path()
+          .catch(() => undefined);
+        if (!path) continue;
+        if (keep) {
+          testInfo.attachments.push({
+            name: `video: ${name}`,
+            path,
+            contentType: "video/webm",
+          });
+        }
+      }
+      if (!keep)
+        await rm(testInfo.outputPath(`video-${index + 1}`), {
+          recursive: true,
+          force: true,
+        });
+    }
+  },
   // Every request and page.goto("/…") goes to the file's own server.
   baseURL: async ({}, use) => {
     await use(currentApp?.url);

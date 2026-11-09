@@ -1,122 +1,314 @@
-// The HTML report page. build.ts replaces the data placeholder with the run.
+// The HTML report page. build.ts replaces the data and font placeholders.
+// It follows the Admin UI (ui/src/style.css and components/ui): the same
+// dark tokens, purple accent, 6px corners, 14px text floor, sidebar and
+// tables, so a run reads like the rest of Dopbase.
 // The page script avoids template literals so this file can hold it as one.
 export const PAGE = String.raw`<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Dopbase e2e report</title>
+<title>E2E report · Dopbase</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 54 64'%3E%3Cpath fill='%23c4a3fc' d='M6 0h14a20 20 0 0 1 20 20v4a20 20 0 0 1-20 20H6a6 6 0 0 1-6-6V6a6 6 0 0 1 6-6Z'/%3E%3Cpath fill='%23c4a3fc' d='M20 20h14a20 20 0 0 1 20 20v4a20 20 0 0 1-20 20H20a6 6 0 0 1-6-6V26a6 6 0 0 1 6-6Z'/%3E%3Cpath fill='%23af8ef0' d='M34 20a20 20 0 0 1 6 .92V24a20 20 0 0 1-20 20h-6V26a6 6 0 0 1 6-6Z'/%3E%3C/svg%3E">
 <style>
+/*__FONT_FACE__*/
 :root {
-  --bg: #f5f6f8; --surface: #ffffff; --fg: #18202c; --muted: #5d6676; --line: #dfe3ea;
-  --accent: #3554c8; --accent-soft: #e8edfb;
-  --pass: #1c7a45; --pass-soft: #e2f3e9; --fail: #b42318; --fail-soft: #fbe8e6;
-  --flaky: #8a5a00; --flaky-soft: #fbf1db; --skip: #6b7280; --skip-soft: #eef0f3;
-  --code: #eef1f5;
-  --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color-scheme: dark;
+  --canvas: #1c1c1c;
+  --panel: color-mix(in srgb, #1c1c1c, white 2%);
+  --editor: color-mix(in srgb, #1c1c1c, white 4%);
+  --raised: color-mix(in srgb, #1c1c1c, white 7%);
+  --line: color-mix(in srgb, #1c1c1c, white 12%);
+  --line-soft: color-mix(in srgb, #1c1c1c, white 7%);
+  --line-strong: color-mix(in srgb, #1c1c1c, white 14%);
+  --ink-strong: #ebebeb;
+  --ink: color-mix(in srgb, #ebebeb, transparent 15%);
+  --ink-muted: color-mix(in srgb, #ebebeb, transparent 45%);
+  --ink-faint: color-mix(in srgb, #ebebeb, transparent 65%);
+  --accent: #aa3bff;
+  --accent-strong: #c084fc;
+  --accent-soft: color-mix(in srgb, #aa3bff, transparent 86%);
+  --brand-mark: #c4a3fc;
+  --brand-mark-overlap: #af8ef0;
+  --ok: #3fd68f;
+  --warn: #f5b74e;
+  --crit: #f26d6d;
+  --radius-card: 6px;
+  --radius-control: 5px;
+  --sans: system-ui, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: "Fira Code Variable", ui-monospace, "SFMono-Regular", Consolas, monospace;
+  scrollbar-gutter: stable;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #11151b; --surface: #181e27; --fg: #e3e7ee; --muted: #9aa3b2; --line: #2a323e;
-    --accent: #8aa4ff; --accent-soft: #1e2943;
-    --pass: #6fd39b; --pass-soft: #15301f; --fail: #ff8f86; --fail-soft: #3a1d1c;
-    --flaky: #f0c46e; --flaky-soft: #33290f; --skip: #9aa3b2; --skip-soft: #222a35;
-    --code: #141a22; color-scheme: dark;
-  }
+* { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+body {
+  margin: 0; min-height: 100svh; background: var(--canvas); color: var(--ink);
+  font: 15px/1.6 var(--sans); -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility;
 }
-* { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.55 var(--sans); }
-.wrap { max-width: 1120px; margin: 0 auto; padding: 28px 16px 64px; display: flex; flex-direction: column; gap: 20px; }
-h1 { font-size: 1.5rem; margin: 0; }
-h2 { font-size: 1.1rem; margin: 0; }
-h3 { font-size: 0.98rem; margin: 0; }
-code, .mono { font-family: var(--mono); font-size: 0.85em; }
-a { color: var(--accent); }
-.meta { display: flex; flex-wrap: wrap; gap: 6px 16px; color: var(--muted); font-family: var(--mono); font-size: 0.8rem; }
-.totals { display: flex; flex-wrap: wrap; gap: 10px; }
-.total { padding: 6px 12px; border-radius: 8px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.passed { color: var(--pass); } .failed { color: var(--fail); } .flaky { color: var(--flaky); } .skipped { color: var(--skip); }
-.total.passed { background: var(--pass-soft); } .total.failed { background: var(--fail-soft); }
-.total.flaky { background: var(--flaky-soft); } .total.skipped { background: var(--skip-soft); }
-.total.time { background: var(--surface); border: 1px solid var(--line); color: var(--fg); }
-nav.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
-nav.tabs a { padding: 8px 14px; text-decoration: none; color: var(--muted); border-bottom: 2px solid transparent; font-weight: 600; }
-nav.tabs a.on { color: var(--fg); border-color: var(--accent); }
-nav.tabs a:focus-visible, button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.panel { display: flex; flex-direction: column; gap: 16px; }
+h1, h2, h3 { color: var(--ink-strong); font-weight: 600; letter-spacing: -0.01em; margin: 0; }
+h1 { font-size: 18px; line-height: 28px; }
+h2 { font-size: 15px; line-height: 22px; }
+p { margin: 0; }
+a { color: var(--accent-strong); text-decoration: none; }
+a:hover { text-decoration: underline; }
+::selection { background: rgba(255, 255, 255, 0.22); color: var(--ink-strong); }
+*:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+code, .mono { font-family: var(--mono); font-size: 14px; }
+.muted { color: var(--ink-muted); }
+.faint { color: var(--ink-faint); }
+.ico { width: 16px; height: 16px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+/* Shell: a fixed sidebar from 1024px up, a top bar with tabs below it. */
+.shell { display: flex; min-height: 100svh; }
+.side {
+  position: sticky; top: 0; height: 100svh; width: 240px; flex-shrink: 0; display: flex; flex-direction: column;
+  border-right: 1px solid var(--line-soft); background: var(--panel);
+}
+.brand { display: flex; align-items: center; gap: 10px; padding: 16px 16px 12px; }
+.brand svg { width: 30px; height: 30px; flex-shrink: 0; }
+.brand-name { font-size: 15px; font-weight: 600; line-height: 20px; letter-spacing: -0.3px; color: var(--ink-strong); }
+.brand-sub { font-family: var(--mono); font-size: 14px; line-height: 22px; color: var(--ink-faint); }
+.nav { display: flex; flex-direction: column; gap: 2px; padding: 4px 12px; flex: 1; overflow-y: auto; }
+.nav-label { padding: 12px 10px 4px; font-size: 14px; font-weight: 500; color: var(--ink-faint); }
+.nav a {
+  display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; border-radius: var(--radius-control);
+  font-size: 14px; font-weight: 500; color: var(--ink); text-decoration: none; transition: background-color 0.15s, color 0.15s;
+}
+.nav a .ico { color: var(--ink-muted); }
+.nav a:hover { background: var(--raised); color: var(--ink-strong); }
+.nav a:hover .ico { color: var(--ink-strong); }
+.nav a.on { background: var(--accent-soft); color: var(--ink-strong); }
+.nav a.on .ico { color: var(--accent-strong); }
+.nav-count { margin-left: auto; font-family: var(--mono); font-size: 14px; color: var(--ink-muted); }
+.nav-count.crit { color: var(--crit); }
+.side-meta { margin: 0; padding: 12px 22px 16px; border-top: 1px solid var(--line-soft); display: grid; gap: 6px; font-size: 14px; }
+.side-meta dt { color: var(--ink-faint); line-height: 20px; }
+.side-meta dd { margin: 0 0 4px; font-family: var(--mono); color: var(--ink); overflow-wrap: anywhere; line-height: 20px; }
+main { min-width: 0; flex: 1; }
+.page { margin: 0 auto; width: 100%; max-width: 1440px; padding: 28px 32px 64px; display: flex; flex-direction: column; gap: 20px; }
+.page-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px 16px; }
+.page-head p { margin-top: 2px; font-size: 14px; color: var(--ink-muted); }
+.panel { display: flex; flex-direction: column; gap: 20px; }
 .panel[hidden] { display: none; }
-.box { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; overflow-x: auto; }
-table { border-collapse: collapse; width: 100%; font-size: 0.9rem; }
-th, td { text-align: left; padding: 9px 12px; border-top: 1px solid var(--line); vertical-align: top; }
-thead th { border-top: 0; font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
-td.num { font-variant-numeric: tabular-nums; text-align: right; }
-.pill { display: inline-block; font-family: var(--mono); font-size: 0.7rem; font-weight: 700; padding: 1px 7px; border-radius: 999px; text-transform: uppercase; letter-spacing: 0.03em; }
-.pill.passed, .pill.covered { background: var(--pass-soft); color: var(--pass); }
-.pill.failed, .pill.missing { background: var(--fail-soft); color: var(--fail); }
-.pill.flaky, .pill.skippedcov { background: var(--flaky-soft); color: var(--flaky); }
-.pill.skipped { background: var(--skip-soft); color: var(--skip); }
-.tag { font-family: var(--mono); font-size: 0.72rem; color: var(--muted); background: var(--code); padding: 1px 6px; border-radius: 4px; }
-.filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.filters select, .filters input { font: inherit; font-size: 0.88rem; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--fg); }
-.filters input { min-width: 220px; flex: 1; }
-.count { color: var(--muted); font-size: 0.85rem; }
-details.scn { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
-details.scn > summary { list-style: none; cursor: pointer; padding: 10px 14px; display: grid; grid-template-columns: 70px 1fr auto; gap: 10px; align-items: baseline; }
+section.block { display: flex; flex-direction: column; gap: 10px; }
+.block-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
+.block-head p { font-size: 14px; color: var(--ink-muted); }
+
+@media (max-width: 1023px) {
+  .shell { flex-direction: column; }
+  .side { position: sticky; top: 0; z-index: 30; height: auto; width: 100%; border-right: 0; border-bottom: 1px solid var(--line); }
+  .brand { padding: 10px 16px 0; }
+  .brand svg { width: 24px; height: 24px; }
+  .nav { flex-direction: row; gap: 16px; padding: 0 16px; overflow-x: auto; scrollbar-width: none; }
+  .nav-label, .nav a .ico, .side-meta { display: none; }
+  .nav a { position: relative; height: auto; padding: 10px 4px; border-radius: 0; background: none !important; color: var(--ink-muted); white-space: nowrap; }
+  .nav a.on { color: var(--ink-strong); }
+  .nav a.on::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--accent); }
+  .nav-count { margin-left: 4px; }
+  .page { padding: 20px 16px 48px; }
+}
+@media (min-width: 640px) and (max-width: 1023px) { .page { padding-inline: 24px; } }
+
+/* Cards and tables, as in the Admin UI's list pages. */
+.card { border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--panel); overflow-x: auto; }
+table { min-width: 100%; border-collapse: collapse; text-align: left; font-size: 14px; }
+th { height: 44px; padding: 0 16px; font-weight: 500; color: var(--ink-muted); white-space: nowrap; }
+td { height: 48px; padding: 8px 16px; color: var(--ink); vertical-align: middle; }
+thead tr, tbody tr { border-bottom: 1px solid var(--line-soft); }
+tbody tr:last-child { border-bottom: 0; }
+td.num, th.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+td.strong { color: var(--ink-strong); font-weight: 500; }
+td.id { font-family: var(--mono); color: var(--ink-strong); overflow-wrap: anywhere; }
+
+/* Badges: DbBadge's tones. */
+.badge {
+  display: inline-flex; align-items: center; min-height: 24px; padding: 2px 8px; border-radius: var(--radius-control);
+  font-family: var(--mono); font-size: 14px; font-weight: 500; line-height: 1; white-space: nowrap;
+  background: var(--line); color: var(--ink);
+}
+.badge.ok { background: color-mix(in srgb, var(--ok) 20%, transparent); color: var(--ok); }
+.badge.warn { background: color-mix(in srgb, var(--warn) 20%, transparent); color: var(--warn); }
+.badge.crit { background: color-mix(in srgb, var(--crit) 20%, transparent); color: var(--crit); }
+.badge.accent { background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--accent-strong); }
+.badges { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+.t-ok { color: var(--ok); } .t-warn { color: var(--warn); } .t-crit { color: var(--crit); }
+
+/* Alerts: DbAlert. */
+.alert { display: flex; align-items: flex-start; gap: 10px; border: 1px solid; border-radius: var(--radius-control); padding: 10px 14px; }
+.alert .ico { margin-top: 2px; }
+.alert-title { font-size: 14px; font-weight: 600; line-height: 20px; color: var(--ink-strong); }
+.alert-body { margin-top: 2px; font-size: 14px; line-height: 20px; color: var(--ink); }
+.alert.ok { border-color: color-mix(in srgb, var(--ok) 30%, transparent); background: color-mix(in srgb, var(--ok) 10%, transparent); color: var(--ok); }
+.alert.warn { border-color: color-mix(in srgb, var(--warn) 30%, transparent); background: color-mix(in srgb, var(--warn) 10%, transparent); color: var(--warn); }
+.alert.crit { border-color: color-mix(in srgb, var(--crit) 30%, transparent); background: color-mix(in srgb, var(--crit) 10%, transparent); color: var(--crit); }
+
+/* Run totals. */
+.stats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--panel); }
+.stat { padding: 14px 16px; border-left: 1px solid var(--line-soft); }
+.stat:first-child { border-left: 0; }
+.stat-label { font-size: 14px; color: var(--ink-muted); }
+.stat-value { margin-top: 2px; font-family: var(--mono); font-size: 22px; line-height: 30px; font-weight: 600; color: var(--ink-strong); font-variant-numeric: tabular-nums; }
+@media (max-width: 720px) {
+  .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stat { border-left: 0; border-top: 1px solid var(--line-soft); }
+  .stat:nth-child(-n+2) { border-top: 0; }
+  .stat:nth-child(even) { border-left: 1px solid var(--line-soft); }
+}
+
+.bar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; min-width: 80px; }
+.bar > span { display: block; height: 100%; background: var(--ok); }
+.bar.crit > span { background: var(--crit); }
+
+/* Toolbar: DbSearchField and DbSelect. */
+.toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.search {
+  display: flex; align-items: center; gap: 8px; height: 36px; min-width: 220px; flex: 1; padding: 0 8px 0 10px;
+  border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--panel); transition: border-color 0.15s;
+}
+.search:focus-within { border-color: color-mix(in srgb, var(--accent) 60%, transparent); }
+.search .ico { color: var(--ink-faint); }
+.search input { flex: 1; min-width: 0; border: 0; background: transparent; outline: none; font: inherit; font-size: 14px; color: var(--ink-strong); }
+.search input::placeholder { color: var(--ink-faint); }
+.search input::-webkit-search-cancel-button { display: none; }
+.select { position: relative; display: flex; align-items: center; height: 36px; border-radius: var(--radius-control); background: var(--raised); transition: background-color 0.15s; }
+.select:focus-within { background: var(--line); }
+.select select { height: 100%; appearance: none; border: 0; background: transparent; outline: none; cursor: pointer; padding: 0 34px 0 12px; font: inherit; font-size: 14px; color: var(--ink-strong); }
+.select select option { background: var(--panel); }
+.select .ico { position: absolute; right: 10px; pointer-events: none; color: var(--ink-faint); }
+.toolbar .count { margin-left: auto; font-size: 14px; color: var(--ink-muted); font-family: var(--mono); }
+
+/* Scenario rows. */
+.rows { border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--panel); }
+details.scn { border-bottom: 1px solid var(--line-soft); }
+details.scn:last-child { border-bottom: 0; }
+details.scn > summary {
+  list-style: none; cursor: pointer; display: grid; grid-template-columns: 16px 76px minmax(0, 1fr) auto; gap: 12px;
+  align-items: center; padding: 10px 16px; min-height: 56px; transition: background-color 0.15s;
+}
 details.scn > summary::-webkit-details-marker { display: none; }
-details.scn[open] > summary { border-bottom: 1px solid var(--line); }
-.scn-title { font-weight: 600; }
-.scn-sub { color: var(--muted); font-size: 0.8rem; font-family: var(--mono); }
-.scn-body { padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 10px; }
-.desc { color: var(--muted); }
-ol.steps { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 4px; }
-ol.steps li { padding-left: 4px; }
-ol.steps .st { display: inline-flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
-.ms { color: var(--muted); font-size: 0.78rem; font-variant-numeric: tabular-nums; }
-.err { background: var(--fail-soft); color: var(--fail); border-radius: 8px; padding: 10px 12px; font-family: var(--mono); font-size: 0.8rem; white-space: pre-wrap; overflow-x: auto; margin: 0; }
-pre.out { background: var(--code); border-radius: 8px; padding: 10px 12px; font-family: var(--mono); font-size: 0.78rem; white-space: pre-wrap; max-height: 320px; overflow: auto; margin: 0; }
-.att { display: flex; flex-wrap: wrap; gap: 8px; font-size: 0.85rem; }
-.shots { display: flex; flex-wrap: wrap; gap: 10px; }
-.shots figure { margin: 0; width: 220px; display: flex; flex-direction: column; gap: 4px; }
-.shots img { width: 100%; border: 1px solid var(--line); border-radius: 6px; }
-.shots figcaption { font-size: 0.75rem; color: var(--muted); }
-.rerun { font-family: var(--mono); font-size: 0.8rem; background: var(--code); padding: 6px 10px; border-radius: 6px; overflow-x: auto; white-space: nowrap; }
-.grid td, .grid th { text-align: center; }
-.grid td:first-child, .grid th:first-child { text-align: left; font-family: var(--mono); font-size: 0.8rem; }
-.cell { font-weight: 700; }
-.cell.ok { color: var(--pass); } .cell.bad { background: var(--fail-soft); color: var(--fail); }
-.empty { color: var(--muted); padding: 18px; }
-.bar { height: 6px; border-radius: 3px; background: var(--fail-soft); overflow: hidden; min-width: 80px; }
-.bar > span { display: block; height: 100%; background: var(--pass); }
-@media (max-width: 640px) { details.scn > summary { grid-template-columns: 1fr; } .shots figure { width: 100%; } }
+details.scn > summary:hover { background: var(--raised); }
+details.scn > summary > .ico { color: var(--ink-faint); transition: transform 0.15s; }
+details.scn[open] > summary > .ico { transform: rotate(90deg); }
+details.scn[open] > summary { border-bottom: 1px solid var(--line-soft); }
+.scn-title { color: var(--ink-strong); font-size: 14px; font-weight: 500; line-height: 20px; overflow-wrap: anywhere; }
+.scn-file { font-family: var(--mono); font-size: 14px; line-height: 20px; color: var(--ink-faint); overflow-wrap: anywhere; }
+.scn-right { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; }
+.dur { font-family: var(--mono); font-size: 14px; color: var(--ink-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.scn-body { padding: 16px 16px 18px 44px; display: flex; flex-direction: column; gap: 14px; background: var(--editor); }
+details.scn:last-child .scn-body { border-radius: 0 0 var(--radius-card) var(--radius-card); }
+.scn-desc { font-size: 14px; color: var(--ink); max-width: 80ch; }
+.label { font-size: 14px; font-weight: 500; color: var(--ink-muted); margin-bottom: 6px; }
+@media (max-width: 720px) {
+  details.scn > summary { grid-template-columns: 16px minmax(0, 1fr); }
+  details.scn > summary > .badge, details.scn > summary > .scn-right { grid-column: 2; justify-self: start; }
+  .scn-body { padding-left: 16px; }
+}
+
+ol.steps { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+ol.steps ol.steps { margin: 6px 0 0 26px; }
+.step { display: flex; align-items: flex-start; gap: 10px; font-size: 14px; line-height: 20px; }
+.step .ico { margin-top: 2px; }
+.step-n { min-width: 20px; font-family: var(--mono); color: var(--ink-faint); text-align: right; }
+.step-text { color: var(--ink); overflow-wrap: anywhere; }
+.step-meta { display: inline-flex; gap: 10px; margin-left: 8px; }
+.step.failed .step-text { color: var(--ink-strong); font-weight: 500; }
+
+pre.err, pre.out { margin: 0; padding: 10px 12px; border-radius: var(--radius-control); font-family: var(--mono); font-size: 14px; line-height: 1.55; white-space: pre-wrap; overflow-x: auto; }
+pre.err { border: 1px solid color-mix(in srgb, var(--crit) 30%, transparent); background: color-mix(in srgb, var(--crit) 10%, transparent); color: var(--crit); }
+pre.out { background: var(--raised); color: var(--ink); max-height: 320px; overflow: auto; }
+details.out > summary { cursor: pointer; font-size: 14px; color: var(--ink-muted); padding: 2px 0; }
+details.out > summary:hover { color: var(--ink-strong); }
+details.out[open] > summary { margin-bottom: 6px; }
+
+.media { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+.media figure { margin: 0; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.media img { display: block; width: 100%; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--canvas); }
+.media figcaption { font-size: 14px; line-height: 20px; color: var(--ink-muted); overflow-wrap: anywhere; }
+.media figcaption b { font-family: var(--mono); font-weight: 500; color: var(--ink-faint); margin-right: 4px; }
+.videos { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 480px), 1fr)); gap: 12px; }
+.videos video { display: block; width: 100%; border: 1px solid var(--line); border-radius: var(--radius-card); background: #000; }
+
+.files { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip {
+  display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: var(--radius-control);
+  background: var(--raised); font-family: var(--mono); font-size: 14px; color: var(--ink); text-decoration: none; transition: background-color 0.15s, color 0.15s;
+}
+.chip:hover { background: var(--line); color: var(--ink-strong); text-decoration: none; }
+.chip .ico { width: 14px; height: 14px; }
+button.chip { border: 0; cursor: pointer; font: inherit; font-family: var(--mono); font-size: 14px; }
+
+.cmd { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 12px; border-radius: var(--radius-control); background: var(--raised); }
+.cmd code { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; color: var(--ink-strong); }
+.cmd button {
+  display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; flex-shrink: 0; border: 0;
+  border-radius: var(--radius-control); background: transparent; color: var(--ink-muted); cursor: pointer; transition: background-color 0.15s, color 0.15s;
+}
+.cmd button:hover { background: var(--line); color: var(--ink-strong); }
+.cmd button.done { color: var(--ok); }
+
+.empty {
+  display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 56px 32px; text-align: center;
+  border: 1px dashed var(--line); border-radius: var(--radius-card); background: color-mix(in srgb, var(--panel) 50%, transparent);
+}
+.empty-icon { display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--raised); color: var(--ink-muted); }
+.empty-icon .ico { width: 20px; height: 20px; }
+.empty h3 { font-size: 16px; }
+.empty p { max-width: 28rem; font-size: 14px; color: var(--ink-muted); }
+
+.grid th, .grid td { text-align: center; }
+.grid th:first-child, .grid td:first-child { text-align: left; font-family: var(--mono); }
+.cell.ok { color: var(--ok); }
+.cell.bad { background: color-mix(in srgb, var(--crit) 10%, transparent); color: var(--crit); font-weight: 600; }
 </style>
 </head>
 <body>
-<div class="wrap">
-  <header style="display:flex;flex-direction:column;gap:10px">
-    <h1>Dopbase e2e report</h1>
-    <div class="meta" id="meta"></div>
-    <div class="totals" id="totals"></div>
-  </header>
-  <nav class="tabs" id="tabs">
-    <a href="#suites" data-tab="suites">Suites</a>
-    <a href="#scenarios" data-tab="scenarios">Scenarios</a>
-    <a href="#coverage" data-tab="coverage">Coverage</a>
-    <a href="#failures" data-tab="failures">Failures</a>
-  </nav>
-  <section class="panel" id="panel-suites"></section>
-  <section class="panel" id="panel-scenarios" hidden>
-    <div class="filters">
-      <select id="f-suite" aria-label="Suite"><option value="">All suites</option></select>
-      <select id="f-tag" aria-label="Tag"><option value="">All tags</option></select>
-      <select id="f-status" aria-label="Status"><option value="">Any status</option><option>passed</option><option>failed</option><option>flaky</option><option>skipped</option></select>
-      <input id="f-text" type="search" placeholder="Search titles and steps" aria-label="Search">
-      <span class="count" id="f-count"></span>
+<div class="shell">
+  <aside class="side">
+    <div class="brand">
+      <svg viewBox="0 0 54 64" aria-hidden="true">
+        <path fill="var(--brand-mark)" d="M6 0h14a20 20 0 0 1 20 20v4a20 20 0 0 1-20 20H6a6 6 0 0 1-6-6V6a6 6 0 0 1 6-6Z"/>
+        <path fill="var(--brand-mark)" d="M20 20h14a20 20 0 0 1 20 20v4a20 20 0 0 1-20 20H20a6 6 0 0 1-6-6V26a6 6 0 0 1 6-6Z"/>
+        <path fill="var(--brand-mark-overlap)" d="M34 20a20 20 0 0 1 6 .92V24a20 20 0 0 1-20 20h-6V26a6 6 0 0 1 6-6Z"/>
+      </svg>
+      <div>
+        <p class="brand-name">Dopbase</p>
+        <p class="brand-sub">e2e report</p>
+      </div>
     </div>
-    <div id="scenario-list" style="display:flex;flex-direction:column;gap:8px"></div>
-  </section>
-  <section class="panel" id="panel-coverage" hidden></section>
-  <section class="panel" id="panel-failures" hidden></section>
+    <nav class="nav" aria-label="Report" id="nav">
+      <p class="nav-label">This run</p>
+      <a href="#overview" data-tab="overview"><svg class="ico" viewBox="0 0 24 24"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg><span>Overview</span></a>
+      <a href="#scenarios" data-tab="scenarios"><svg class="ico" viewBox="0 0 24 24"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/></svg><span>Scenarios</span><span class="nav-count" id="count-scenarios"></span></a>
+      <a href="#failures" data-tab="failures"><svg class="ico" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg><span>Failures</span><span class="nav-count" id="count-failures"></span></a>
+      <a href="#coverage" data-tab="coverage"><svg class="ico" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg><span>Coverage</span></a>
+    </nav>
+    <dl class="side-meta" id="meta"></dl>
+  </aside>
+  <main>
+    <div class="page">
+      <header class="page-head">
+        <div>
+          <h1 id="page-title">Overview</h1>
+          <p id="page-sub"></p>
+        </div>
+      </header>
+      <section class="panel" id="panel-overview"></section>
+      <section class="panel" id="panel-scenarios" hidden>
+        <div class="toolbar">
+          <label class="search">
+            <svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input id="f-text" type="search" placeholder="Search titles, steps and files" aria-label="Search scenarios">
+          </label>
+          <div class="select"><select id="f-suite" aria-label="Suite"><option value="">All suites</option></select><svg class="ico" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></div>
+          <div class="select"><select id="f-tag" aria-label="Tag"><option value="">All tags</option></select><svg class="ico" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></div>
+          <div class="select"><select id="f-status" aria-label="Status"><option value="">Any result</option><option value="passed">Passed</option><option value="failed">Failed</option><option value="flaky">Flaky</option><option value="skipped">Skipped</option></select><svg class="ico" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></div>
+          <span class="count" id="f-count"></span>
+        </div>
+        <div id="scenario-list"></div>
+      </section>
+      <section class="panel" id="panel-failures" hidden></section>
+      <section class="panel" id="panel-coverage" hidden></section>
+    </div>
+  </main>
 </div>
 <script id="data" type="application/json">/*__DATA__*/null</script>
 <script>
@@ -125,7 +317,26 @@ pre.out { background: var(--code); border-radius: 8px; padding: 10px 12px; font-
   var run = data.run || { meta: {}, tests: [], errors: [] };
   var tests = run.tests || [];
   var SUITES = ["cli", "api", "ui", "journeys"];
-  var LABEL = { cli: "CLI", api: "API", ui: "UI", journeys: "Journeys" };
+  var LABEL = { cli: "CLI", api: "API", ui: "Admin UI", journeys: "Journeys" };
+  var TONE = { passed: "ok", failed: "crit", flaky: "warn", skipped: "" };
+  var PAGES = {
+    overview: ["Overview", "How each suite did and what the tests reach."],
+    scenarios: ["Scenarios", "Every test as the steps it took. Open one to see its screens and output."],
+    failures: ["Failures", "Tests that failed or passed only on retry, with where they broke and how to rerun them."],
+    coverage: ["Coverage", "Each CLI command, API route and Admin UI page, and the tests in its own suite that reach it."]
+  };
+
+  var ICON = {
+    check: '<svg class="ico t-ok" viewBox="0 0 24 24" aria-label="passed"><path d="M20 6 9 17l-5-5"/></svg>',
+    x: '<svg class="ico t-crit" viewBox="0 0 24 24" aria-label="failed"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>',
+    chevron: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>',
+    copy: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>',
+    done: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>',
+    file: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>',
+    alert: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>',
+    ok: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>',
+    layers: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/></svg>'
+  };
 
   function esc(s) { return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
   function rich(s) { return esc(s).replace(/\x60([^\x60]+)\x60/g, "<code>$1</code>"); }
@@ -138,72 +349,128 @@ pre.out { background: var(--code); border-radius: 8px; padding: 10px 12px; font-
   }
   function time(ms) {
     if (ms == null) return "";
-    if (ms < 1000) return ms + "ms";
+    if (ms < 1000) return ms + " ms";
     var s = ms / 1000;
-    if (s < 60) return s.toFixed(1) + "s";
-    return Math.floor(s / 60) + "m " + Math.round(s % 60) + "s";
+    if (s < 60) return s.toFixed(1) + " s";
+    return Math.floor(s / 60) + " min " + Math.round(s % 60) + " s";
   }
   function count(list, status) { return list.filter(function (t) { return t.status === status; }).length; }
+  function plural(n, one, many) { return n + " " + (n === 1 ? one : many); }
   function $(id) { return document.getElementById(id); }
+  function badge(text, tone) { return '<span class="badge ' + (tone || "") + '">' + esc(text) + "</span>"; }
+  function statusBadge(status) { return badge(status, TONE[status]); }
+  function empty(icon, title, body) {
+    return '<div class="empty"><div class="empty-icon">' + icon + "</div><h3>" + esc(title) + "</h3>" + (body ? "<p>" + body + "</p>" : "") + "</div>";
+  }
+  function alertBox(tone, icon, title, body) {
+    return '<div class="alert ' + tone + '" role="' + (tone === "crit" ? "alert" : "status") + '">' + icon +
+      '<div><p class="alert-title">' + title + "</p>" + (body ? '<p class="alert-body">' + body + "</p>" : "") + "</div></div>";
+  }
+  function cmd(text) {
+    return '<div class="cmd"><code>' + esc(text) + '</code><button type="button" data-copy="' + esc(text) + '" aria-label="Copy command" title="Copy command">' + ICON.copy + "</button></div>";
+  }
 
-  // Header
+  // Sidebar: what was run, from where.
   var m = run.meta || {};
-  $("meta").innerHTML = [
-    m.startedAt ? new Date(m.startedAt).toLocaleString() : "no run found",
-    m.version ? "v" + m.version : "",
-    m.branch ? m.branch + (m.commit ? " @" + m.commit : "") : "",
-    m.binary ? "binary " + m.binary : "",
-    m.grep ? "grep " + m.grep : ""
-  ].filter(Boolean).map(function (x) { return "<span>" + esc(x) + "</span>"; }).join("");
-  $("totals").innerHTML =
-    '<span class="total passed">✓ ' + count(tests, "passed") + ' passed</span>' +
-    '<span class="total failed">✗ ' + count(tests, "failed") + ' failed</span>' +
-    '<span class="total flaky">~ ' + count(tests, "flaky") + ' flaky</span>' +
-    '<span class="total skipped">↷ ' + count(tests, "skipped") + ' skipped</span>' +
-    '<span class="total time">' + time(m.durationMs) + '</span>';
+  var metaRows = [
+    ["Started", m.startedAt ? new Date(m.startedAt).toLocaleString() : "No run found"],
+    ["Version", m.version ? "v" + m.version : ""],
+    ["Branch", m.branch ? m.branch + (m.commit ? " @ " + m.commit : "") : ""],
+    ["Binary", m.binary || ""],
+    ["Filter", m.grep ? "--grep " + m.grep : ""]
+  ];
+  $("meta").innerHTML = metaRows.filter(function (r) { return r[1]; }).map(function (r) {
+    return "<dt>" + esc(r[0]) + "</dt><dd>" + esc(r[1]) + "</dd>";
+  }).join("");
 
-  // Suites tab
-  function suitesPanel() {
+  var failed = tests.filter(function (t) { return t.status === "failed"; });
+  var flaky = tests.filter(function (t) { return t.status === "flaky"; });
+  $("count-scenarios").textContent = tests.length || "";
+  var fc = $("count-failures");
+  fc.textContent = failed.length + flaky.length || "";
+  if (failed.length) fc.classList.add("crit");
+
+  // Overview
+  function overviewPanel() {
+    var html = "";
+    if (!tests.length && !(run.errors || []).length) {
+      $("panel-overview").innerHTML = empty(ICON.layers, "No results yet", "Run <code>bun run test:e2e</code> and this page fills in.");
+      return;
+    }
+    var cov = data.coverage;
+    var missing = cov ? cov.surfaces.reduce(function (n, s) { return n + s.missing; }, 0) : 0;
+    if (failed.length) {
+      html += alertBox("crit", ICON.alert, plural(failed.length, "test failed", "tests failed"),
+        'Each one is in <a href="#failures" data-go="failures">Failures</a> with the step it broke on, its screens and a command to rerun it.');
+    } else if ((run.errors || []).length) {
+      html += alertBox("crit", ICON.alert, "The run hit an error outside a test", "See the end of this page.");
+    } else if (cov && !cov.passed) {
+      html += alertBox("crit", ICON.alert, "Every test passed, but coverage failed",
+        plural(missing, "command, route or page has", "commands, routes or pages have") + ' no test. See <a href="#coverage" data-go="coverage">Coverage</a>.');
+    } else if (flaky.length) {
+      html += alertBox("warn", ICON.alert, "Every test passed, " + plural(flaky.length, "one", "some") + " only on retry",
+        plural(flaky.length, "flaky test is", "flaky tests are") + ' in <a href="#failures" data-go="failures">Failures</a>.');
+    } else {
+      html += alertBox("ok", ICON.ok, "Every test passed", plural(tests.length, "test", "tests") + " in " + time(m.durationMs) + ".");
+    }
+
+    html += '<div class="stats">' +
+      stat("Passed", count(tests, "passed"), "") +
+      stat("Failed", failed.length, failed.length ? "t-crit" : "") +
+      stat("Flaky", flaky.length, flaky.length ? "t-warn" : "") +
+      stat("Skipped", count(tests, "skipped"), "") +
+      stat("Duration", time(m.durationMs) || "–", "") + "</div>";
+
     var rows = "";
     (data.unit || []).forEach(function (l) {
-      rows += "<tr><td>" + esc(l.name) + ' <span class="tag">' + esc(l.command) + "</span></td><td class=num>–</td>" +
-        '<td><span class="pill ' + l.status + '">' + l.status + "</span></td><td class=num></td><td class=num>" + time(l.durationMs) + "</td></tr>";
+      rows += '<tr><td class="strong">' + esc(l.name) + '</td><td><code class="muted">' + esc(l.command) + "</code></td>" +
+        '<td class="num">–</td><td>' + statusBadge(l.status) + '</td><td class="num">' + time(l.durationMs) + "</td></tr>";
     });
     SUITES.forEach(function (s) {
       var list = tests.filter(function (t) { return t.project === s; });
       if (!list.length) return;
       var files = {}; list.forEach(function (t) { files[t.file] = 1; });
       var dur = list.reduce(function (n, t) { return n + (t.durationMs || 0); }, 0);
-      var failed = count(list, "failed");
-      rows += "<tr><td>" + LABEL[s] + "</td><td class=num>" + Object.keys(files).length + "</td>" +
-        "<td>" + '<span class="passed">' + count(list, "passed") + " passed</span>" +
-        (failed ? ', <span class="failed">' + failed + " failed</span>" : "") +
-        (count(list, "flaky") ? ', <span class="flaky">' + count(list, "flaky") + " flaky</span>" : "") +
-        (count(list, "skipped") ? ', <span class="skipped">' + count(list, "skipped") + " skipped</span>" : "") +
-        "</td><td class=num>" + list.length + "</td><td class=num>" + time(dur) + "</td></tr>";
+      var parts = [badge(count(list, "passed") + " passed", "ok")];
+      ["failed", "flaky", "skipped"].forEach(function (st) { var n = count(list, st); if (n) parts.push(badge(n + " " + st, TONE[st])); });
+      rows += '<tr><td class="strong">' + LABEL[s] + '</td><td><code class="muted">e2e/' + s + "/ · " + plural(Object.keys(files).length, "file", "files") + "</code></td>" +
+        '<td class="num">' + list.length + '</td><td><span class="badges">' + parts.join("") + '</span></td><td class="num">' + time(dur) + "</td></tr>";
     });
-    var html = '<div class="box"><table><thead><tr><th>Layer</th><th class=num>Files</th><th>Result</th><th class=num>Tests</th><th class=num>Time</th></tr></thead><tbody>' +
-      (rows || '<tr><td colspan=5 class="empty">No results. Run bun run test:e2e first.</td></tr>') + "</tbody></table></div>";
-    if (data.coverage) {
-      html += "<h2>Coverage</h2><div class=box><table><tbody>" + data.coverage.surfaces.map(function (s) {
-        var done = s.covered + s.skipped, pct = s.total ? Math.round(done * 100 / s.total) : 100;
-        return "<tr><td>" + esc(s.label) + "</td><td class=num>" + done + "/" + s.total + '</td><td style="width:50%"><div class=bar><span style="width:' + pct + '%"></span></div></td>' +
-          "<td>" + (s.missing ? '<span class="failed">' + s.missing + " missing</span>" : '<span class="passed">complete</span>') + "</td></tr>";
-      }).join("") + "</tbody></table></div>";
+    html += '<section class="block"><div class="block-head"><h2>Suites</h2>' +
+      ((data.unit || []).length ? "<p>Run through <code>bun run test</code>, so the checks before e2e show too.</p>" : "") + "</div>" +
+      '<div class="card"><table><thead><tr><th>Layer</th><th>Where</th><th class="num">Tests</th><th>Result</th><th class="num">Time</th></tr></thead><tbody>' +
+      rows + "</tbody></table></div></section>";
+
+    if (cov) {
+      html += '<section class="block"><div class="block-head"><h2>Coverage</h2><p>' +
+        (cov.fullRun ? "Mode " + esc(cov.mode) + "." : "A partial run, so coverage is only reported.") + "</p></div>" +
+        '<div class="card"><table><tbody>' + cov.surfaces.map(function (s) {
+          var done = s.covered + s.skipped, pct = s.total ? Math.round(done * 100 / s.total) : 100;
+          // Hits only count in their own suite, so a suite that didn't run says nothing.
+          if (s.ran === false) {
+            return '<tr><td class="strong">' + esc(s.label) + '</td><td class="num">– / ' + s.total + '</td><td style="width:50%"><div class="bar"><span style="width:0"></span></div></td>' +
+              "<td>" + badge("not run") + "</td></tr>";
+          }
+          return '<tr><td class="strong">' + esc(s.label) + '</td><td class="num">' + done + " / " + s.total + '</td><td style="width:50%"><div class="bar' + (s.missing && cov.fullRun ? " crit" : "") + '"><span style="width:' + pct + '%"></span></div></td>' +
+            "<td>" + (s.missing ? badge(s.missing + (cov.fullRun ? " missing" : " not reached"), cov.fullRun ? "crit" : "") : badge("complete", "ok")) + "</td></tr>";
+        }).join("") + "</tbody></table></div></section>";
     }
-    var matrices = [];
+
     tests.forEach(function (t) {
       (t.attachments || []).forEach(function (a) {
-        if (a.name === "access-matrix.json" && a.text) {
-          try { matrices.push({ test: t, matrix: JSON.parse(a.text) }); } catch (e) {}
-        }
+        if (a.name !== "access-matrix.json" || !a.text) return;
+        try { html += matrixGrid(t, JSON.parse(a.text)); } catch (e) {}
       });
     });
-    matrices.forEach(function (x) { html += matrixGrid(x.test, x.matrix); });
+
     if ((run.errors || []).length) {
-      html += "<h2>Errors outside tests</h2>" + run.errors.map(function (e) { return '<pre class="err">' + esc(e) + "</pre>"; }).join("");
+      html += '<section class="block"><div class="block-head"><h2>Errors outside a test</h2><p>Playwright reported these before or after the tests ran.</p></div>' +
+        run.errors.map(function (e) { return '<pre class="err">' + esc(e) + "</pre>"; }).join("") + "</section>";
     }
-    $("panel-suites").innerHTML = html;
+    $("panel-overview").innerHTML = html;
+  }
+  function stat(label, value, cls) {
+    return '<div class="stat"><p class="stat-label">' + esc(label) + '</p><p class="stat-value ' + cls + '">' + esc(value) + "</p></div>";
   }
 
   // matrix: { columns: [action], rows: [{ label, cells: [{ expected, actual }] }] }
@@ -213,24 +480,25 @@ pre.out { background: var(--code); border-radius: 8px; padding: 10px 12px; font-
       return "<tr><td>" + esc(r.label) + "</td>" + (r.cells || []).map(function (c, i) {
         var ok = c.expected === c.actual;
         if (!ok) bad.push(r.label + " · " + matrix.columns[i] + ": expected " + c.expected + ", got " + c.actual);
-        var mark = c.actual === "allow" ? "✓" : c.actual === "deny" ? "✗" : esc(c.actual);
-        return '<td class="cell ' + (ok ? "ok" : "bad") + '" title="expected ' + esc(c.expected) + '">' + mark + (ok ? "" : "!") + "</td>";
+        var mark = c.actual === "allow" ? ICON.check : c.actual === "deny" ? '<span class="faint">denied</span>' : esc(c.actual);
+        return '<td class="cell ' + (ok ? "ok" : "bad") + '" title="Expected ' + esc(c.expected) + '">' + mark + "</td>";
       }).join("") + "</tr>";
     }).join("");
-    return "<h2>Access matrix</h2><p class=count>From " + esc(test.file) + ". ✓ allow, ✗ deny. Green matches the expected result; red cells broke.</p>" +
-      '<div class="box grid"><table><thead><tr><th>Who</th>' + (matrix.columns || []).map(function (c) { return "<th>" + esc(c) + "</th>"; }).join("") +
+    return '<section class="block"><div class="block-head"><h2>Access matrix</h2><p>From <code>' + esc(test.file) + "</code>. A red cell got a different answer than expected.</p></div>" +
+      '<div class="card grid"><table><thead><tr><th>Who</th>' + (matrix.columns || []).map(function (c) { return "<th>" + esc(c) + "</th>"; }).join("") +
       "</tr></thead><tbody>" + body + "</tbody></table></div>" +
-      (bad.length ? '<pre class="err">' + esc(bad.join("\n")) + "</pre>" : "");
+      (bad.length ? '<pre class="err">' + esc(bad.join("\n")) + "</pre>" : "") + "</section>";
   }
 
-  // Scenarios tab
+  // A scenario: one test, as the steps it took.
   function stepsHtml(steps) {
     if (!steps || !steps.length) return "";
-    return '<ol class="steps">' + steps.map(function (s) {
-      return "<li><span class=st><span class=" + s.status + ">" + (s.status === "passed" ? "✓" : "✗") + "</span> " + rich(s.title) +
-        ' <span class=ms>' + time(s.durationMs) + "</span>" +
-        (s.screenshot ? ' <a href="' + link(s.screenshot) + '" target="_blank" rel="noopener">screenshot</a>' : "") + "</span>" +
-        (s.error && s.status === "failed" && !(s.steps || []).length ? '<pre class="err">' + esc(s.error) + "</pre>" : "") +
+    return '<ol class="steps">' + steps.map(function (s, i) {
+      var bad = s.status === "failed";
+      return '<li><div class="step' + (bad ? " failed" : "") + '"><span class="step-n">' + (i + 1) + "</span>" + (bad ? ICON.x : ICON.check) +
+        '<span class="step-text">' + rich(s.title) + '<span class="step-meta"><span class="dur">' + time(s.durationMs) + "</span>" +
+        (s.screenshot ? '<a href="' + link(s.screenshot) + '" target="_blank" rel="noopener">Screen</a>' : "") + "</span></span></div>" +
+        (s.error && bad && !(s.steps || []).length ? '<pre class="err" style="margin:6px 0 0 46px">' + esc(s.error) + "</pre>" : "") +
         stepsHtml(s.steps) + "</li>";
     }).join("") + "</ol>";
   }
@@ -239,40 +507,78 @@ pre.out { background: var(--code); border-radius: 8px; padding: 10px 12px; font-
     var pattern = t.title.slice(0, 60).replace(/[.*+?^$\{}()|[\]\\]/g, "\\$&").replace(/'/g, "'\\''");
     return "bun run test:e2e --project " + t.project + " --grep '" + pattern + "'";
   }
-  function attachmentsHtml(t, failureView) {
-    var out = "", files = [];
-    (t.attachments || []).forEach(function (a) {
-      if (a.name.indexOf("screenshot: ") === 0) return;
-      if (a.path) files.push('<a href="' + link(a.path) + '" target="_blank" rel="noopener">' + esc(a.name) + "</a>");
-    });
-    if (files.length) out += '<div class=att>' + files.join("") + "</div>";
-    if (failureView) {
-      var shots = (t.attachments || []).filter(function (a) { return a.contentType === "image/png" && a.path; });
-      if (shots.length) out += '<div class=shots>' + shots.slice(-4).map(function (a) {
-        return '<figure><a href="' + link(a.path) + '" target="_blank" rel="noopener"><img loading="lazy" src="' + link(a.path) + '" alt="' + esc(a.name) + '"></a><figcaption>' + esc(a.name) + "</figcaption></figure>";
-      }).join("") + "</div>";
+  function videoLabel(name, n, total) {
+    var who = name.indexOf("video: ") === 0 ? name.slice(7) : "";
+    if (who) return "Recording: " + who + "'s browser";
+    // Playwright names the test's own page "video"; a second browser comes
+    // from the newContext fixture with a name.
+    return total > 1 ? "Recording: main browser" : "Recording";
+  }
+  function bodyHtml(t, failureView) {
+    var att = t.attachments || [];
+    var out = '<p class="scn-desc">' + (t.description ? rich(t.description) : '<span class="t-crit">This test has no description.</span>') + "</p>";
+    if (t.status !== "passed" && t.status !== "skipped" && t.failedStep) {
+      out += '<div><p class="label">Broke at</p><p class="step-text">' + rich(t.failedStep) + "</p></div>";
     }
-    (t.attachments || []).forEach(function (a) {
-      if (!a.text) return;
-      if (a.name === "access-matrix.json") return;
+    if (t.error && t.status !== "passed") {
+      out += '<pre class="err">' + esc(t.error.message) + (t.error.location ? "\n  at " + esc(t.error.location) : "") + "</pre>";
+    }
+    if (t.status === "failed" || t.status === "flaky") out += '<div><p class="label">Rerun this test</p>' + cmd(rerun(t)) + "</div>";
+    if ((t.steps || []).length) out += '<div><p class="label">Steps</p>' + stepsHtml(t.steps) + "</div>";
+
+    var videos = att.filter(function (a) { return a.path && a.contentType && a.contentType.indexOf("video/") === 0; });
+    if (videos.length) {
+      out += '<div><p class="label">Video</p><div class="videos">' + videos.map(function (a, i) {
+        return '<figure class="media" style="display:flex"><video controls preload="none" src="' + link(a.path) + '"></video><figcaption>' + esc(videoLabel(a.name, i, videos.length)) + "</figcaption></figure>";
+      }).join("") + "</div></div>";
+    }
+
+    // Step screens in order, so you can follow the test without rerunning it.
+    var shots = att.filter(function (a) { return a.path && a.contentType === "image/png"; });
+    if (shots.length) {
+      if (failureView) shots = shots.slice(-4);
+      out += '<div><p class="label">' + (failureView ? "Last screens" : "Screens") + '</p><div class="media">' + shots.map(function (a, i) {
+        var caption = a.name.indexOf("screenshot: ") === 0 ? a.name.slice(12) : a.name;
+        return '<figure><a href="' + link(a.path) + '" target="_blank" rel="noopener"><img loading="lazy" src="' + link(a.path) + '" alt="' + esc(caption) + '"></a>' +
+          "<figcaption><b>" + (i + 1) + "</b>" + rich(caption) + "</figcaption></figure>";
+      }).join("") + "</div></div>";
+    }
+
+    var files = att.filter(function (a) { return a.path && a.contentType !== "image/png" && (a.contentType || "").indexOf("video/") !== 0; });
+    if (files.length) {
+      out += '<div><p class="label">Files</p><div class="files">' + files.map(function (a) {
+        return '<a class="chip" href="' + link(a.path) + '" target="_blank" rel="noopener">' + ICON.file + esc(a.name) + "</a>";
+      }).join("") + "</div>" +
+        (files.some(function (a) { return a.name === "trace"; }) ? '<p class="muted" style="font-size:14px;margin-top:6px">Open a trace with <code>e2e/node_modules/.bin/playwright show-trace</code> and the file path, or drop it on trace.playwright.dev.</p>' : "") +
+        "</div>";
+    }
+
+    att.forEach(function (a) {
+      if (!a.text || a.name === "access-matrix.json") return;
       if (!failureView && a.name.indexOf("cli: ") !== 0) return;
-      out += "<details><summary>" + esc(a.name) + '</summary><pre class="out">' + esc(failureView && a.name === "server.log" ? a.text.split("\n").slice(-40).join("\n") : a.text) + "</pre></details>";
+      var text = failureView && a.name === "server.log" ? a.text.split("\n").slice(-40).join("\n") : a.text;
+      var label = a.name === "server.log" && failureView ? "server.log (last 40 lines)" : a.name;
+      out += '<details class="out"><summary>' + esc(label) + '</summary><pre class="out">' + esc(text) + "</pre></details>";
     });
     return out;
   }
   function scenario(t, failureView) {
-    return '<details class="scn"' + (failureView ? " open" : "") + "><summary>" +
-      '<span><span class="pill ' + t.status + '">' + t.status + "</span></span>" +
-      '<span><span class="scn-title">' + esc(t.title) + '</span><br><span class="scn-sub">' + esc(t.file) + ":" + t.line + "</span></span>" +
-      '<span class="ms">' + (t.tags || []).map(function (g) { return '<span class="tag">' + esc(g) + "</span> "; }).join("") + time(t.durationMs) + "</span>" +
-      '</summary><div class="scn-body">' +
-      (t.description ? '<p class="desc">' + rich(t.description) + "</p>" : '<p class="desc failed">No description.</p>') +
-      (failureView && t.failedStep ? "<div>Failed at step: <b>" + rich(t.failedStep) + "</b></div>" : "") +
-      (t.error && t.status !== "passed" ? '<pre class="err">' + esc(t.error.message) + (t.error.location ? "\n  at " + esc(t.error.location) : "") + "</pre>" : "") +
-      stepsHtml(t.steps) + attachmentsHtml(t, failureView) +
-      (t.status === "failed" || t.status === "flaky" ? '<div class="rerun">' + esc(rerun(t)) + "</div>" : "") +
-      "</div></details>";
+    return '<details class="scn"' + (failureView ? " open" : "") + ' data-id="' + esc(t.id) + '"><summary>' + ICON.chevron + statusBadge(t.status) +
+      '<span><span class="scn-title">' + esc(t.title) + '</span><br><span class="scn-file">' + esc(LABEL[t.project] || t.project) + " · " + esc(t.file) + ":" + t.line + "</span></span>" +
+      '<span class="scn-right">' + (t.tags || []).map(function (g) { return badge(g); }).join("") + '<span class="dur">' + time(t.durationMs) + "</span></span>" +
+      '</summary><div class="scn-body"></div></details>';
   }
+  // Bodies render when a row first opens, so a big run stays quick.
+  var byId = {};
+  tests.forEach(function (t) { byId[t.id] = t; });
+  document.addEventListener("toggle", function (event) {
+    var el = event.target;
+    if (!el.classList || !el.classList.contains("scn") || !el.open) return;
+    var body = el.querySelector(".scn-body");
+    if (body.childElementCount) return;
+    var t = byId[el.getAttribute("data-id")];
+    if (t) body.innerHTML = bodyHtml(t, el.closest("#panel-failures") !== null);
+  }, true);
 
   var suiteSel = $("f-suite"), tagSel = $("f-tag");
   SUITES.forEach(function (s) { if (tests.some(function (t) { return t.project === s; })) suiteSel.insertAdjacentHTML("beforeend", '<option value="' + s + '">' + LABEL[s] + "</option>"); });
@@ -288,61 +594,105 @@ pre.out { background: var(--code); border-radius: 8px; padding: 10px 12px; font-
       if (text && (t.title + " " + (t.description || "") + " " + t.file + " " + flat(t.steps)).toLowerCase().indexOf(text) < 0) return false;
       return true;
     });
-    $("f-count").textContent = list.length + " of " + tests.length;
-    $("scenario-list").innerHTML = list.map(function (t) { return scenario(t, false); }).join("") || '<p class="empty">Nothing matches.</p>';
+    $("f-count").textContent = list.length === tests.length ? plural(tests.length, "test", "tests") : list.length + " of " + tests.length;
+    $("scenario-list").innerHTML = !tests.length
+      ? empty(ICON.layers, "No results yet", "Run <code>bun run test:e2e</code> and every test shows here.")
+      : list.length
+        ? '<div class="rows">' + list.map(function (t) { return scenario(t, false); }).join("") + "</div>"
+        : empty(ICON.layers, "Nothing matches", "Try another search or clear a filter.");
   }
   ["f-suite", "f-tag", "f-status", "f-text"].forEach(function (id) { $(id).addEventListener("input", renderScenarios); });
 
-  // Coverage tab
+  // Failures
+  function failuresPanel() {
+    var list = failed.concat(flaky);
+    $("panel-failures").innerHTML = list.length
+      ? '<div class="rows">' + list.map(function (t) { return scenario(t, true); }).join("") + "</div>"
+      : empty(ICON.ok, "No failures", tests.length ? "Every test passed on its first try." : "Nothing has run yet.");
+    // Open bodies render now: the toggle event doesn't fire for rows that start open.
+    Array.prototype.forEach.call($("panel-failures").querySelectorAll("details.scn"), function (el) {
+      el.querySelector(".scn-body").innerHTML = bodyHtml(byId[el.getAttribute("data-id")], true);
+    });
+  }
+
+  // Coverage
   function coveragePanel() {
     var c = data.coverage;
-    if (!c) { $("panel-coverage").innerHTML = '<p class="empty">No coverage data. It is written by bun run test:e2e.</p>'; return; }
-    var html = "<p class=count>Mode: " + esc(c.mode) + (c.fullRun ? "" : " (partial run, report only)") + ". A command, route or page counts as covered when a test in its own suite hits it.</p>";
+    if (!c) {
+      $("panel-coverage").innerHTML = empty(ICON.layers, "No coverage data", "<code>bun run test:e2e</code> writes it after the tests run.");
+      return;
+    }
+    var html = c.fullRun ? "" : alertBox("warn", ICON.alert, "Partial run", "Only some suites ran, so missing entries are listed but don't fail the run.");
+    var order = { missing: 0, skipped: 1, covered: 2 };
+    var tone = { missing: "crit", skipped: "warn", covered: "ok" };
     c.surfaces.forEach(function (s) {
-      html += "<h2>" + esc(s.label) + " · " + (s.covered + s.skipped) + "/" + s.total + "</h2><div class=box><table><thead><tr><th>Entry</th><th>Status</th><th>Tests / reason</th></tr></thead><tbody>" +
-        s.entries.slice().sort(function (a, b) { var o = { missing: 0, skipped: 1, covered: 2 }; return o[a.status] - o[b.status] || (a.id < b.id ? -1 : 1); }).map(function (e) {
-          var cls = e.status === "skipped" ? "skippedcov" : e.status;
-          return '<tr><td class="mono">' + esc(e.id) + '</td><td><span class="pill ' + cls + '">' + e.status + "</span></td><td>" +
-            (e.reason ? esc(e.reason) : e.tests.map(esc).join("<br>")) + "</td></tr>";
-        }).join("") + "</tbody></table></div>";
+      var done = s.covered + s.skipped;
+      if (s.ran === false) {
+        html += '<section class="block"><div class="block-head"><h2>' + esc(s.label) + "</h2><p>Not checked: the <code>" + esc(s.kind) +
+          "</code> suite wasn't in this run. Run <code>bun run test:e2e:" + esc(s.kind) + "</code> to check it.</p></div></section>";
+        return;
+      }
+      html += '<section class="block"><div class="block-head"><h2>' + esc(s.label) + '</h2><p class="mono">' + done + " / " + s.total +
+        (s.missing ? ' · <span class="t-crit">' + s.missing + " missing</span>" : "") + "</p></div>" +
+        '<div class="card"><table><thead><tr><th>Entry</th><th>Status</th><th>Tests, or why it is skipped</th></tr></thead><tbody>' +
+        s.entries.slice().sort(function (a, b) { return order[a.status] - order[b.status] || (a.id < b.id ? -1 : 1); }).map(function (e) {
+          return '<tr><td class="id">' + esc(e.id) + "</td><td>" + badge(e.status, tone[e.status]) + "</td><td>" +
+            (e.reason ? '<span class="muted">' + esc(e.reason) + "</span>" : e.tests.map(esc).join("<br>")) + "</td></tr>";
+        }).join("") + "</tbody></table></div></section>";
     });
     if (c.unexplained.length) {
-      html += "<h2>Tests without a description or steps</h2><div class=box><table><tbody>" + c.unexplained.map(function (u) {
-        return "<tr><td>" + esc(u.test) + "</td><td>no " + esc(u.lacks.join(", no ")) + "</td></tr>";
-      }).join("") + "</tbody></table></div>";
+      html += '<section class="block"><div class="block-head"><h2>Tests without a description or steps</h2><p>The report can only show a test as a scenario when it has both.</p></div>' +
+        '<div class="card"><table><tbody>' + c.unexplained.map(function (u) {
+          return '<tr><td class="id">' + esc(u.test) + '</td><td class="muted">No ' + esc(u.lacks.join(", no ")) + "</td></tr>";
+        }).join("") + "</tbody></table></div></section>";
     }
     $("panel-coverage").innerHTML = html;
   }
 
-  // Failures tab
-  function failuresPanel() {
-    var list = tests.filter(function (t) { return t.status === "failed" || t.status === "flaky"; });
-    $("panel-failures").innerHTML = list.length ? list.map(function (t) { return scenario(t, true); }).join("") : '<p class="empty">No failures.</p>';
-    var tab = document.querySelector('[data-tab="failures"]');
-    tab.textContent = "Failures" + (list.length ? " (" + list.length + ")" : "");
-  }
+  // Copy buttons, as DbCopyButton does it.
+  document.addEventListener("click", function (event) {
+    var btn = event.target.closest && event.target.closest("[data-copy]");
+    if (!btn) return;
+    var text = btn.getAttribute("data-copy");
+    var done = function () {
+      btn.innerHTML = ICON.done; btn.classList.add("done"); btn.setAttribute("aria-label", "Copied");
+      setTimeout(function () { btn.innerHTML = ICON.copy; btn.classList.remove("done"); btn.setAttribute("aria-label", "Copy command"); }, 1500);
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, function () {});
+    else {
+      var area = document.createElement("textarea");
+      area.value = text; document.body.appendChild(area); area.select();
+      try { document.execCommand("copy"); done(); } catch (e) {}
+      area.remove();
+    }
+  });
 
   function show(requested) {
-    var name = requested || (location.hash || "#suites").slice(1);
-    if (!$("panel-" + name)) name = "suites";
-    ["suites", "scenarios", "coverage", "failures"].forEach(function (n) {
+    var name = requested || (location.hash || "#overview").slice(1);
+    if (!PAGES[name]) name = "overview";
+    Object.keys(PAGES).forEach(function (n) {
       $("panel-" + n).hidden = n !== name;
-      document.querySelector('[data-tab="' + n + '"]').classList.toggle("on", n === name);
+      var tab = document.querySelector('[data-tab="' + n + '"]');
+      tab.classList.toggle("on", n === name);
+      if (n === name) tab.setAttribute("aria-current", "page"); else tab.removeAttribute("aria-current");
     });
+    $("page-title").textContent = PAGES[name][0];
+    $("page-sub").textContent = PAGES[name][1];
+    document.title = PAGES[name][0] + " · E2E report · Dopbase";
   }
-  suitesPanel(); renderScenarios(); coveragePanel(); failuresPanel();
+  overviewPanel(); renderScenarios(); failuresPanel(); coveragePanel();
   window.addEventListener("hashchange", function () { show(); });
   // Tabs switch on click too, for viewers where the hash can't change.
-  Array.prototype.forEach.call(document.querySelectorAll("[data-tab]"), function (tab) {
-    tab.addEventListener("click", function (event) {
-      event.preventDefault();
-      var name = tab.getAttribute("data-tab");
-      try { history.replaceState(null, "", "#" + name); } catch (e) {}
-      show(name);
-    });
+  document.addEventListener("click", function (event) {
+    var el = event.target.closest && event.target.closest("[data-tab],[data-go]");
+    if (!el) return;
+    event.preventDefault();
+    var name = el.getAttribute("data-tab") || el.getAttribute("data-go");
+    try { history.replaceState(null, "", "#" + name); } catch (e) {}
+    show(name);
+    window.scrollTo(0, 0);
   });
-  var failing = tests.some(function (t) { return t.status === "failed"; });
-  show(location.hash ? undefined : failing ? "failures" : "suites");
+  show(location.hash ? undefined : failed.length ? "failures" : "overview");
 })();
 </script>
 </body>

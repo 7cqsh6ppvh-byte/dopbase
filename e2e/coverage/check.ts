@@ -30,6 +30,9 @@ export type Surface = {
   covered: number;
   skipped: number;
   missing: number;
+  /** Whether the run included this surface's own suite. Hits only count
+   * there, so without it every entry reads as missing. */
+  ran: boolean;
   entries: Entry[];
 };
 export type CoverageData = {
@@ -155,7 +158,7 @@ function surface(
   label: string,
   ids: string[],
   hitsById: Map<string, Set<string>>,
-): Surface {
+): Omit<Surface, "ran"> {
   const entries: Entry[] = ids.map((id) => {
     const tests = [...(hitsById.get(id) ?? [])];
     const reason = skip[`${kind} ${id}`];
@@ -234,7 +237,10 @@ export async function checkCoverage(fullRun: boolean): Promise<CoverageData> {
     surface("cli", "CLI commands", cli, hits.cli),
     surface("api", "API routes", api, hits.api),
     surface("ui", "UI pages", ui, hits.ui),
-  ];
+  ].map((s) => ({
+    ...s,
+    ran: run.tests.some((t) => t.project === s.kind && t.status !== "skipped"),
+  }));
 
   const unexplained = run.tests
     .filter((t) => t.status !== "skipped")
@@ -276,6 +282,13 @@ export function printCoverage(
   const limit = opts.listMissing ?? 20;
   console.log(`Coverage (${data.mode}${data.fullRun ? "" : ", partial run"})`);
   for (const s of data.surfaces) {
+    // `ran` is missing from a coverage.json written before it existed.
+    if (s.ran === false) {
+      console.log(
+        `  ${s.label.padEnd(13)} not checked: the ${s.kind} suite wasn't in this run`,
+      );
+      continue;
+    }
     const skipped = s.skipped ? `, ${s.skipped} skipped` : "";
     console.log(
       `  ${s.label.padEnd(13)} ${s.covered + s.skipped}/${s.total}${skipped}`,

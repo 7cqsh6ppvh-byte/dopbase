@@ -21,7 +21,7 @@ test(
       "A person makes an AI agent in the Admin UI and gives it read on one environment; the agent's token reads that environment with `dopbase run`, can't write or reach more than its owner even when root grants it more, and loses access the moment its owner does.",
     ),
   },
-  async ({ browser, page }) => {
+  async ({ newContext, page }) => {
     const project = await app.make.project(app.uniq("billing"));
     const dev = await app.make.environment({ project, name: "dev" });
     const prod = await app.make.environment({ project, name: "prod" });
@@ -216,7 +216,7 @@ test(
       },
     );
 
-    const rootContext = await browser.newContext({ baseURL: app.url });
+    const rootContext = await newContext("root", { baseURL: app.url });
     const rootPage = await rootContext.newPage();
     try {
       await stepOn(

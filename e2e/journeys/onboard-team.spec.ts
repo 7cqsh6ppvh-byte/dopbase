@@ -22,7 +22,7 @@ test(
       "A project and a teammate made in the Admin UI, with read on development only, give that teammate exactly one environment: they can see and run it from the UI and the CLI, but can't change it or reach production.",
     ),
   },
-  async ({ browser, page }) => {
+  async ({ newContext, page }) => {
     const project = app.uniq("billing");
     const email = `${app.uniq("maya")}@dopbase.com`;
     const password = `pw-${randomBytes(12).toString("hex")}`;
@@ -127,7 +127,7 @@ test(
       },
     );
 
-    const memberContext = await browser.newContext();
+    const memberContext = await newContext("teammate");
     const memberPage = await memberContext.newPage();
     try {
       await stepOn(
