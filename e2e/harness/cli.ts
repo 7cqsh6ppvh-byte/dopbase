@@ -34,7 +34,7 @@ export class CliRun implements PromiseLike<CliResult> {
     env?: Promise<Record<string, string>>,
   ) {
     this.args = args;
-    recordHit("cli", args.join(" "));
+    if (opts.record !== false) recordHit("cli", args.join(" "));
     const started = env
       ? env.then((resolved) => runCli(args, { ...opts, env: resolved }))
       : runCli(args, opts);

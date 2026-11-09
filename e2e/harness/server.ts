@@ -275,6 +275,8 @@ export type RunOptions = {
   /** Called with each chunk of stderr, e.g. to read a login code. */
   onStderr?: (text: string) => void;
   timeoutMs?: number;
+  /** False keeps setup and cleanup calls out of CLI coverage. */
+  record?: boolean;
 };
 
 /** Runs the dopbase CLI with a clean environment plus `env`. */
