@@ -26,6 +26,7 @@ COPY app/Cargo.toml app/Cargo.lock app/rustfmt.toml app/build.rs ./app/
 COPY app/src ./app/src
 COPY app/tests ./app/tests
 COPY app/migrations ./app/migrations
+COPY app/migrations-legacy ./app/migrations-legacy
 COPY app/scripts ./app/scripts
 COPY --from=admin-ui /workspace/dist ./dist
 
