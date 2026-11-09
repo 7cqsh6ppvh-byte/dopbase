@@ -12,7 +12,7 @@ import {
   type User,
 } from "../harness/index.ts";
 import { ApiClient } from "../harness/api.ts";
-import { startServer } from "../harness/server.ts";
+import { ROOT_EMAIL, ROOT_PASSWORD, startServer } from "../harness/server.ts";
 
 /** Every optional feature on: people and groups, custom roles, SSO. */
 export const ALL_FEATURES: Record<string, string> = {
@@ -272,39 +272,45 @@ export async function masterKeyHex(dataDir: string): Promise<string> {
   return /^[0-9a-f]{64}$/i.test(text) ? text : bytes.toString("hex");
 }
 
+/** Calls the API of a server the file doesn't own, as root. */
+export type SeedCall = (
+  method: string,
+  path: string,
+  body?: unknown,
+) => Promise<any>;
+
 /**
- * Boots a second, throwaway 0.2.0 server, seeds one project with a secret,
- * takes a backup and returns the file, its master key and what it holds.
- * For tests that restore a backup onto the file's own fresh server.
+ * Boots a second, throwaway server, lets `seed` set it up through the API
+ * as root, then hands its data dir to `keep` before stopping it.
  */
-export async function backupFromAnotherServer(
-  seed: (env: { project: string; key: string }) => string,
-): Promise<{
-  file: Buffer;
-  masterKey: string;
-  project: string;
-  environment: string;
-  key: string;
-  value: string;
-}> {
-  const source = await startServer();
+export async function withSeedServer<T>(
+  env: Record<string, string>,
+  seed: (call: SeedCall) => Promise<T>,
+  keep: (dataDir: string, seeded: T) => Promise<void> = async () => {},
+): Promise<T> {
+  const source = await startServer({ env });
   try {
-    const { ROOT_EMAIL, ROOT_PASSWORD } = await import("../harness/server.ts");
+    // A browser session: some writes, such as adding people, only take one.
     const login = await fetch(`${source.url}/api/v1/auth/login`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         email: ROOT_EMAIL,
         password: ROOT_PASSWORD,
-        sessionKind: "cli",
+        sessionKind: "browser",
       }),
     });
-    const token = ((await login.json()) as any).data.token as string;
-    const call = async (method: string, path: string, body?: unknown) => {
+    const csrf = ((await login.json()) as any).data.csrfToken as string;
+    const cookie = login.headers
+      .getSetCookie()
+      .map((c) => c.split(";")[0])
+      .join("; ");
+    const call: SeedCall = async (method, path, body) => {
       const res = await fetch(`${source.url}/api/v1${path}`, {
         method,
         headers: {
-          authorization: `Bearer ${token}`,
+          cookie,
+          "x-dopbase-csrf": csrf,
           "content-type": "application/json",
         },
         body: body === undefined ? undefined : JSON.stringify(body),
@@ -314,43 +320,45 @@ export async function backupFromAnotherServer(
         throw new Error(`${method} ${path}: ${JSON.stringify(json)}`);
       return json.data;
     };
-    const project = `restored-${randomBytes(3).toString("hex")}`;
-    const key = "RESTORED_KEY";
-    const value = seed({ project, key });
-    await call("POST", "/projects", { name: project });
-    const env = await call("POST", `/projects/${project}/environments`, {
-      name: "prod",
-    });
-    await call("PUT", `/environments/${env.id}/secrets/${key}`, { value });
-    const backup = await call("POST", "/backups", { name: "seed" });
-    return {
-      file: await readFile(join(source.dataDir, "backups", backup.key)),
-      masterKey: await masterKeyHex(source.dataDir),
-      project,
-      environment: "prod",
-      key,
-      value,
-    };
+    const seeded = await seed(call);
+    await keep(source.dataDir, seeded);
+    return seeded;
   } finally {
     await source.stop();
   }
 }
 
-/** Polls `read` until `done` holds, without fixed sleeps longer than 100ms. */
-export async function until<T>(
-  read: () => Promise<T>,
-  done: (value: T) => boolean,
-  timeoutMs = 10_000,
-): Promise<T> {
-  const deadline = Date.now() + timeoutMs;
-  let value = await read();
-  while (!done(value)) {
-    if (Date.now() > deadline)
-      throw new Error(
-        `Timed out waiting, last value: ${JSON.stringify(value)}`,
-      );
-    await new Promise((wait) => setTimeout(wait, 100));
-    value = await read();
-  }
-  return value;
+/**
+ * Seeds one project with a secret on a throwaway 0.2.0 server, takes a
+ * backup and returns the file, its master key and what it holds. For tests
+ * that restore a backup onto a fresh server.
+ */
+export async function backupFromAnotherServer(value: string): Promise<{
+  file: Buffer;
+  masterKey: string;
+  project: string;
+  environment: string;
+  key: string;
+  value: string;
+}> {
+  const project = `restored-${randomBytes(3).toString("hex")}`;
+  const key = "RESTORED_KEY";
+  let file = Buffer.alloc(0);
+  let masterKey = "";
+  await withSeedServer(
+    {},
+    async (call) => {
+      await call("POST", "/projects", { name: project });
+      const env = await call("POST", `/projects/${project}/environments`, {
+        name: "prod",
+      });
+      await call("PUT", `/environments/${env.id}/secrets/${key}`, { value });
+      return call("POST", "/backups", { name: "seed" });
+    },
+    async (dataDir, backup) => {
+      file = await readFile(join(dataDir, "backups", backup.key));
+      masterKey = await masterKeyHex(dataDir);
+    },
+  );
+  return { file, masterKey, project, environment: "prod", key, value };
 }

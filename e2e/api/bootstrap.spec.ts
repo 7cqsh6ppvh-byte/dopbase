@@ -183,7 +183,7 @@ test(
     // still unclaimed server that this test starts and stops.
     const backup = await step(
       "Back up a project with one secret on another server",
-      () => backupFromAnotherServer(() => app.value()),
+      () => backupFromAnotherServer(app.value()),
     );
     const target = await startServer({ claimRoot: false });
     const api = await ApiClient.create(target.url, "anonymous", []);
