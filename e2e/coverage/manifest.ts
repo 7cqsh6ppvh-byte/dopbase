@@ -18,6 +18,6 @@ import { skip as ui } from "./skips/ui.ts";
  * description and named steps. It only applies to full runs (all four
  * projects, no --grep); partial runs always just report.
  */
-export const strict = false;
+export const strict = true;
 
 export const skip: Record<string, string> = { ...cli, ...api, ...ui };
