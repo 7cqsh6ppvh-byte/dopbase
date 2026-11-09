@@ -1,4 +1,4 @@
-import { mkdtempSync } from "node:fs";
+import { randomBytes } from "node:crypto";
 import { cp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,7 +16,12 @@ import {
 // The minimal setup: people management, custom roles and SSO all off. The
 // server starts from a data dir made with everything on, so there are
 // people, a group and grants from before, which the flags must keep.
-const seedDir = mkdtempSync(join(tmpdir(), "dopbase-e2e-flags-"));
+// Playwright loads spec files in more than one process, so the path is
+// only named here; the copy in beforeAll creates it, and afterAll removes it.
+const seedDir = join(
+  tmpdir(),
+  `dopbase-e2e-flags-${process.pid}-${randomBytes(4).toString("hex")}`,
+);
 const seeded = {
   person: {
     id: "",
