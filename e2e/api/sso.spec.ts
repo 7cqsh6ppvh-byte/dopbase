@@ -258,7 +258,7 @@ test(
       async () => {
         expect(
           (await (await app.anonymousApi()).get("/sso/provider")).status,
-        ).toBeGreaterThanOrEqual(401);
+        ).toBe(401);
         const admin = await app.apiAs(await app.make.user({ role: "Admin" }));
         expect((await admin.get("/sso/provider")).status).toBe(403);
         expect((await admin.put("/sso/provider", providerBody())).status).toBe(

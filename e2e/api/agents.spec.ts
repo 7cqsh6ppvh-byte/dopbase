@@ -76,7 +76,7 @@ test(
       const result = await app.api.patch(`/agents/${bot.id}`, {
         ownerId: second.id,
       });
-      expect(result.status).toBeGreaterThanOrEqual(400);
+      expectError(result, 400, "OWNER_INVALID");
       expect(expectOk(await app.api.get(`/agents/${bot.id}`)).ownerId).toBe(
         other.id,
       );
@@ -148,7 +148,7 @@ test(
             QUIET,
           )
         ).status,
-      ).toBeGreaterThanOrEqual(400);
+      ).toBe(400);
     });
     const created = await step(
       "POST /agents/{id}/tokens as the owner",
@@ -208,7 +208,7 @@ test(
               expiresIn: "7d",
             })
           ).status,
-        ).toBeGreaterThanOrEqual(403);
+        ).toBe(403);
       },
     );
   },

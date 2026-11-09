@@ -365,7 +365,7 @@ test(
         scopeType: "project",
         scope: project.id,
       });
-      expect([404, 422]).toContain(result.status);
+      expectError(result, 422, "GRANT_PRINCIPAL_INVALID");
     });
     await step("Grant routes without a session are 401", async () => {
       const anonymous = await app.anonymousApi();
@@ -380,21 +380,36 @@ test(
       );
       expectError(await anonymous.delete("/grants/grt_x"), 401);
     });
-    await step("A Member can't grant (403)", async () => {
-      const api = await app.apiAs(member);
-      const other = await app.make.user();
-      expect(
-        (
-          await api.put("/grants", {
-            principalType: "user",
-            principalId: other.id,
-            level: "read",
-            scopeType: "project",
-            scope: project.id,
-          })
-        ).status,
-      ).toBeGreaterThanOrEqual(403);
-    });
+    await app.api.must(
+      "PUT",
+      "/grants",
+      {
+        principalType: "user",
+        principalId: member.id,
+        level: "write",
+        scopeType: "project",
+        scope: project.id,
+      },
+      QUIET,
+    );
+    await step(
+      "A Member with write on the project can't grant on it (403)",
+      async () => {
+        const api = await app.apiAs(member);
+        const other = await app.make.user();
+        expect(
+          (
+            await api.put("/grants", {
+              principalType: "user",
+              principalId: other.id,
+              level: "read",
+              scopeType: "project",
+              scope: project.id,
+            })
+          ).status,
+        ).toBe(403);
+      },
+    );
     const admin = await app.make.user({ role: "Admin" });
     const adminApi = await app.apiAs(admin);
     await step("An Admin can't grant on all projects (403)", async () => {
