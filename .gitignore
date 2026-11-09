@@ -1,5 +1,7 @@
 node_modules/
 dist/
+coverage/
+!e2e/coverage/
 docs/.vitepress/cache/
 docs/.vitepress/dist/
 .e2e/

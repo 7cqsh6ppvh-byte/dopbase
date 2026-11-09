@@ -232,6 +232,24 @@ bun run typecheck:app
 bun run test:app
 ```
 
+Unit test coverage:
+
+```bash
+bun run coverage       # both, UI first
+bun run coverage:ui    # Vitest with V8 coverage
+bun run coverage:app   # cargo-llvm-cov
+```
+
+Each command prints a summary in the terminal. The UI writes an HTML report
+to `ui/coverage/index.html`, and the Rust app writes one to
+`app/target/llvm-cov/html/index.html`. The Rust command needs
+`cargo-llvm-cov` and the `llvm-tools-preview` component:
+
+```bash
+rustup component add llvm-tools-preview
+cargo install cargo-llvm-cov --locked
+```
+
 End-to-end:
 
 ```bash
