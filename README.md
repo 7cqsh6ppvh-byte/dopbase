@@ -5,8 +5,8 @@
 </p>
 
 <p align="center">
-  Open-source, self-hosted secrets management in a single file.<br />
-  One binary contains the server, Admin UI, REST API, and command-line client.
+    Dopbase: keep .env secrets away from AI coding agent<br />
+    Self-hosted, open-source secrets manager for Claude Code, Cursor, and Codex users. Delete the .env, run with secrets, and give agents access to only the secrets they need.
 </p>
 
 <p align="center">
@@ -236,20 +236,34 @@ bun install
 Scripts use the `action:target` pattern. The targets are `ui`, `app`, and
 `docs`. Run an action without a target for the usual combined workflow.
 
-| Command              | Purpose                                     |
-| -------------------- | ------------------------------------------- |
-| `bun run dev`        | Start the Admin UI and Rust app together    |
-| `bun run dev:ui`     | Start only the Admin UI development server  |
-| `bun run dev:app`    | Start only the Rust API and CLI application |
-| `bun run dev:docs`   | Start the documentation site                |
-| `bun run build`      | Build the application and documentation     |
-| `bun run build:ui`   | Build only the Admin UI                     |
-| `bun run build:app`  | Build the release executable with its UI    |
-| `bun run build:docs` | Build only the documentation site           |
-| `bun run test`       | Run the Admin UI and Rust application tests |
-| `bun run test:ui`    | Run only the Admin UI tests                 |
-| `bun run test:app`   | Run only the Rust application and CLI tests |
-| `bun run test:e2e`   | Build the release binary and run e2e tests  |
+| Command                | Purpose                                     |
+| ---------------------- | ------------------------------------------- |
+| `bun run dev`          | Start the Admin UI and Rust app together    |
+| `bun run dev:ui`       | Start only the Admin UI development server  |
+| `bun run dev:app`      | Start only the Rust API and CLI application |
+| `bun run dev:docs`     | Start the documentation site                |
+| `bun run build`        | Build the application and documentation     |
+| `bun run build:ui`     | Build only the Admin UI                     |
+| `bun run build:app`    | Build the release executable with its UI    |
+| `bun run build:docs`   | Build only the documentation site           |
+| `bun run test`         | Run the Admin UI and Rust application tests |
+| `bun run test:ui`      | Run only the Admin UI tests                 |
+| `bun run test:app`     | Run only the Rust application and CLI tests |
+| `bun run test:e2e`     | Build the release binary and run e2e tests  |
+| `bun run coverage`     | Run UI and app unit test coverage, UI first |
+| `bun run coverage:ui`  | Run Admin UI coverage with Vitest and V8    |
+| `bun run coverage:app` | Run Rust app coverage with cargo-llvm-cov   |
+
+Coverage commands print a summary in the terminal and write an HTML report:
+`ui/coverage/index.html` for the Admin UI and
+`app/target/llvm-cov/html/index.html` for the Rust app. Open them with
+`bun run coverage:ui:open` and `bun run coverage:app:open`. The Rust command
+needs `cargo-llvm-cov` and the `llvm-tools-preview` component:
+
+```bash
+rustup component add llvm-tools-preview
+cargo install cargo-llvm-cov --locked
+```
 
 `bun run dev` and `bun run dev:app` automatically enter setup on fresh storage.
 Use a separate `DOPBASE_DATA_DIR` for development. Open the printed setup link or
