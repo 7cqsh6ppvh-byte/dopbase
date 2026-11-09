@@ -6,7 +6,8 @@
   "type": "module",
   "workspaces": [
     "ui",
-    "docs"
+    "docs",
+    "e2e"
   ],
   "scripts": {
     "dev": "bun ./scripts/dev.ts",
@@ -22,6 +23,10 @@
     "test:ui": "bun run --cwd ui test",
     "test:app": "bun run prepare:app && cargo test --manifest-path app/Cargo.toml --locked --all-targets --all-features",
     "test:docs": "bun run --cwd docs test",
+    "test:e2e": "bun run build:app && bun run --cwd e2e test",
+    "test:e2e:cli": "bun run --cwd e2e test:cli",
+    "test:e2e:api": "bun run --cwd e2e test:api",
+    "test:e2e:ui": "bun run --cwd e2e test:ui",
     "test:github": "node --test scripts/github-templates.test.mjs scripts/release.test.mjs",
     "clean:docs": "rm -rf ./docs/.vitepress/dist/",
     "clean:ui": "rm -rf ./ui/dist",
