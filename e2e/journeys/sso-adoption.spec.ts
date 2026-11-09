@@ -211,7 +211,16 @@ test(
             login.once("exit", done),
           );
           try {
-            await memberPage.goto(await link);
+            // Fail fast with the CLI's output if it exits before the link.
+            const url = await Promise.race([
+              link,
+              exited.then((code) => {
+                throw new Error(
+                  `dopbase login --browser exited ${code} before printing the approval link:\n${stderr}`,
+                );
+              }),
+            ]);
+            await memberPage.goto(url);
             const code = stderr.match(/shows this code:\s+(\S+)/)?.[1];
             // The page checks the session first; wait until it shows either
             // the review or the code form before deciding which one it is.
@@ -242,11 +251,11 @@ test(
             expect(exitCode, stderr).toBe(0);
           } finally {
             login.kill();
+            await test.info().attach("cli: dopbase login --browser", {
+              body: stderr,
+              contentType: "text/plain",
+            });
           }
-          await test.info().attach("cli: dopbase login --browser", {
-            body: stderr,
-            contentType: "text/plain",
-          });
         },
       );
     } finally {
