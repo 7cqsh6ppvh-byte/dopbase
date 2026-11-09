@@ -73,11 +73,19 @@ test(
   need RBAC, which is off by default: use `useServer({ env: { DOPBASE_RBAC:
 "true" } })` in files that create users.
 - `app.signIn(page, user)` signs a browser page in with a launch link.
+- Helpers every suite can use live in `harness/`: `helpers.ts` has
+  `tempDir`, `printVar`, `tokenEnv` and `grant`; `terminal.ts` has `pty` for
+  commands that need a terminal; `server.ts` has `startBrowserLogin` and
+  `startServerIn`, for a server you stop and start again on the same files.
+  A suite's own `support.ts` holds only what that suite needs. Look there
+  before you write a new helper.
 
 Every test needs a description (`about(…)`) and at least one `step(…)`. The
 report shows them as a scenario, and the coverage check lists a test without
 them. With `strict` on in `coverage/manifest.ts`, a full run then fails. In a
-test that uses `page`, `step()` attaches a screenshot after each step.
+test that uses `page`, `step()` attaches a screenshot after each step;
+`stepOn(otherPage, …)` takes it from another page, such as a second person's
+browser.
 
 ## Coverage
 
