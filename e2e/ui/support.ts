@@ -1,8 +1,45 @@
 // Small helpers shared by the Admin UI specs. They wrap the console's own
 // building blocks (dialogs, action menus, typed confirmations) so a spec
 // reads like the steps a person takes.
+import { randomBytes } from "node:crypto";
 import { expect, type Locator, type Page } from "@playwright/test";
 import { ROOT_PASSWORD } from "../harness/index.ts";
+
+/** A throwaway password for an account a test adds in the browser. */
+export function testPassword(): string {
+  return `pw-${randomBytes(12).toString("hex")}`;
+}
+
+/**
+ * Gives `principal` access on the Give access page. With `who`, the page
+ * came from a project and asks who; otherwise it asks which project.
+ */
+export async function giveAccess(
+  page: Page,
+  opts: { who?: string; project?: string; level: string },
+): Promise<void> {
+  if (opts.who) {
+    await page.getByRole("button", { name: "Who" }).click();
+    await page
+      .getByRole("menuitemradio", { name: new RegExp(escape(opts.who)) })
+      .click();
+  }
+  if (opts.project) {
+    await page.getByRole("button", { name: "Project", exact: true }).click();
+    await page
+      .getByRole("menuitemradio", { name: new RegExp(escape(opts.project)) })
+      .click();
+  }
+  await page
+    .getByRole("radiogroup", { name: "Level" })
+    .getByText(opts.level, { exact: true })
+    .click();
+  await page.getByRole("button", { name: "Give access" }).click();
+}
+
+function escape(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
 
 /** A dialog by its title, e.g. "Add secret". */
 export function dialog(page: Page, title: string | RegExp): Locator {
@@ -72,6 +109,17 @@ export async function setCheckbox(
     await checkbox.locator("xpath=ancestor::label[1]").click();
   }
   await expect(checkbox).toBeChecked({ checked });
+}
+
+/** Opens a page from the sidebar, e.g. "Users" or "Audit log". */
+export async function openFromSidebar(
+  page: Page,
+  label: string,
+): Promise<void> {
+  await page
+    .getByRole("navigation", { name: "Primary" })
+    .getByRole("link", { name: label, exact: true })
+    .click();
 }
 
 /** Signs out through the account menu. */
