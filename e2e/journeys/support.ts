@@ -204,8 +204,14 @@ export class LocalServer {
       );
     });
     token.catch(() => undefined);
-    await waitForHealth(this.url);
-    if (fresh) await token;
+    try {
+      await waitForHealth(this.url);
+      if (fresh) await token;
+    } catch (error) {
+      // Don't leave a half-started server holding the port and data dir.
+      await this.stop();
+      throw error;
+    }
   }
 
   /** Stops the process and keeps every file. */
