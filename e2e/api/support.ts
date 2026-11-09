@@ -11,7 +11,7 @@ import {
   type Environment,
   type User,
 } from "../harness/index.ts";
-import type { ApiClient } from "../harness/api.ts";
+import { ApiClient } from "../harness/api.ts";
 import { startServer } from "../harness/server.ts";
 
 /** Every optional feature on: people and groups, custom roles, SSO. */
@@ -47,6 +47,37 @@ export function expectOk<T = any>(result: ApiResult<T>, status = 200): T {
   ).toBe(status);
   expect(result.body?.success).toBe(true);
   return result.data;
+}
+
+/**
+ * A new browser session for `account`, not cached like `app.apiAs`. For
+ * tests that end sessions (role changes, password changes, logout) and
+ * need to sign in again. Dispose it when done.
+ */
+export async function freshSession(
+  app: App,
+  account: { email: string; password: string },
+): Promise<ApiClient> {
+  const client = await ApiClient.create(app.url, "login", []);
+  const login = await client.send(
+    "POST",
+    "/auth/login",
+    {
+      email: account.email,
+      password: account.password,
+      sessionKind: "browser",
+    },
+    QUIET,
+  );
+  await client.dispose();
+  expect(
+    login.ok,
+    `login ${account.email}: ${JSON.stringify(login.body)}`,
+  ).toBe(true);
+  return ApiClient.create(app.url, account.email, [], {
+    cookie: login.cookies.join("; "),
+    "x-dopbase-csrf": login.data.csrfToken,
+  });
 }
 
 /** Gives `principal` a level on all projects, a project or an environment. */

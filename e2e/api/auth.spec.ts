@@ -8,7 +8,12 @@ import {
   test,
   useServer,
 } from "../harness/index.ts";
-import { expectError, expectOk, personalToken } from "./support.ts";
+import {
+  expectError,
+  expectOk,
+  freshSession,
+  personalToken,
+} from "./support.ts";
 
 // People need RBAC; everything else here works on a default server.
 const app = useServer({ env: { DOPBASE_RBAC: "true" } });
@@ -17,27 +22,6 @@ const app = useServer({ env: { DOPBASE_RBAC: "true" } });
 function newClient(): Promise<ApiClient> {
   // A new context each time, so cookies never leak between sessions.
   return ApiClient.create(app.url, "fresh", []);
-}
-
-/** Signs `client` in with a browser session and returns it with its CSRF header. */
-async function browserSession(
-  email: string,
-  password: string,
-): Promise<ApiClient> {
-  // Not anonymousApi(): its context would keep the session cookie.
-  const client = await newClient();
-  const login = await client.send(
-    "POST",
-    "/auth/login",
-    { email, password, sessionKind: "browser" },
-    { record: false },
-  );
-  await client.dispose();
-  expect(login.ok, JSON.stringify(login.body)).toBe(true);
-  return ApiClient.create(app.url, email, [], {
-    cookie: login.cookies.join("; "),
-    "x-dopbase-csrf": login.data.csrfToken,
-  });
 }
 
 test(
@@ -119,7 +103,7 @@ test(
   },
   async () => {
     const user = await app.make.user();
-    const session = await browserSession(user.email, user.password);
+    const session = await freshSession(app, user);
     await step("GET /auth/session shows the account", async () => {
       const current = expectOk(await session.get("/auth/session"));
       expect(current).toMatchObject({
@@ -167,7 +151,7 @@ test(
   },
   async () => {
     const user = await app.make.user();
-    const session = await browserSession(user.email, user.password);
+    const session = await freshSession(app, user);
     const token = await personalToken(app, { id: user.id }, { as: session });
     const newPassword = `new-${user.password}`;
     await step(
