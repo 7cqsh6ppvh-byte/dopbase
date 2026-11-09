@@ -409,7 +409,7 @@ mod background {
     );
     let key = fs::read(server.directory.path().join("custom.key")).unwrap();
     assert!(!metadata.contains(std::str::from_utf8(&key).unwrap_or("not-a-key")));
-    let client = reqwest::Client::new();
+    let client = crate::commands::support::http();
     let endpoint = format!("http://127.0.0.1:{cli_port}");
     assert!(
       client
@@ -463,7 +463,7 @@ mod background {
     assert_ne!(restart["pid"], before.pid);
     assert_eq!(server.pid().bind_address, before.bind_address);
     // Restart closes existing HTTP connections; use a fresh connection to the replacement.
-    let client = reqwest::Client::new();
+    let client = crate::commands::support::http();
     assert!(
       client
         .get(format!("{endpoint}/api/v1/openapi.json"))
@@ -494,7 +494,7 @@ mod background {
     server.config(&format!("port = {original_port}\n"));
     server.start(&[]);
     let original = server.pid().pid;
-    let client = reqwest::Client::new();
+    let client = crate::commands::support::http();
     let endpoint = format!("http://127.0.0.1:{original_port}/api/v1/health");
     let pid_path = daemon::pid_file_path(&server.data());
     let original_metadata = fs::read(&pid_path).unwrap();
@@ -647,7 +647,7 @@ mod background {
       }
       success(start.output().unwrap());
       let base = format!("http://127.0.0.1:{selected}");
-      let client = reqwest::Client::new();
+      let client = crate::commands::support::http();
       assert_eq!(
         client.get(&base).send().await.unwrap().status().as_u16(),
         if source == "file" { 200 } else { 404 }
@@ -678,7 +678,7 @@ mod background {
           .output()
           .unwrap(),
       );
-      let client = reqwest::Client::new();
+      let client = crate::commands::support::http();
       assert_eq!(
         client.get(&base).send().await.unwrap().status().as_u16(),
         404

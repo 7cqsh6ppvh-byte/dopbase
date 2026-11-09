@@ -679,7 +679,7 @@ async fn web_setup_keeps_its_token_session_redirect_contract_and_continues_servi
         .spawn()
         .unwrap(),
     );
-    let client = reqwest::Client::new();
+    let client = crate::commands::support::http();
     let base = format!("http://127.0.0.1:{port}");
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
@@ -803,7 +803,7 @@ async fn web_setup_keeps_its_token_session_redirect_contract_and_continues_servi
           .spawn()
           .unwrap(),
       );
-      let client = reqwest::Client::new();
+      let client = crate::commands::support::http();
       let deadline = Instant::now() + Duration::from_secs(10);
       loop {
         if let Ok(response) = client.get(format!("{base}/api/v1/health")).send().await

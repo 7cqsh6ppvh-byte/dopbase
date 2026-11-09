@@ -59,9 +59,12 @@ pub async fn check_release(
   endpoint: &str,
 ) -> Result<UpdateStatus> {
   let current_version = parse_version(current).context("invalid CARGO_PKG_VERSION")?;
+  // The real endpoint is HTTPS. Skipping root certificates for a plain-HTTP
+  // endpoint saves about 100 ms on macOS.
   let client = reqwest::Client::builder()
     .user_agent(format!("dopbase/{current}"))
     .timeout(REQUEST_TIMEOUT)
+    .tls_built_in_root_certs(endpoint.starts_with("https://"))
     .build()
     .context("failed to build an HTTP client")?;
   let response = client

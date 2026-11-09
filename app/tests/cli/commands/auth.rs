@@ -141,7 +141,7 @@ async fn browser_login_saves_the_approved_session_without_printing_it() {
 
   let (cookie, csrf) = browser_credentials(&fixture).await;
   // The approval page names the program that asked.
-  let details: serde_json::Value = reqwest::Client::new()
+  let details: serde_json::Value = crate::commands::support::http()
     .post(format!("{}/api/v1/auth/cli/inspect", fixture.url))
     .header("cookie", &cookie)
     .header("x-dopbase-csrf", &csrf)
@@ -164,7 +164,7 @@ async fn browser_login_saves_the_approved_session_without_printing_it() {
     details["data"]["client"],
     format!("dopbase {} on {os}", env!("CARGO_PKG_VERSION"))
   );
-  reqwest::Client::new()
+  crate::commands::support::http()
     .post(format!("{}/api/v1/auth/cli/approve", fixture.url))
     .header("cookie", &cookie)
     .header("x-dopbase-csrf", &csrf)
@@ -185,7 +185,7 @@ async fn browser_login_saves_the_approved_session_without_printing_it() {
   assert!(saved.token.starts_with("dbc_"));
   assert!(!String::from_utf8_lossy(&result.stdout).contains(&saved.token));
   assert!(!printed.contains(&saved.token));
-  let current: serde_json::Value = reqwest::Client::new()
+  let current: serde_json::Value = crate::commands::support::http()
     .get(format!("{}/api/v1/auth/session", fixture.url))
     .bearer_auth(&saved.token)
     .send()
@@ -206,7 +206,7 @@ async fn browser_login_stops_when_the_request_is_denied() {
   let before = std::fs::read(fixture.client_dir.join("session")).unwrap();
   let (child, code, _) = start_browser_login(&fixture, &["login", "--browser"]).await;
   let (cookie, csrf) = browser_credentials(&fixture).await;
-  reqwest::Client::new()
+  crate::commands::support::http()
     .post(format!("{}/api/v1/auth/cli/deny", fixture.url))
     .header("cookie", &cookie)
     .header("x-dopbase-csrf", &csrf)
@@ -395,7 +395,7 @@ async fn session_status(
   url: &str,
   token: &str,
 ) -> reqwest::StatusCode {
-  reqwest::Client::new()
+  crate::commands::support::http()
     .get(format!("{url}/api/v1/auth/session"))
     .bearer_auth(token)
     .send()
@@ -443,7 +443,7 @@ async fn logout_ends_the_cli_session_on_the_server() {
 async fn logout_reports_a_session_the_server_already_ended() {
   use super::support::Fixture;
   let fixture = Fixture::new().await;
-  reqwest::Client::new()
+  crate::commands::support::http()
     .post(format!("{}/api/v1/auth/logout", fixture.url))
     .bearer_auth(&fixture.token)
     .send()

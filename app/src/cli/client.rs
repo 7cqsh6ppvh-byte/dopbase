@@ -194,10 +194,14 @@ impl ApiClient {
     let https_only = base_url.starts_with("https://");
     Ok(Self {
       base_url,
+      // Every request goes to `base_url` and redirects are off, so a plain
+      // HTTP server never needs root certificates. Loading them from the
+      // macOS keychain costs about 100 ms per command.
       client: reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(30))
         .redirect(reqwest::redirect::Policy::none())
         .https_only(https_only)
+        .tls_built_in_root_certs(https_only)
         .build()?,
       token,
     })

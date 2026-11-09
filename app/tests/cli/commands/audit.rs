@@ -651,7 +651,7 @@ async fn audit_list_shows_people_without_audit_read_only_their_own_actions() {
 
   // A signed-in member sees their own actions and nothing else.
   let (cookie, csrf) = browser_credentials(&fixture).await;
-  let api = reqwest::Client::new();
+  let api = crate::commands::support::http();
   let member: Value = api
     .post(format!("{}/api/v1/users", fixture.url))
     .header("cookie", &cookie)

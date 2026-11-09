@@ -46,9 +46,11 @@ pub(super) async fn ensure_connected_here(
 
 /// Whether a Dopbase server answers its health check at `url`.
 async fn answers_as_dopbase(url: &str) -> bool {
+  // Redirects are off, so only an HTTPS `url` needs root certificates.
   let Ok(client) = reqwest::Client::builder()
     .timeout(PROBE_TIMEOUT)
     .redirect(reqwest::redirect::Policy::none())
+    .tls_built_in_root_certs(url.starts_with("https://"))
     .build()
   else {
     return false;

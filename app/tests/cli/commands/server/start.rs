@@ -30,7 +30,7 @@ async fn healthy(
   base: &str,
   running: &mut Running,
 ) {
-  let client = reqwest::Client::new();
+  let client = crate::commands::support::http();
   let deadline = Instant::now() + Duration::from_secs(10);
   loop {
     if let Ok(response) = client.get(format!("{base}/api/v1/health")).send().await
@@ -89,7 +89,7 @@ async fn background_initialization_returns_credentials_only_to_the_launcher_and_
   assert_eq!(sessions, 0);
   storage.close().await;
   let base = format!("http://127.0.0.1:{port}");
-  let client = reqwest::Client::new();
+  let client = crate::commands::support::http();
   assert_eq!(
     client.get(&base).send().await.unwrap().status().as_u16(),
     404
@@ -185,7 +185,7 @@ async fn foreground_initialization_prints_password_once_and_continues_serving() 
     .lines()
     .find_map(|line| line.strip_prefix("Password (shown once): "))
     .unwrap();
-  let client = reqwest::Client::new();
+  let client = crate::commands::support::http();
   assert!(
     client
       .post(format!("{base}/api/v1/auth/login"))
@@ -225,7 +225,7 @@ async fn background_web_setup_relays_token_and_allows_claiming_without_restartin
     .unwrap();
   assert!(notice.contains(&format!("/setup?token={token}")));
   let base = format!("http://127.0.0.1:{port}");
-  let client = reqwest::Client::new();
+  let client = crate::commands::support::http();
   let created = client
     .post(format!("{base}/api/v1/bootstrap/admin"))
     .json(&json!({"setupToken":token,"email":"root@dopbase.com","password":"fixture-password-123"}))

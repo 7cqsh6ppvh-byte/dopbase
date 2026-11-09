@@ -18,6 +18,16 @@ use std::{
 use tempfile::TempDir;
 use tokio::io::AsyncWriteExt;
 
+/// A client for the fixture's plain-HTTP server. It skips the system root
+/// certificates, which take about 100 ms to load on macOS and queue up
+/// when many tests build clients at once.
+pub fn http() -> reqwest::Client {
+  reqwest::Client::builder()
+    .tls_built_in_root_certs(false)
+    .build()
+    .unwrap()
+}
+
 pub const EMAIL: &str = "admin@dopbase.com";
 pub const PASSWORD: &str = "fixture-password-123";
 
@@ -106,7 +116,7 @@ impl Fixture {
     )
     .await
     .unwrap();
-    let response = reqwest::Client::new()
+    let response = http()
       .post(format!("{}/api/v1/auth/login", fixture.url))
       .json(&json!({"email":EMAIL,"password":PASSWORD,"sessionKind":"cli"}))
       .send()
@@ -193,7 +203,7 @@ impl Fixture {
     path: &str,
     body: Option<Value>,
   ) -> Value {
-    let mut request = reqwest::Client::new()
+    let mut request = http()
       .request(method, format!("{}{path}", self.url))
       .bearer_auth(&self.token);
     if let Some(body) = body {
@@ -215,7 +225,7 @@ impl Fixture {
   /// of its personal tokens.
   pub async fn agent_token(&self) -> Value {
     let (cookie, csrf) = browser_credentials(self).await;
-    let api = reqwest::Client::new();
+    let api = http();
     let send = |method: reqwest::Method, path: String, body: Value| {
       api
         .request(method, format!("{}{path}", self.url))
@@ -265,7 +275,7 @@ impl Fixture {
   /// place of root. Returns the member's id.
   pub async fn sign_in_member(&self) -> String {
     let (cookie, csrf) = browser_credentials(self).await;
-    let api = reqwest::Client::new();
+    let api = http();
     let member: Value = api
       .post(format!("{}/api/v1/users", self.url))
       .header("cookie", &cookie)
@@ -460,7 +470,7 @@ pub mod terminal {
 }
 
 pub async fn browser_credentials(fixture: &Fixture) -> (String, String) {
-  let response = reqwest::Client::new()
+  let response = http()
     .post(format!("{}/api/v1/auth/login", fixture.url))
     .json(&json!({"email":EMAIL,"password":PASSWORD,"sessionKind":"browser"}))
     .send()

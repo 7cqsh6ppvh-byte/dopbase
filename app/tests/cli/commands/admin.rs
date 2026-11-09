@@ -261,7 +261,7 @@ mod reset_password {
     fixture: &Fixture,
     password: &str,
   ) -> u16 {
-    reqwest::Client::new()
+    crate::commands::support::http()
       .post(format!("{}/api/v1/auth/login", fixture.url))
       .json(&json!({"email":EMAIL,"password":password,"sessionKind":"cli"}))
       .send()
@@ -288,7 +288,7 @@ mod reset_password {
 
     assert_eq!(login(&fixture, PASSWORD).await, 401);
     assert_eq!(login(&fixture, NEW_PASSWORD).await, 200);
-    let revoked = reqwest::Client::new()
+    let revoked = crate::commands::support::http()
       .get(format!("{}/api/v1/projects", fixture.url))
       .bearer_auth(&fixture.token)
       .send()
@@ -731,7 +731,7 @@ mod passcode {
     identity: &str,
     passcode: &str,
   ) -> reqwest::Response {
-    reqwest::Client::new()
+    crate::commands::support::http()
       .post(format!("{}/api/v1/auth/launch", fixture.url))
       .json(&json!({"identity":identity,"passcode":passcode}))
       .send()

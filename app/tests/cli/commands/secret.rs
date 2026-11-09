@@ -355,7 +355,7 @@ async fn reveal_asks_for_browser_confirmation_when_the_account_has_no_password()
     )
     .await;
   let (root_cookie, root_csrf) = browser_credentials(&fixture).await;
-  let api = reqwest::Client::new();
+  let api = crate::commands::support::http();
   let member: Value = api
     .post(format!("{}/api/v1/users", fixture.url))
     .header("cookie", &root_cookie)
