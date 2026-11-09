@@ -3,16 +3,11 @@
 // prints a short summary instead of the full test list.
 //
 //   bun run test:e2e [--agent] [--project cli|api|ui|journeys]... [--grep TEXT]
-//                    [--skip-build] [--open] [-- <extra playwright args>]
+//                    [--skip-build] [--keep] [--open] [-- <extra playwright args>]
 //   bun run test:e2e:report      open the last report
+//   bun run test:e2e:help        every test script, flag and tag
 import { spawnSync } from "node:child_process";
-import {
-  existsSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  statSync,
-} from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
@@ -21,6 +16,8 @@ import {
   type CoverageData,
 } from "./coverage/check.ts";
 import type { RunData, TestData } from "./harness/reporter.ts";
+import { ensureBinary } from "./binary.ts";
+import { printHelp } from "./help.ts";
 import { buildReport } from "./report/build.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
@@ -29,9 +26,11 @@ const ALL_PROJECTS = ["cli", "api", "ui", "journeys"];
 
 type Args = {
   agent: boolean;
+  keep: boolean;
   skipBuild: boolean;
   open: boolean;
   openOnly: boolean;
+  help: boolean;
   projects: string[];
   grep?: string;
   extra: string[];
@@ -40,9 +39,11 @@ type Args = {
 function parseArgs(argv: string[]): Args {
   const args: Args = {
     agent: false,
+    keep: false,
     skipBuild: false,
     open: false,
     openOnly: false,
+    help: false,
     projects: [],
     extra: [],
   };
@@ -52,9 +53,11 @@ function parseArgs(argv: string[]): Args {
       args.extra.push(...argv.slice(i + 1));
       break;
     } else if (arg === "--agent") args.agent = true;
+    else if (arg === "--keep") args.keep = true;
     else if (arg === "--skip-build") args.skipBuild = true;
     else if (arg === "--open") args.open = true;
     else if (arg === "--open-report") args.openOnly = true;
+    else if (arg === "--help" || arg === "-h") args.help = true;
     else if (arg === "--project") args.projects.push(argv[++i]!);
     else if (arg.startsWith("--project="))
       args.projects.push(arg.slice("--project=".length));
@@ -65,67 +68,6 @@ function parseArgs(argv: string[]): Args {
   return args;
 }
 
-function newestMtime(path: string): number {
-  if (!existsSync(path)) return 0;
-  const stat = statSync(path);
-  if (!stat.isDirectory()) return stat.mtimeMs;
-  // The directory's own time moves when a file in it is deleted or renamed.
-  let newest = stat.mtimeMs;
-  for (const entry of readdirSync(path)) {
-    if (
-      entry === "node_modules" ||
-      entry === ".DS_Store" ||
-      entry.endsWith(".test.ts")
-    )
-      continue;
-    newest = Math.max(newest, newestMtime(join(path, entry)));
-  }
-  return newest;
-}
-
-/** Runs a build step. Quiet mode keeps its output unless it fails. */
-function run(command: string, args: string[], quiet: boolean): number {
-  const result = spawnSync(command, args, {
-    cwd: ROOT,
-    stdio: quiet ? "pipe" : "inherit",
-    env: process.env,
-    maxBuffer: 64 * 1024 * 1024,
-  });
-  if (quiet && result.status !== 0) {
-    process.stdout.write(String(result.stdout ?? ""));
-    process.stderr.write(String(result.stderr ?? ""));
-  }
-  return result.status ?? 1;
-}
-
-/** Rebuilds the UI and the release binary when their sources are newer. */
-function ensureBinary(agent: boolean): void {
-  if (process.env.DOPBASE_BIN) return;
-  const binary = join(ROOT, "app/target/release/dopbase");
-  const uiIndex = join(ROOT, "ui/dist/index.html");
-  const uiSources = Math.max(
-    newestMtime(join(ROOT, "ui/src")),
-    newestMtime(join(ROOT, "ui/public")),
-    newestMtime(join(ROOT, "ui/index.html")),
-  );
-  const uiStale = uiSources > newestMtime(uiIndex) || !existsSync(uiIndex);
-  if (uiStale) {
-    if (agent) console.log("Building the Admin UI (its sources changed)…");
-    if (run("bun", ["run", "build:ui"], agent) !== 0) process.exit(1);
-  }
-  const sources = Math.max(
-    newestMtime(join(ROOT, "app/src")),
-    newestMtime(join(ROOT, "app/migrations")),
-    newestMtime(join(ROOT, "app/Cargo.toml")),
-    newestMtime(join(ROOT, "app/Cargo.lock")),
-    newestMtime(join(ROOT, "ui/dist")),
-  );
-  if (!existsSync(binary) || sources > statSync(binary).mtimeMs) {
-    if (agent) console.log("Building the release binary (sources changed)…");
-    if (run("bun", ["run", "build:app"], agent) !== 0) process.exit(1);
-  }
-}
-
 function clean(): void {
   const names = [
     "results",
@@ -134,8 +76,8 @@ function clean(): void {
     "last-run.json",
     "coverage.json",
   ];
-  // test:all writes unit.json right before it starts this run. In any other
-  // run it is left over from an earlier test:all and would show old results.
+  // bun run test writes unit.json right before it starts this run. In any other
+  // run it is left over from an earlier full run and would show old results.
   if (!process.env.E2E_FROM_TEST_ALL) names.push("unit.json");
   for (const name of names) {
     rmSync(join(OUT, name), { recursive: true, force: true });
@@ -179,10 +121,12 @@ function printAgentSummary(
     if (tests.length) console.log(suiteLine(labels[project]!, tests));
   }
   if (coverage) {
-    const parts = coverage.surfaces.map(
+    const ran = coverage.surfaces.filter((s) => s.ran);
+    const parts = ran.map(
       (s) => `${s.kind} ${s.covered + s.skipped}/${s.total}`,
     );
-    const missing = coverage.surfaces.reduce((n, s) => n + s.missing, 0);
+    const missing = ran.reduce((n, s) => n + s.missing, 0);
+    if (!parts.length) parts.push("no cli, api or ui suite in this run");
     const state = coverage.passed
       ? missing
         ? `report only, ${missing} missing`
@@ -212,6 +156,9 @@ function printAgentSummary(
     if (test.attachments.some((a) => a.name === "server.log")) {
       console.log("  server.log: in the report's Failures tab");
     }
+    const kept = test.attachments.find((a) => a.name === "kept server");
+    const again = kept?.text?.split("\n").find((l) => l.includes("--from"));
+    if (again) console.log(`  look around: ${again.trim()}`);
     // --grep is a regex and the shell would expand $ and backticks, so
     // escape the title for both.
     const pattern = test.title
@@ -244,6 +191,11 @@ async function main(): Promise<number> {
   const args = parseArgs(process.argv.slice(2));
   const reportFile = join(OUT, "report", "index.html");
 
+  if (args.help) {
+    printHelp();
+    return 0;
+  }
+
   if (args.openOnly) {
     if (!existsSync(reportFile)) {
       console.error("No report yet. Run bun run test:e2e first.");
@@ -265,6 +217,7 @@ async function main(): Promise<number> {
   playwrightArgs.push(...args.extra);
   const env: Record<string, string> = {};
   if (args.agent) env.E2E_AGENT = "1";
+  if (args.keep) env.E2E_KEEP = "1";
   if (args.grep) env.E2E_GREP = args.grep;
   const testExit = spawnSync(
     join(ROOT, "e2e/node_modules/.bin/playwright"),

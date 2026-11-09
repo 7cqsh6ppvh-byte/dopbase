@@ -2,7 +2,7 @@
 // format, lint, typecheck, UI unit tests, Rust tests, then the e2e suites.
 // Each layer's result goes to .e2e/unit.json so the e2e report can show it.
 //
-//   bun run test:all [-- <args for test:e2e, e.g. --agent>]
+//   bun run test [-- <args for test:e2e, e.g. --agent>]
 import { spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";

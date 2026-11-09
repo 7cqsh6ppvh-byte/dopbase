@@ -2,9 +2,9 @@
 // The report lands in ./.e2e as with a local run; Cargo's registry and
 // target dir live in Docker volumes so later runs don't rebuild everything.
 //
-//   bun run test:e2e:docker [-- <args for test:all>]
+//   bun run test:e2e:docker [-- <args for bun run test>]
 //
-// With no args the image runs `test:all -- --agent`. Args replace that
+// With no args the image runs `bun run test -- --agent`. Args replace that
 // default, so add --agent yourself if you want the short summary.
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
@@ -57,7 +57,7 @@ const run = spawnSync(
     `GIT_COMMIT=${git(["rev-parse", "--short", "HEAD"])}`,
     ...(process.env.CI ? ["--env", "CI=1"] : []),
     IMAGE,
-    ...(extra.length ? ["bun", "run", "test:all", "--", ...extra] : []),
+    ...(extra.length ? ["bun", "run", "test", "--", ...extra] : []),
   ],
   { cwd: ROOT, stdio: "inherit" },
 );

@@ -33,4 +33,4 @@ RUN bun install --frozen-lockfile
 
 COPY . .
 
-CMD ["bun", "run", "test:all", "--", "--agent"]
+CMD ["bun", "run", "test", "--", "--agent"]

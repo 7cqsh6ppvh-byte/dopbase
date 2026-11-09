@@ -8,7 +8,7 @@
 //     await step("…", async () => { … });
 //   });
 import { randomBytes } from "node:crypto";
-import { mkdir, rm } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   test as base,
@@ -55,6 +55,11 @@ export type CliOptions = Omit<RunOptions, "env"> & {
   /** Run as this account (signed in through `login --browser`), or anonymously. */
   as?: Account | "anonymous";
 };
+
+/** E2E_KEEP=1 (or test:e2e --keep): keep the server of a file that failed. */
+const KEEP = Boolean(process.env.E2E_KEEP);
+/** Names the attachment run.ts and the report read the kept folder from. */
+export const KEPT_ATTACHMENT = "kept server";
 
 let currentApp: App | undefined;
 let currentPage: Page | undefined;
@@ -211,7 +216,10 @@ export function useServer(opts: UseServerOptions = {}): App {
     currentApp = app;
   });
   test.afterEach(async ({}, info) => {
-    if (info.status !== info.expectedStatus) await app.attachDiagnostics(info);
+    if (info.status !== info.expectedStatus) {
+      app.failed = true;
+      await app.attachDiagnostics(info);
+    }
   });
   test.afterAll(async ({}, info) => {
     info.setTimeout(30_000);
@@ -219,7 +227,10 @@ export function useServer(opts: UseServerOptions = {}): App {
       await app.checkLeaks();
     } finally {
       currentApp = undefined;
-      await app.stop();
+      // With E2E_KEEP, a file with a failed test keeps its server's files so
+      // you can start it again and look around. See App.keep().
+      if (KEEP && app.failed) await app.keep();
+      else await app.stop();
     }
   });
   return app;
@@ -232,6 +243,8 @@ export class App {
   readonly make: Factories;
   /** Every secret value a test seeded, for the leak check. */
   readonly secrets = new Set<string>();
+  /** Set once a test in this file fails; E2E_KEEP then keeps the server. */
+  failed = false;
   private server_?: Server;
   private readonly calls: ApiCall[] = [];
   private readonly clients = new Map<string, Promise<ApiClient>>();
@@ -262,13 +275,35 @@ export class App {
   }
 
   async stop(): Promise<void> {
+    await this.disposeClients();
+    await this.server_?.stop();
+    await this.oidc?.stop();
+    this.server_ = undefined;
+  }
+
+  /**
+   * Stops the server but keeps its files, with a sandbox.json that tells
+   * `bun run test:e2e:sandbox --from <root>` how to start it again.
+   */
+  async keep(): Promise<void> {
+    await this.disposeClients();
+    const server = this.server_;
+    if (server) {
+      await server.halt();
+      await writeFile(
+        join(server.root, "sandbox.json"),
+        JSON.stringify({ env: this.options.env ?? {} }, null, 2),
+      );
+    }
+    await this.oidc?.stop();
+    this.server_ = undefined;
+  }
+
+  private async disposeClients(): Promise<void> {
     for (const client of this.clients.values()) {
       await (await client.catch(() => undefined))?.dispose();
     }
     this.clients.clear();
-    await this.server_?.stop();
-    await this.oidc?.stop();
-    this.server_ = undefined;
   }
 
   /** A random 32-character value, remembered for the leak check. */
@@ -427,6 +462,16 @@ export class App {
 
   /** Attaches the server log tail and the last API calls to a failed test. */
   async attachDiagnostics(info: TestInfo): Promise<void> {
+    if (this.server_ && KEEP) {
+      await info.attach(KEPT_ATTACHMENT, {
+        body: [
+          `This file's server is kept in ${this.server_.root}`,
+          "Start it again, signed in as root, with:",
+          `  bun run test:e2e:sandbox --from ${this.server_.root}`,
+        ].join("\n"),
+        contentType: "text/plain",
+      });
+    }
     if (this.server_) {
       const lines = (await this.server_.log()).split("\n");
       await info.attach("server.log", {

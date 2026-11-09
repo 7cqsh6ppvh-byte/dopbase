@@ -49,6 +49,7 @@ You need:
 
 - [Bun](https://bun.sh/) for the frontend and documentation
 - A Rust toolchain with Rust 2024 edition support
+- [cargo-nextest](https://nexte.st/) if you use `bun run test:app:fast`
 
 Install the JavaScript dependencies:
 
@@ -204,9 +205,10 @@ bun run test
 bun run build
 ```
 
-`test` covers the Admin UI and Rust app. Documentation, end-to-end, installer,
-and GitHub template tests have separate commands, and `test:all` runs every
-layer including end-to-end.
+`test` runs every layer: format, lint, typecheck, unit tests, then end-to-end.
+`test:unit` covers only the Admin UI, Rust app and docs. Installer and GitHub
+template tests have separate commands. `bun run test:e2e:help` lists every
+test script with what it does.
 
 Frontend:
 
@@ -230,6 +232,13 @@ bun run format:app:check
 bun run lint:app
 bun run typecheck:app
 bun run test:app
+```
+
+`bun run test:app:fast` runs the same tests with cargo-nextest, which runs the
+tests from all test binaries in parallel. Install it first:
+
+```bash
+cargo install cargo-nextest --locked
 ```
 
 Unit test coverage:
@@ -274,6 +283,9 @@ bun run test:e2e --agent           # short summary: one line per suite, then eac
 bun run test:e2e:api               # one suite: test:e2e:cli, :api, :ui or :journeys
 bun run test:e2e --grep @secrets   # one area, by tag
 bun run test:e2e:report            # open the last report
+bun run test:e2e:sandbox           # a server with sample data, to test by hand
+bun run test:e2e --keep            # keep a failed test's server to look around
+bun run clean:test                 # delete test output and leftover servers
 ```
 
 Set `DOPBASE_BIN` to test another build, or pass `--skip-build`. Everything a
@@ -285,11 +297,11 @@ test in its suite, or an entry with the reason in `e2e/coverage/skips/`. See
 Before a large change, or when your local state is in doubt, run every layer:
 
 ```bash
-bun run test:all          # format, lint, typecheck, UI and Rust unit tests, then e2e
+bun run test              # format, lint, typecheck, UI and Rust unit tests, then e2e
 bun run test:e2e:docker   # the same, inside a clean Docker image
 ```
 
-`test:all` stops at the first failing layer. `test:e2e:docker` builds
+`test` stops at the first failing layer. `test:e2e:docker` builds
 `e2e/docker/Dockerfile` and keeps Cargo's cache in Docker volumes, so only the
 first run builds everything. The `E2E` workflow runs it on release pull
 requests into `main`, and a release tag runs the e2e suites against the linux
