@@ -245,7 +245,7 @@ async function main(): Promise<number> {
 
   const playwrightArgs = [
     "test",
-    ...args.projects.flatMap((p) => ["--project", p]),
+    ...args.projects.map((p) => `--project=${p}`),
   ];
   if (args.grep) playwrightArgs.push("--grep", args.grep);
   playwrightArgs.push(...args.extra);
