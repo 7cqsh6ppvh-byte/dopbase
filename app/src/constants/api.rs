@@ -63,6 +63,9 @@ pub mod bootstrap {
   pub const STATUS: &str = api_path!("/bootstrap/status");
   pub const ADMIN: &str = api_path!("/bootstrap/admin");
   pub const RESTORE: &str = api_path!("/bootstrap/restore");
+  /// Carries the setup token for a restore, so the server can check it
+  /// before reading the upload.
+  pub const SETUP_TOKEN_HEADER: &str = "x-dopbase-setup-token";
 }
 
 pub mod auth {
@@ -306,6 +309,43 @@ pub mod users {
   pub const ACCESS: &str = api_path!("/users/{id}/access");
   pub const TOKENS: &str = api_path!("/users/{id}/tokens");
   pub const TOKEN_REVOKE: &str = api_path!("/users/{id}/tokens/{token_id}/revoke");
+
+  pub fn item(id: &str) -> String {
+    super::render(ITEM, &[("id", id)])
+  }
+
+  pub fn disable(id: &str) -> String {
+    super::render(DISABLE, &[("id", id)])
+  }
+
+  pub fn enable(id: &str) -> String {
+    super::render(ENABLE, &[("id", id)])
+  }
+
+  pub fn access(id: &str) -> String {
+    super::render(ACCESS, &[("id", id)])
+  }
+
+  pub fn tokens(id: &str) -> String {
+    super::render(TOKENS, &[("id", id)])
+  }
+
+  pub fn token_revoke(
+    id: &str,
+    token_id: &str,
+  ) -> String {
+    super::render(TOKEN_REVOKE, &[("id", id), ("token_id", token_id)])
+  }
+}
+
+pub mod agents {
+  pub const COLLECTION: &str = api_path!("/agents");
+  pub const ITEM: &str = api_path!("/agents/{id}");
+  pub const DISABLE: &str = api_path!("/agents/{id}/disable");
+  pub const ENABLE: &str = api_path!("/agents/{id}/enable");
+  pub const ACCESS: &str = api_path!("/agents/{id}/access");
+  pub const TOKENS: &str = api_path!("/agents/{id}/tokens");
+  pub const TOKEN_REVOKE: &str = api_path!("/agents/{id}/tokens/{token_id}/revoke");
 
   pub fn item(id: &str) -> String {
     super::render(ITEM, &[("id", id)])

@@ -274,13 +274,16 @@ export function useSetupController() {
       const keyInput =
         masterKeyFile.value ||
         (masterKeyHex.value.trim() ? masterKeyHex.value.trim() : undefined);
-      if (keyInput) {
-        await bootstrapRestore(selectedFile.value, setupToken.value, keyInput);
-      } else {
-        await bootstrapRestore(selectedFile.value, setupToken.value);
-      }
+      const restored = keyInput
+        ? await bootstrapRestore(selectedFile.value, setupToken.value, keyInput)
+        : await bootstrapRestore(selectedFile.value, setupToken.value);
       await auth.loadBootstrapStatus();
-      router.push({ name: "login", query: { notice: "backup-restored" } });
+      router.push({
+        name: "login",
+        query: {
+          notice: restored?.upgrade ? "backup-upgraded" : "backup-restored",
+        },
+      });
     } catch (error) {
       if (error instanceof ApiError) {
         if (error.hasCode("BACKUP_DECRYPT_FAILED")) {

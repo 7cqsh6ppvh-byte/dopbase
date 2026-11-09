@@ -2,6 +2,7 @@ use super::{
   model::*,
   repository::{self, Holder, NewToken},
 };
+use crate::utils::time::Stamp;
 use crate::{
   constants::tokens::{PERSONAL_TOKEN_ID_PREFIX, PERSONAL_TOKEN_PREFIX},
   extractors::{
@@ -10,7 +11,7 @@ use crate::{
   },
   http::HttpError,
   models::AuthIdentity,
-  modules::{common, environments, grants::model::ScopeType, projects, users},
+  modules::{accounts::Kind, common, environments, grants::model::ScopeType, projects, users},
   services::{
     authx::{self, Capability, Level},
     token,
@@ -22,13 +23,7 @@ use chrono::{Duration, Utc};
 use std::collections::BTreeMap;
 
 /// Who the caller is to the account whose tokens they touch.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Relation {
-  Myself,
-  /// The caller answers for this AI agent account.
-  Owner,
-  Other,
-}
+use crate::modules::users::authority::Relation;
 
 struct Target<'a> {
   id: String,
@@ -38,28 +33,31 @@ struct Target<'a> {
   actor_email: &'a str,
 }
 
-/// Resolves `me` and the account, for people signed in. Tokens never manage
-/// tokens. `others` is what acting on someone else's account needs. A
-/// missing account gets the refusal an existing one would, so ids can't be
-/// probed: the capability refusal without `others`, and the out-of-reach
-/// one without `users.view`.
+/// Resolves `me` and the account of `kind`, for people signed in. Tokens
+/// never manage tokens. `others` is what acting on someone else's account
+/// of `kind` needs. A missing account, or one of the other kind, gets the
+/// refusal an existing one would, so ids can't be probed: the capability
+/// refusal without `others`, and for a person the out-of-reach one without
+/// `users.view`. Whoever holds `others` hears that it doesn't exist.
 async fn target<'a>(
   state: &AppState,
   identity: &'a AuthIdentity,
   id: &str,
   others: Capability,
+  kind: Kind,
 ) -> Result<Target<'a>, HttpError> {
   let (actor_id, actor_email) = require_person(identity)?;
+  let required = kind.required_for(id);
   let id = if id == "me" { actor_id } else { id };
-  let Some(holder) = repository::holder(state.db.pool(), id).await? else {
+  let holder = repository::holder(state.db.pool(), id)
+    .await?
+    .filter(|holder| required.is_none_or(|kind| holder.kind == kind.as_str()));
+  let Some(holder) = holder else {
     require_capability(identity, others)?;
-    if require_capability(identity, Capability::UsersView).is_err() {
+    if !kind.is_agent() && require_capability(identity, Capability::UsersView).is_err() {
       return Err(users::service::exceeds_access());
     }
-    return Err(HttpError::not_found(
-      "USER_NOT_FOUND",
-      "The user was not found.",
-    ));
+    return Err(kind.not_found());
   };
   let relation = if id == actor_id {
     Relation::Myself
@@ -78,9 +76,8 @@ async fn target<'a>(
 }
 
 impl Target<'_> {
-  /// The account is an AI agent: its role signs in with tokens only.
   fn is_agent(&self) -> bool {
-    self.holder.sign_in.as_deref() == Some("token_only")
+    self.holder.kind == Kind::Agent.as_str()
   }
 }
 
@@ -95,8 +92,15 @@ pub async fn list(
   state: &AppState,
   identity: &AuthIdentity,
   id: &str,
+  kind: Kind,
 ) -> Result<Vec<PersonalTokenResponse>, HttpError> {
-  let target = target(state, identity, id, Capability::UsersView).await?;
+  // Another agent's tokens show to agents.view_all, as below.
+  let others = if kind.is_agent() {
+    Capability::AgentsViewAll
+  } else {
+    Capability::UsersView
+  };
+  let target = target(state, identity, id, others, kind).await?;
   match target.relation {
     Relation::Myself => {}
     Relation::Owner => {
@@ -221,7 +225,7 @@ fn expiry(
       &format!("This account's tokens last at most {max_days} days."),
     ));
   }
-  Ok((Utc::now() + duration).to_rfc3339())
+  Ok((Utc::now() + duration).stamp())
 }
 
 pub async fn create(
@@ -230,14 +234,21 @@ pub async fn create(
   headers: &HeaderMap,
   id: &str,
   request: CreatePersonalTokenRequest,
+  kind: Kind,
 ) -> Result<CreatedPersonalTokenResponse, HttpError> {
   require_mutation(identity, headers)?;
   require_recent_browser_auth(identity)?;
-  let target = target(state, identity, id, Capability::UsersManage).await?;
+  // Someone else's agent gets tokens from agents.manage, as in require_issuer.
+  let others = if kind.is_agent() {
+    Capability::AgentsManage
+  } else {
+    Capability::UsersManage
+  };
+  let target = target(state, identity, id, others, kind).await?;
   require_issuer(state, identity, &target).await?;
   if request.replace_existing {
     // People keep the tokens they made; only an AI agent's are swapped.
-    if target.holder.sign_in.as_deref() != Some("token_only") {
+    if !target.is_agent() {
       return Err(invalid(
         "TOKEN_REPLACE_INVALID",
         "Only an AI agent's tokens can be replaced. Revoke your own tokens one by one.",
@@ -303,8 +314,8 @@ pub async fn create(
   let expires_at = expiry(&target.holder, request.expires_in.as_deref())?;
   let token_id = token::public_id(PERSONAL_TOKEN_ID_PREFIX);
   let raw = token::generate(PERSONAL_TOKEN_PREFIX).map_err(|_| HttpError::internal())?;
-  let now = Utc::now().to_rfc3339();
-  let mut tx = state.db.pool().begin().await?;
+  let now = Utc::now().stamp();
+  let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
   let inserted = repository::insert(
     &mut tx,
     NewToken {
@@ -335,7 +346,7 @@ pub async fn create(
     identity.audit_actor_type(),
     Some(target.actor_id),
     Some(target.actor_email),
-    "personal_token.created",
+    crate::services::events::Action::PersonalTokenCreated,
     (scope_type == ScopeType::Project).then_some(scope_id.as_str()),
     (scope_type == ScopeType::Environment).then_some(scope_id.as_str()),
     Some("personal_token"),
@@ -360,7 +371,7 @@ pub async fn create(
         identity.audit_actor_type(),
         Some(target.actor_id),
         Some(target.actor_email),
-        "personal_token.revoked",
+        crate::services::events::Action::PersonalTokenRevoked,
         None,
         None,
         Some("personal_token"),
@@ -386,9 +397,16 @@ pub async fn revoke(
   headers: &HeaderMap,
   id: &str,
   token_id: &str,
+  kind: Kind,
 ) -> Result<PersonalTokenResponse, HttpError> {
   require_mutation(identity, headers)?;
-  let target = target(state, identity, id, Capability::TokensRevokeOthers).await?;
+  // Someone else's agent loses tokens through agents.manage, as below.
+  let others = if kind.is_agent() {
+    Capability::AgentsManage
+  } else {
+    Capability::TokensRevokeOthers
+  };
+  let target = target(state, identity, id, others, kind).await?;
   match target.relation {
     Relation::Myself => {}
     Relation::Owner => {
@@ -406,8 +424,8 @@ pub async fn revoke(
       users::service::require_within(state, identity, &target.id).await?;
     }
   }
-  let now = Utc::now().to_rfc3339();
-  let mut tx = state.db.pool().begin_with("BEGIN IMMEDIATE").await?;
+  let now = Utc::now().stamp();
+  let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
   let token = repository::find(&mut tx, &target.id, token_id)
     .await?
     .ok_or_else(|| HttpError::not_found("TOKEN_NOT_FOUND", "The token was not found."))?;
@@ -422,7 +440,7 @@ pub async fn revoke(
     identity.audit_actor_type(),
     Some(target.actor_id),
     Some(target.actor_email),
-    "personal_token.revoked",
+    crate::services::events::Action::PersonalTokenRevoked,
     None,
     None,
     Some("personal_token"),

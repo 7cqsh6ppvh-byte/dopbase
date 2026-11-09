@@ -3,6 +3,8 @@ use utoipa::openapi::OpenApi;
 
 use crate::state::AppState;
 
+pub mod accounts;
+pub mod agents;
 pub mod audit;
 pub mod auth;
 pub mod backups;
@@ -35,6 +37,7 @@ pub fn routes(state: &AppState) -> Router<AppState> {
     .merge(instance::routes())
     .merge(backups::routes())
     .merge(users::routes())
+    .merge(agents::routes())
     .merge(sso::routes(state))
     .merge(grants::routes())
     .merge(groups::routes())
@@ -55,6 +58,7 @@ pub fn openapi() -> OpenApi {
   doc.merge(instance::doc::build());
   doc.merge(backups::doc::build());
   doc.merge(users::doc::build());
+  doc.merge(agents::doc::build());
   doc.merge(sso::doc::build());
   doc.merge(grants::doc::build());
   doc.merge(groups::doc::build());

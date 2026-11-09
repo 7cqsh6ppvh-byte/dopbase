@@ -25,6 +25,9 @@ pub(crate) async fn execute(
       expires_in,
     } => {
       let env = environment::resolve_environment(&api, &environment).await?;
+      // The server asks for a recent sign-in before it hands out a token
+      // that reads the environment's secrets.
+      client::ensure_recent_authentication(&api).await?;
       let data = api
         .request(
           Method::POST,

@@ -395,6 +395,7 @@ const config = defineConfig({
           text: "Operations & Maintenance",
           items: [
             { text: "Operations", link: "/self-hosting/operations" },
+            { text: "Upgrade to 0.2.0", link: "/self-hosting/upgrade-to-0-2" },
             { text: "Factory reset", link: "/self-hosting/factory-reset" },
           ],
         },

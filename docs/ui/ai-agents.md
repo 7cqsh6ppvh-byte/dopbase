@@ -9,7 +9,8 @@ An AI agent is an account for a bot or a CI job. It has no email and no
 password, only a token, and it always has an owner: the person who answers for
 it. An agent reaches only what it is granted, never past its role's level
 (Write for the built-in AI agent role), and never more than its owner does. If
-the owner is disabled, so is the agent.
+the owner is disabled, so is the agent. Agents aren't listed under
+[Users](./users), and the API keeps them at `/api/v1/agents`.
 
 An agent running on your own machine doesn't need an account: create a
 personal token with **Names only** from your account menu. Root has no

@@ -375,7 +375,7 @@ async fn links_can_be_removed_without_locking_anyone_out() {
   create_user(&fixture, "sso-only@dopbase.com", None).await;
   // The fixture's member has a password.
   let member_id: String =
-    sqlx::query_scalar("SELECT id FROM admins WHERE email='member@dopbase.com'")
+    sqlx::query_scalar("SELECT id FROM users WHERE email='member@dopbase.com'")
       .fetch_one(fixture.state.db.pool())
       .await
       .unwrap();

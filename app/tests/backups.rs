@@ -144,16 +144,17 @@ async fn backup_and_restore_lifecycle() {
 
   // Groups and grants are part of the snapshot.
   for statement in [
-    "INSERT INTO admins(id,email,password_hash,role,role_id,created_at,updated_at) VALUES('usr_teammate','teammate@dopbase.com','','member','rol_member','t','t')",
+    "INSERT INTO accounts(id,kind,role_id,created_at,updated_at) VALUES('usr_teammate','user','rol_member','t','t')",
+    "INSERT INTO users(id,email) VALUES('usr_teammate','teammate@dopbase.com')",
     "INSERT INTO groups(id,name,created_at,updated_at) VALUES('grp_backend','Backend','t','t')",
-    "INSERT INTO group_members(group_id,user_id,created_at) VALUES('grp_backend','usr_teammate','t')",
+    "INSERT INTO group_members(group_id,account_id,created_at) VALUES('grp_backend','usr_teammate','t')",
   ] {
     sqlx::query(statement)
       .execute(state.db.pool())
       .await
       .unwrap();
   }
-  sqlx::query("INSERT INTO grants(id,principal_type,principal_id,scope_type,scope_id,level,created_at) VALUES('grt_backend','group','grp_backend','environment',?,'read','t')")
+  sqlx::query("INSERT INTO grants(id,group_id,scope,project_id,environment_id,level,created_at,updated_at) VALUES('grt_backend','grp_backend','environment',(SELECT project_id FROM environments WHERE id = ?1),?1,'read','t','t')")
     .bind(env_id)
     .execute(state.db.pool())
     .await
@@ -287,7 +288,7 @@ async fn backup_and_restore_lifecycle() {
   assert_eq!(verified["data"]["ok"], true, "{verified}");
 
   let access: (i64, i64, i64, i64) = sqlx::query_as(
-    "SELECT (SELECT COUNT(*) FROM group_members WHERE group_id='grp_backend'), (SELECT COUNT(*) FROM grants WHERE id='grt_backend'), (SELECT COUNT(*) FROM roles WHERE builtin=1), (SELECT COUNT(*) FROM admins WHERE is_root=1)",
+    "SELECT (SELECT COUNT(*) FROM group_members WHERE group_id='grp_backend'), (SELECT COUNT(*) FROM grants WHERE id='grt_backend'), (SELECT COUNT(*) FROM roles WHERE builtin=1), (SELECT COUNT(*) FROM accounts WHERE is_root=1)",
   )
   .fetch_one(state.db.pool())
   .await
@@ -526,14 +527,14 @@ async fn bootstrap_restore_lifecycle() {
   let boundary = "---------------------------974767299852498929531610575";
   let mut body = Vec::new();
   body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
+  body.extend_from_slice(b"Content-Disposition: form-data; name=\"setup_token\"\r\n\r\n");
+  body.extend_from_slice(setup_token2.as_bytes());
+  body.extend_from_slice(format!("\r\n--{boundary}\r\n").as_bytes());
   body.extend_from_slice(
     b"Content-Disposition: form-data; name=\"file\"; filename=\"initial_seed.dop\"\r\n",
   );
   body.extend_from_slice(b"Content-Type: application/octet-stream\r\n\r\n");
   body.extend_from_slice(&raw_bytes);
-  body.extend_from_slice(format!("\r\n--{boundary}\r\n").as_bytes());
-  body.extend_from_slice(b"Content-Disposition: form-data; name=\"setup_token\"\r\n\r\n");
-  body.extend_from_slice(setup_token2.as_bytes());
   body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
 
   let req = Request::builder()
@@ -624,7 +625,7 @@ async fn bootstrap_restore_with_different_master_key() {
     .execute(state1.db.pool())
     .await
     .unwrap();
-  sqlx::query("INSERT INTO admin_identities(id,admin_id,provider_id,issuer,subject,linked_via,created_at) SELECT 'idn_backup',id,'sso_backup','https://idp.example.com','root-subject','manual',? FROM admins WHERE role='root'")
+  sqlx::query("INSERT INTO user_identities(id,user_id,provider_id,issuer,subject,linked_via,created_at) SELECT 'idn_backup',id,'sso_backup','https://idp.example.com','root-subject','manual',? FROM accounts WHERE is_root=1")
     .bind(&now)
     .execute(state1.db.pool())
     .await
@@ -727,14 +728,14 @@ async fn bootstrap_restore_with_different_master_key() {
   let boundary = "---------------------------123456789012345678901234567";
   let mut fail_body = Vec::new();
   fail_body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
+  fail_body.extend_from_slice(b"Content-Disposition: form-data; name=\"setup_token\"\r\n\r\n");
+  fail_body.extend_from_slice(setup_token2.as_bytes());
+  fail_body.extend_from_slice(format!("\r\n--{boundary}\r\n").as_bytes());
   fail_body.extend_from_slice(
     b"Content-Disposition: form-data; name=\"file\"; filename=\"migration.dop\"\r\n",
   );
   fail_body.extend_from_slice(b"Content-Type: application/octet-stream\r\n\r\n");
   fail_body.extend_from_slice(&raw_bytes);
-  fail_body.extend_from_slice(format!("\r\n--{boundary}\r\n").as_bytes());
-  fail_body.extend_from_slice(b"Content-Disposition: form-data; name=\"setup_token\"\r\n\r\n");
-  fail_body.extend_from_slice(setup_token2.as_bytes());
   fail_body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
 
   let req_fail = Request::builder()
@@ -752,6 +753,9 @@ async fn bootstrap_restore_with_different_master_key() {
   // Now restore with both backup file AND server1's master key
   let mut restore_body = Vec::new();
   restore_body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
+  restore_body.extend_from_slice(b"Content-Disposition: form-data; name=\"setup_token\"\r\n\r\n");
+  restore_body.extend_from_slice(setup_token2.as_bytes());
+  restore_body.extend_from_slice(format!("\r\n--{boundary}\r\n").as_bytes());
   restore_body.extend_from_slice(
     b"Content-Disposition: form-data; name=\"file\"; filename=\"migration.dop\"\r\n",
   );
@@ -763,9 +767,6 @@ async fn bootstrap_restore_with_different_master_key() {
   );
   restore_body.extend_from_slice(b"Content-Type: application/octet-stream\r\n\r\n");
   restore_body.extend_from_slice(&server1_key_bytes);
-  restore_body.extend_from_slice(format!("\r\n--{boundary}\r\n").as_bytes());
-  restore_body.extend_from_slice(b"Content-Disposition: form-data; name=\"setup_token\"\r\n\r\n");
-  restore_body.extend_from_slice(setup_token2.as_bytes());
   restore_body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
 
   let req_success = Request::builder()
@@ -803,7 +804,7 @@ async fn bootstrap_restore_with_different_master_key() {
       .unwrap(),
     b"sso-client-secret"
   );
-  let linked: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM admin_identities")
+  let linked: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM user_identities")
     .fetch_one(state2.db.pool())
     .await
     .unwrap();
@@ -1019,16 +1020,23 @@ async fn test_dashboard_upload_cross_key_rekeys_cleanly() {
 async fn restore_recovers_agent_and_expiring_runner_tokens() {
   let (_dir, state, router, token) = admin_setup().await;
   let now = Utc::now().to_rfc3339();
-  sqlx::query("INSERT INTO admins(id,email,password_hash,role,role_id,owner_id,created_at,updated_at) VALUES(?,?,'','ai_agent','rol_ai_agent',(SELECT id FROM admins WHERE is_root=1),?,?)")
+  sqlx::query("INSERT INTO accounts(id,kind,role_id,created_at,updated_at) VALUES(?,'agent','rol_ai_agent',?,?)")
     .bind("usr_backup_agent")
-    .bind("backup-agent")
     .bind(&now)
     .bind(&now)
     .execute(state.db.pool())
     .await
     .unwrap();
   sqlx::query(
-    "INSERT INTO personal_tokens(id,user_id,name,token_hash,level,created_at,expires_at) VALUES(?,?,?,?,'metadata',?,?)",
+    "INSERT INTO agents(id,name,owner_id) VALUES(?,?,(SELECT id FROM accounts WHERE is_root=1))",
+  )
+  .bind("usr_backup_agent")
+  .bind("backup-agent")
+  .execute(state.db.pool())
+  .await
+  .unwrap();
+  sqlx::query(
+    "INSERT INTO personal_tokens(id,account_id,name,token_hash,scope,level,created_at,expires_at) VALUES(?,?,?,?,'all','metadata',?,?)",
   )
   .bind("ptk_backup_test")
   .bind("usr_backup_agent")
@@ -1068,7 +1076,7 @@ async fn restore_recovers_agent_and_expiring_runner_tokens() {
     .execute(state.db.pool())
     .await
     .unwrap();
-  sqlx::query("DELETE FROM admins WHERE id='usr_backup_agent'")
+  sqlx::query("DELETE FROM accounts WHERE id='usr_backup_agent'")
     .execute(state.db.pool())
     .await
     .unwrap();
@@ -1085,11 +1093,11 @@ async fn restore_recovers_agent_and_expiring_runner_tokens() {
 
   // The agent comes back with its owner, who is still this root.
   let owner: Option<String> =
-    sqlx::query_scalar("SELECT owner_id FROM admins WHERE id='usr_backup_agent'")
+    sqlx::query_scalar("SELECT owner_id FROM agents WHERE id='usr_backup_agent'")
       .fetch_one(state.db.pool())
       .await
       .unwrap();
-  let root: String = sqlx::query_scalar("SELECT id FROM admins WHERE is_root=1")
+  let root: String = sqlx::query_scalar("SELECT id FROM accounts WHERE is_root=1")
     .fetch_one(state.db.pool())
     .await
     .unwrap();
@@ -1195,10 +1203,12 @@ async fn a_failed_rekey_names_no_environment_or_secret() {
   .await;
   assert_eq!(status, 200);
   // The archive still decrypts, but this row's data key can't be unwrapped.
-  sqlx::query("UPDATE secrets SET wrapped_key = zeroblob(48)")
-    .execute(state1.db.pool())
-    .await
-    .unwrap();
+  sqlx::query(
+    "UPDATE secret_versions SET wrapped_key = zeroblob(48) WHERE wrapped_key IS NOT NULL",
+  )
+  .execute(state1.db.pool())
+  .await
+  .unwrap();
   let (status, backup_res, _) = call(
     &router1,
     "POST",
@@ -1258,4 +1268,144 @@ async fn a_failed_rekey_names_no_environment_or_secret() {
   );
   assert!(!text.contains(env_id), "{text}");
   assert!(!text.contains("STRIPE_KEY"), "{text}");
+}
+
+/// Sends the start of a bootstrap restore over a real connection, promising
+/// a 200 MB body but never sending more than `head`, and returns the status
+/// line. A server that reads the whole upload before checking the setup
+/// token never answers.
+async fn partial_restore(
+  router: axum::Router,
+  extra_header: &str,
+  head: &[u8],
+) -> Option<String> {
+  use tokio::io::{AsyncReadExt, AsyncWriteExt};
+  let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+  let address = listener.local_addr().unwrap();
+  tokio::spawn(async move {
+    axum::serve(
+      listener,
+      router.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .await
+    .unwrap();
+  });
+  let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
+  let request = format!(
+    "POST /api/v1/bootstrap/restore HTTP/1.1\r\nHost: localhost\r\nContent-Type: multipart/form-data; boundary=XyZ\r\n{extra_header}Content-Length: 209715200\r\n\r\n"
+  );
+  stream.write_all(request.as_bytes()).await.unwrap();
+  stream.write_all(head).await.unwrap();
+  let mut reply = vec![0; 256];
+  let read = tokio::time::timeout(std::time::Duration::from_secs(5), stream.read(&mut reply))
+    .await
+    .ok()?
+    .ok()?;
+  let text = String::from_utf8_lossy(&reply[..read]).into_owned();
+  text.lines().next().map(str::to_owned)
+}
+
+// Security audit v1 H1: a caller without the setup token could make the
+// server buffer a 250 MB upload before the token was checked.
+#[tokio::test]
+async fn bootstrap_restore_checks_the_setup_token_before_reading_the_file() {
+  let directory = TempDir::new().unwrap();
+  let config = ServerConfig {
+    data_dir: directory.path().to_path_buf(),
+    database_url: format!("sqlite://{}", directory.path().join("dopbase.db").display()),
+    master_key: app::config::MasterKeyConfig {
+      provider: "file".into(),
+      path: directory.path().join("master.key"),
+    },
+    features: app::services::features::Features::all(),
+    ..ServerConfig::default()
+  };
+  let state = server::build_setup_state(config).await.unwrap();
+  let router = server::router(state.clone());
+
+  // A wrong token in the header is refused before any of the body.
+  let status = partial_restore(
+    router.clone(),
+    "X-Dopbase-Setup-Token: dbs_wrong\r\n",
+    b"--XyZ\r\n",
+  )
+  .await;
+  assert_eq!(status.as_deref(), Some("HTTP/1.1 401 Unauthorized"));
+
+  // A wrong token as the first form field is refused before the file.
+  let head = b"--XyZ\r\nContent-Disposition: form-data; name=\"setup_token\"\r\n\r\ndbs_wrong\r\n--XyZ\r\nContent-Disposition: form-data; name=\"file\"; filename=\"big.dop\"\r\n\r\nPK";
+  let status = partial_restore(router.clone(), "", head).await;
+  assert_eq!(status.as_deref(), Some("HTTP/1.1 401 Unauthorized"));
+
+  // A file before any token is refused without reading it.
+  let head =
+    b"--XyZ\r\nContent-Disposition: form-data; name=\"file\"; filename=\"big.dop\"\r\n\r\nPK";
+  let status = partial_restore(router.clone(), "", head).await;
+  assert_eq!(status.as_deref(), Some("HTTP/1.1 400 Bad Request"));
+
+  // So is a master key before any token.
+  let head = b"--XyZ\r\nContent-Disposition: form-data; name=\"master_key\"; filename=\"master.key\"\r\n\r\nAA";
+  let status = partial_restore(router.clone(), "", head).await;
+  assert_eq!(status.as_deref(), Some("HTTP/1.1 400 Bad Request"));
+
+  // A setup token field that never ends is refused once it's too long to
+  // be one, not read to the end of the upload.
+  let mut head = b"--XyZ\r\nContent-Disposition: form-data; name=\"setup_token\"\r\n\r\n".to_vec();
+  head.extend(std::iter::repeat_n(b'a', 64 * 1024));
+  let status = partial_restore(router, "", &head).await;
+  assert_eq!(status.as_deref(), Some("HTTP/1.1 400 Bad Request"));
+  state.db.close().await;
+}
+
+#[path = "modules/backups/v020_backup_roundtrip.rs"]
+mod v020_backup_roundtrip;
+
+#[path = "modules/backups/v020_upgrade_restore.rs"]
+mod v020_upgrade_restore;
+
+// Security audit N5: a CLI token reached the master key and restore with no
+// fresh sign-in, so a token leaked from a laptop was enough.
+#[tokio::test]
+async fn the_master_key_and_restore_need_a_recent_sign_in_from_the_cli_too() {
+  let (_dir, state, router, token) = admin_setup().await;
+  let (status, _, _) = call(
+    &router,
+    "POST",
+    "/api/v1/backups",
+    Some(&token),
+    Some(json!({"name":"recent"})),
+  )
+  .await;
+  assert_eq!(status, 201);
+  sqlx::query("UPDATE sessions SET recent_auth_at = $1 WHERE kind = 'cli'")
+    .bind((Utc::now() - chrono::Duration::minutes(11)).to_rfc3339())
+    .execute(state.db.pool())
+    .await
+    .unwrap();
+  let (status, _, _) = call_raw(&router, "GET", "/api/v1/backups/master-key", Some(&token)).await;
+  assert_eq!(status, 403);
+  let (status, body, _) = call(
+    &router,
+    "POST",
+    "/api/v1/backups/recent.dop/restore",
+    Some(&token),
+    None,
+  )
+  .await;
+  assert_eq!(status, 403, "{body}");
+  assert!(body["error"]["RECENT_AUTHENTICATION_REQUIRED"].is_string());
+
+  // Confirming the password from the CLI opens both again.
+  let (status, body, _) = call(
+    &router,
+    "POST",
+    "/api/v1/auth/reauthenticate",
+    Some(&token),
+    Some(json!({"password":"correct-horse-123"})),
+  )
+  .await;
+  assert_eq!(status, 200, "{body}");
+  let (status, _, _) = call_raw(&router, "GET", "/api/v1/backups/master-key", Some(&token)).await;
+  assert_eq!(status, 200);
+  state.db.close().await;
 }

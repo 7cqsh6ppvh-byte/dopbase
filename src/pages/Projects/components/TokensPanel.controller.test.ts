@@ -61,7 +61,7 @@ describe("useTokensPanelController", () => {
     expect(tokensApi.createToken).toHaveBeenCalledWith("env_1", {
       name: "deploy",
       role: "runner",
-      expiresIn: "never",
+      expiresIn: "90d",
     });
     expect(c.created.value?.plaintextToken).toBe("dbs_secret");
     expect(cacheContents()).not.toContain("dbs_secret");

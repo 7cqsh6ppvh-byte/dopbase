@@ -1,6 +1,6 @@
 import { ref, watch, type Ref } from "vue";
-import { createUser } from "~/services/users.api";
-import type { User } from "~/services/users.api";
+import { createAgent } from "~/services/agents.api";
+import type { Agent } from "~/services/agents.api";
 import type { Role } from "~/services/roles.api";
 import { ApiError } from "~/services/http.client";
 import { errorMessage } from "~/services/api-errors";
@@ -29,7 +29,7 @@ export function useAddAgentDialog(open: Ref<boolean>, role: Ref<Role | null>) {
     { immediate: true },
   );
 
-  async function submit(): Promise<User | null> {
+  async function submit(): Promise<Agent | null> {
     nameError.value = null;
     error.value = null;
     const trimmed = name.value.trim();
@@ -42,10 +42,10 @@ export function useAddAgentDialog(open: Ref<boolean>, role: Ref<Role | null>) {
       return null;
     }
     saving.value = true;
-    let created: User | null = null;
+    let created: Agent | null = null;
     try {
       await runWithReauth(async () => {
-        created = await createUser(trimmed, "", { roleId: role.value!.id });
+        created = await createAgent(trimmed, role.value!.id);
       });
       return created;
     } catch (cause) {
@@ -53,10 +53,13 @@ export function useAddAgentDialog(open: Ref<boolean>, role: Ref<Role | null>) {
         return null;
       if (
         cause instanceof ApiError &&
-        (cause.hasCode("EMAIL_TAKEN") || cause.hasCode("EMAIL_INVALID"))
+        (cause.hasCode("AGENT_NAME_TAKEN") ||
+          cause.hasCode("AGENT_NAME_INVALID"))
       )
         nameError.value =
-          cause.codes.EMAIL_TAKEN ?? cause.codes.EMAIL_INVALID ?? cause.message;
+          cause.codes.AGENT_NAME_TAKEN ??
+          cause.codes.AGENT_NAME_INVALID ??
+          cause.message;
       else error.value = errorMessage(cause, "Could not add the agent.");
       return null;
     } finally {

@@ -12,6 +12,10 @@ An environment is a named deployment context within a project, such as developme
 
 Who makes a request: root, an account (a person or an AI agent), or a runner token. A personal token is not a principal of its own; it acts for its account.
 
+## Account
+
+A person or an AI agent. Every account has a row in `accounts` (its role, status and who made it) and one more row with the same id: in `users` for a person, or in `agents` for an AI agent. Grants, group memberships and personal tokens belong to the account; sessions, single sign-on links and passcodes belong to people only.
+
 ## Root
 
 The account created during first-run setup. It is a flag on the account, not a role, holds every capability, and is the way back in when everything else fails.
@@ -46,7 +50,7 @@ A token that acts as one account, within its own scope and level, and always exp
 
 ## AI agent
 
-An account whose role signs in with tokens only. It has an owner and never reaches more than its owner does.
+An account whose role signs in with tokens only, stored in `agents` and served at `/api/v1/agents`. It has a name instead of an email, an owner who is always a person, and never reaches more than its owner does.
 
 ## Workspace
 

@@ -588,10 +588,11 @@ dopbase token create payment-service/production \
 
 The plaintext token is displayed only once. Tokens can also be created and
 revoked on an environment's Tokens tab in the [Admin UI](/ui/projects-environments).
-Without `--expires-in`, a runner token does not expire. Use `never` or a whole
-number followed by `h` or `d`, up to `26280h` or `1095d`. The server rejects
-expired tokens even if the client's clock is wrong. The list shows each token's
-expiry and status.
+Runner tokens always expire. Without `--expires-in` a token lasts 90 days; give
+a whole number followed by `h` or `d`, up to `8760h` or `365d`. Creating one
+asks you to confirm your password if you haven't signed in recently. The server
+rejects expired tokens even if the client's clock is wrong. The list shows each
+token's expiry and status.
 A runner token can retrieve values for `dopbase run` and export them from its
 assigned environment. It cannot modify secrets or access another environment.
 Export audit entries identify the runner token and secret count without storing
@@ -934,6 +935,10 @@ dopbase restore ./pre-upgrade.dop --setup-token setup_... --yes
   4. Decrypts and authenticates the archive using the provided `--key` (or the server's existing master key).
   5. If `--key` was provided, re-keys restored secret metadata to the target server's existing `~/.dopbase/master.key`.
   6. Replaces SQLite database tables, runs any pending migrations, and preserves the active administrator session.
+- **A backup from Dopbase 0.1.x**: restore upgrades it to the 0.2.0 schema
+  before anything else, then restores it the usual way. It prints what it left
+  out and changed, and everyone signs in again. See
+  [Upgrade to 0.2.0](/self-hosting/upgrade-to-0-2).
 - **On a first-run uninitialized server**:
   - Start with no bootstrap email, or use `server setup --web`; restoration requires the printed one-time setup token.
 

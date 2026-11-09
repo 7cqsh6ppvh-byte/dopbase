@@ -22,13 +22,20 @@ async fn add(
   email: &str,
   role: &str,
 ) -> (u16, Value) {
-  let body = match role {
-    "ai_agent" => json!({"email":email,"role":role}),
+  let (path, body) = match role {
+    // AI agents are added at their own endpoint, by name.
+    "ai_agent" => ("/api/v1/agents", json!({"name":email})),
     // Auditor has no legacy role name, only its id.
-    "auditor" => json!({"email":email,"password":"correct-horse-123","roleId":"rol_auditor"}),
-    _ => json!({"email":email,"password":"correct-horse-123","role":role}),
+    "auditor" => (
+      "/api/v1/users",
+      json!({"email":email,"password":"correct-horse-123","roleId":"rol_auditor"}),
+    ),
+    _ => (
+      "/api/v1/users",
+      json!({"email":email,"password":"correct-horse-123","role":role}),
+    ),
   };
-  send(router, "POST", "/api/v1/users", by.browser(), Some(body)).await
+  send(router, "POST", path, by.browser(), Some(body)).await
 }
 
 async fn set_status(
@@ -153,7 +160,8 @@ async fn the_people_limit_counts_active_people_only() {
   assert_eq!(status, 200, "{body}");
   assert_eq!(body["data"]["status"], "disabled");
   // The users list marks the same accounts the limit counts, so the
-  // console doesn't have to guess.
+  // console doesn't have to guess. AI agents are listed under /agents and
+  // never count.
   let (status, body) = send(&two, "GET", "/api/v1/users", root.browser(), None).await;
   assert_eq!(status, 200, "{body}");
   let counted: std::collections::BTreeMap<&str, bool> = body["data"]
@@ -173,8 +181,6 @@ async fn the_people_limit_counts_active_people_only() {
     counted,
     std::collections::BTreeMap::from([
       ("auditor@dopbase.com", true),
-      ("backup-bot", false),
-      ("deploy-bot", false),
       ("member@dopbase.com", false),
       ("newcomer@dopbase.com", true),
       ("root", false),
@@ -256,10 +262,11 @@ async fn people_added_at_the_same_time_never_pass_the_limit() {
     }
   }
   assert_eq!(added, 1);
-  let people: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM admins WHERE is_root = 0")
-    .fetch_one(state.db.pool())
-    .await
-    .unwrap();
+  let people: i64 =
+    sqlx::query_scalar("SELECT COUNT(*) FROM accounts WHERE is_root = 0 AND kind = 'user'")
+      .fetch_one(state.db.pool())
+      .await
+      .unwrap();
   assert_eq!(people, 1);
 }
 

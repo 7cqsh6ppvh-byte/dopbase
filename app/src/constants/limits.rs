@@ -37,3 +37,13 @@ pub const MAX_SECRET_COLLECTION_BYTES: usize = 2 * 1024 * 1024;
 /// Upper bound for a stored `.env` editor layout (comments, ordering, and
 /// empty `KEY=` slots — never secret values).
 pub const MAX_ENV_LAYOUT_BYTES: usize = 64 * 1024;
+/// Lifetime of a runner token created without `expiresIn`, and the longest
+/// one it may ask for. Runner tokens always expire.
+/// The setup-restore form's small fields. They're read before the setup
+/// token is checked (the token) or right after it (the master key), so they
+/// stay small: a setup token is under 100 bytes, and a master key file is
+/// 32 raw bytes or 64 hex characters.
+pub const MAX_SETUP_TOKEN_FIELD_BYTES: usize = 256;
+pub const MAX_MASTER_KEY_FIELD_BYTES: usize = 1024;
+pub const RUNNER_TOKEN_DEFAULT_DAYS: i64 = 90;
+pub const RUNNER_TOKEN_MAX_DAYS: i64 = 365;

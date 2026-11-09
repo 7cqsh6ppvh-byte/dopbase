@@ -5,11 +5,12 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-/// Who a grant is for.
+/// Who a grant is for: a person, an AI agent, or a group.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, ToSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum PrincipalType {
   User,
+  Agent,
   Group,
 }
 
@@ -17,6 +18,7 @@ impl PrincipalType {
   pub fn as_str(self) -> &'static str {
     match self {
       Self::User => "user",
+      Self::Agent => "agent",
       Self::Group => "group",
     }
   }
@@ -24,6 +26,7 @@ impl PrincipalType {
   pub fn parse(value: &str) -> Option<Self> {
     match value {
       "user" => Some(Self::User),
+      "agent" => Some(Self::Agent),
       "group" => Some(Self::Group),
       _ => None,
     }
@@ -70,12 +73,10 @@ pub struct GrantResponse {
   /// Grant identifier with `grt_` prefix.
   pub id: String,
   pub principal_type: PrincipalType,
-  /// User id (`usr_`) or group id (`grp_`).
+  /// User id, AI agent id, or group id (`grp_`).
   pub principal_id: String,
-  /// The user's email or the group's name.
+  /// The person's email, the agent's name, or the group's name.
   pub principal_label: String,
-  /// True when the principal is an AI agent.
-  pub principal_agent: bool,
   pub scope_type: ScopeType,
   /// Project or environment id. Empty for all projects.
   pub scope_id: String,
@@ -98,8 +99,10 @@ pub struct GrantResponse {
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SetGrantRequest {
+  /// `user` for a person, `agent` for an AI agent, `group` for a group. It
+  /// must match the id.
   pub principal_type: PrincipalType,
-  /// User id or group id.
+  /// User id, AI agent id, or group id.
   pub principal_id: String,
   pub scope_type: ScopeType,
   /// Project id or name for a project, environment id for an environment.
@@ -146,7 +149,7 @@ pub struct TokenLimit {
 #[serde(rename_all = "camelCase")]
 pub struct UserAccessResponse {
   pub user_id: String,
-  /// The account's email, or an AI agent's name.
+  /// The person's email, or the AI agent's name.
   pub email: String,
   /// The account's role. `Root` for root.
   pub role_name: String,

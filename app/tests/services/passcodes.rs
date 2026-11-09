@@ -10,7 +10,12 @@ async fn database() -> DbClient {
   let db = DbClient::connect("sqlite::memory:").await.unwrap();
   MIGRATOR.run(db.pool()).await.unwrap();
   for id in ["usr_root", "usr_other"] {
-    sqlx::query("INSERT INTO admins(id,email,password_hash,role,is_root,created_at,updated_at) VALUES(?,?,'','admin',0,'t','t')")
+    sqlx::query("INSERT INTO accounts(id,kind,role_id,is_root,created_at,updated_at) VALUES($1,'user','rol_admin',0,'t','t')")
+      .bind(id)
+      .execute(db.pool())
+      .await
+      .unwrap();
+    sqlx::query("INSERT INTO users(id,email) VALUES($1,$2)")
       .bind(id)
       .bind(format!("{id}@dopbase.com"))
       .execute(db.pool())
@@ -148,7 +153,7 @@ async fn a_code_from_another_purpose_never_matches() {
   let db = database().await;
   // A row written for some other purpose with the same code, as a later
   // purpose such as OTP would store it.
-  sqlx::query("INSERT INTO passcodes(id,purpose,admin_id,code_hash,created_at,expires_at) VALUES('psc_x','otp','usr_root',?,?,?)")
+  sqlx::query("INSERT INTO passcodes(id,purpose,user_id,code_hash,created_at,expires_at) VALUES('psc_x','otp','usr_root',?,?,?)")
     .bind(app::services::token::hash("otp:GJZGFLMT"))
     .bind(Utc::now().to_rfc3339())
     .bind((Utc::now() + Duration::seconds(60)).to_rfc3339())
@@ -218,7 +223,7 @@ async fn sweeping_deletes_only_expired_codes() {
 async fn deleting_the_account_deletes_its_codes() {
   let db = database().await;
   issue(&db, "usr_root", "GJZGFLMT", Duration::seconds(60)).await;
-  sqlx::query("DELETE FROM admins WHERE id='usr_root'")
+  sqlx::query("DELETE FROM accounts WHERE id='usr_root'")
     .execute(db.pool())
     .await
     .unwrap();
@@ -231,7 +236,11 @@ async fn racing_requests_use_a_code_once() {
   let url = format!("sqlite://{}", directory.path().join("race.db").display());
   let db = DbClient::connect(&url).await.unwrap();
   MIGRATOR.run(db.pool()).await.unwrap();
-  sqlx::query("INSERT INTO admins(id,email,password_hash,role,is_root,created_at,updated_at) VALUES('usr_root','root@dopbase.com','','admin',1,'t','t')")
+  sqlx::query("INSERT INTO accounts(id,kind,is_root,created_at,updated_at) VALUES('usr_root','user',1,'t','t')")
+    .execute(db.pool())
+    .await
+    .unwrap();
+  sqlx::query("INSERT INTO users(id,email) VALUES('usr_root','root@dopbase.com')")
     .execute(db.pool())
     .await
     .unwrap();

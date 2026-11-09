@@ -9,6 +9,8 @@ import { useInvalidate } from "~/queries/invalidate";
 import { runnerTokensQuery } from "~/queries/tokens";
 import { formatDate, formatRelativeTime } from "~/utils/format";
 import { copyText } from "~/utils/clipboard";
+import { useReauthentication } from "~/composable/reauthentication";
+import { RUNNER_TOKEN_DEFAULT_EXPIRY } from "~/utils/token-expiry";
 
 const DAY = 86_400_000;
 
@@ -60,6 +62,7 @@ export function describeExpiry(
  */
 export function useTokensPanelController(environmentId: Ref<string>) {
   const invalidate = useInvalidate();
+  const { runWithReauth } = useReauthentication();
   // Keyed by environment, so another one starts empty and a late answer for
   // the previous one never lands here. The Run dialog reads the same entry.
   const tokenList = useQuery(() =>
@@ -124,22 +127,32 @@ export function useTokensPanelController(environmentId: Ref<string>) {
     created.value = null;
   });
 
-  async function create(name: string, expiresIn = "never"): Promise<void> {
+  async function create(
+    name: string,
+    expiresIn = RUNNER_TOKEN_DEFAULT_EXPIRY,
+  ): Promise<void> {
     const target = environmentId.value;
     creating.value = true;
     actionError.value = null;
     try {
-      const result = await tokensApi.createToken(target, {
-        name,
-        role: "runner",
-        expiresIn,
+      // The server asks for a recent sign-in before it hands out a token
+      // that reads every value in the environment.
+      await runWithReauth(async () => {
+        // Show the plaintext even if the environment changed meanwhile: the
+        // token exists, and this is the only time it can be seen.
+        created.value = await tokensApi.createToken(target, {
+          name,
+          role: "runner",
+          expiresIn,
+        });
       });
-      // Show the plaintext even if the environment changed meanwhile: the
-      // token exists, and this is the only time it can be seen.
-      created.value = result;
       await invalidate.runnerTokensChanged(target);
     } catch (cause) {
       if (environmentId.value !== target) return;
+      // Closing the sign-in dialog cancels quietly; the form stays open.
+      if (cause instanceof DOMException && cause.name === "AbortError") {
+        throw cause;
+      }
       if (cause instanceof ApiError && cause.status === 409) {
         actionError.value = "A token with this name already exists.";
       } else {

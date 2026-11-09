@@ -520,7 +520,6 @@ fn top_level_help_lists_common_server_options() {
   assert!(help.contains("Common server options:"), "{help}");
   assert!(help.contains("--host <HOST>"), "{help}");
   assert!(help.contains("--port <PORT>"), "{help}");
-  assert!(help.contains("--background"), "{help}");
 }
 
 #[test]
@@ -623,8 +622,8 @@ fn missing_subcommands_show_contextual_help() {
 }
 
 #[test]
-fn token_create_expiry_flag_accepts_hours_days_and_never() {
-  for value in ["1h", "1d", "never"] {
+fn token_create_expiry_flag_accepts_hours_and_days_up_to_a_year() {
+  for value in ["1h", "1d", "365d"] {
     assert!(
       Cli::try_parse_from([
         "dopbase",
@@ -640,19 +639,39 @@ fn token_create_expiry_flag_accepts_hours_days_and_never() {
       "rejected {value}"
     );
   }
-  assert!(
-    Cli::try_parse_from([
-      "dopbase",
-      "token",
-      "create",
-      "env_123456",
-      "--name",
-      "deploy",
-      "--expires-in",
-      "30m"
-    ])
-    .is_err()
-  );
+  // Runner tokens always expire, within a year.
+  for value in ["30m", "never", "366d", "8761h"] {
+    assert!(
+      Cli::try_parse_from([
+        "dopbase",
+        "token",
+        "create",
+        "env_123456",
+        "--name",
+        "deploy",
+        "--expires-in",
+        value
+      ])
+      .is_err(),
+      "accepted {value}"
+    );
+  }
+  // A malformed value gets the runner rule, not the shared one that
+  // offers `never` and three years.
+  let error = Cli::try_parse_from([
+    "dopbase",
+    "token",
+    "create",
+    "env_123456",
+    "--name",
+    "deploy",
+    "--expires-in",
+    "30m",
+  ])
+  .unwrap_err()
+  .to_string();
+  assert!(error.contains("up to 365d"), "{error}");
+  assert!(!error.contains("Use never"), "{error}");
 }
 
 #[test]

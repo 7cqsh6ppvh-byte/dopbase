@@ -50,6 +50,8 @@ export interface BootstrapRestoreResponse {
   restored: boolean;
   key: string;
   size: number;
+  /** Set when the backup came from 0.1.x and was upgraded. */
+  upgrade?: import("./backups.api").UpgradeReport;
 }
 
 /** Restores an uninitialized server from an encrypted .dop backup file and optional master key. */
@@ -58,9 +60,11 @@ export async function bootstrapRestore(
   setupToken: string,
   masterKey?: File | string,
 ): Promise<BootstrapRestoreResponse> {
+  // The token goes before the file: the server checks it before reading
+  // the upload.
   const formData = new FormData();
-  formData.append("file", file);
   formData.append("setup_token", setupToken.trim());
+  formData.append("file", file);
   if (masterKey) {
     if (typeof masterKey === "string") {
       formData.append(

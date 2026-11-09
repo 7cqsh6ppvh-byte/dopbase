@@ -25,7 +25,6 @@ const grant = (overrides: Partial<accessApi.Grant>): accessApi.Grant => ({
   principalType: "user",
   principalId: "usr_member",
   principalLabel: "member@dopbase.com",
-  principalAgent: false,
   scopeType: "project",
   scopeId: "prj_pay",
   scopeLabel: "payments",
@@ -219,9 +218,9 @@ describe("useAccessPanelController", () => {
         }),
         grant({
           id: "grt_agent",
+          principalType: "agent",
           principalId: "usr_bot",
           principalLabel: "deploy-bot",
-          principalAgent: true,
         }),
       ],
     });

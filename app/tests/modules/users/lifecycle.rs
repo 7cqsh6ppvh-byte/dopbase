@@ -66,7 +66,7 @@ async fn forget_sign_in(
   state: &app::state::AppState,
   user: &str,
 ) {
-  sqlx::query("UPDATE admins SET last_sign_in_at = NULL WHERE id = ?")
+  sqlx::query("UPDATE users SET last_sign_in_at = NULL WHERE id = ?")
     .bind(user)
     .execute(state.db.pool())
     .await
@@ -101,7 +101,7 @@ async fn a_disabled_account_is_shut_out_until_it_is_enabled() {
   assert_eq!(projects(As::Token(&token)).await.0, 401);
   assert_eq!(password_login(&router, "member@dopbase.com").await, 401);
   let live: i64 =
-    sqlx::query_scalar("SELECT COUNT(*) FROM sessions WHERE admin_id = ? AND revoked_at IS NULL")
+    sqlx::query_scalar("SELECT COUNT(*) FROM sessions WHERE user_id = ? AND revoked_at IS NULL")
       .bind(&member.id)
       .fetch_one(state.db.pool())
       .await
@@ -175,7 +175,7 @@ async fn live_sessions(
   state: &app::state::AppState,
   user: &str,
 ) -> i64 {
-  sqlx::query_scalar("SELECT COUNT(*) FROM sessions WHERE admin_id = ? AND revoked_at IS NULL")
+  sqlx::query_scalar("SELECT COUNT(*) FROM sessions WHERE user_id = ? AND revoked_at IS NULL")
     .bind(user)
     .fetch_one(state.db.pool())
     .await
@@ -213,7 +213,7 @@ async fn a_cli_login_approved_before_disabling_issues_no_session() {
   assert_eq!(status, 200);
   let member = super::grants_access::sign_in(&router, "member@dopbase.com").await;
   let device_code = approved_cli_login(&router, &member).await;
-  sqlx::query("UPDATE admins SET status = 'disabled' WHERE id = ?")
+  sqlx::query("UPDATE accounts SET status = 'disabled' WHERE id = ?")
     .bind(&member.id)
     .execute(state.db.pool())
     .await
@@ -567,9 +567,9 @@ async fn without_rbac_people_stay_as_they_are_but_can_be_offboarded() {
   let (status, body) = send(
     &off,
     "POST",
-    "/api/v1/users",
+    "/api/v1/agents",
     admin.browser(),
-    Some(json!({"email":"deploy-bot","role":"ai_agent"})),
+    Some(json!({"name":"deploy-bot"})),
   )
   .await;
   assert_eq!(status, 201, "{body}");

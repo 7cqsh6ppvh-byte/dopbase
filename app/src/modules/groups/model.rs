@@ -1,4 +1,4 @@
-use crate::modules::grants::model::GrantResponse;
+use crate::modules::grants::model::{GrantResponse, PrincipalType};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -41,6 +41,10 @@ pub struct GroupListItem {
 #[serde(rename_all = "camelCase")]
 pub struct GroupMember {
   pub id: String,
+  /// `user` for a person, `agent` for an AI agent, so a member links to the
+  /// right page without looking the id up.
+  pub kind: PrincipalType,
+  /// The person's email, or the AI agent's name.
   pub email: String,
   /// When the user joined the group.
   pub added_at: String,

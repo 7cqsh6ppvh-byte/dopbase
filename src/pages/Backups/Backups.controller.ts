@@ -7,6 +7,7 @@ import {
   downloadMasterKeyBlob,
   restoreBackup,
   uploadBackup,
+  upgradeSummary,
   type BackupItem,
 } from "~/services/backups.api";
 import { useReauthentication } from "~/composable/reauthentication";
@@ -153,7 +154,9 @@ export function useBackupsController() {
       ]);
       uploadModalOpen.value = false;
       actionMessage.value = {
-        text: `Backup "${uploaded.key}" was uploaded and verified.`,
+        text: uploaded.upgrade
+          ? `Backup "${uploaded.key}" was uploaded and verified. ${upgradeSummary(uploaded.upgrade)}`
+          : `Backup "${uploaded.key}" was uploaded and verified.`,
         tone: "ok",
       };
     } catch (cause: unknown) {

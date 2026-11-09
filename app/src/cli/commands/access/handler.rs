@@ -1,8 +1,9 @@
 use super::AccessArgs;
 use crate::cli::{client, local_config, output};
 use crate::constants::api as api_paths;
-use anyhow::Result;
-use reqwest::Method;
+use crate::constants::tokens::AGENT_ID_PREFIX;
+use anyhow::{Result, bail};
+use reqwest::{Method, StatusCode};
 use serde_json::Value;
 
 /// `Write`, `Names only`, and so on, as the Admin UI says them.
@@ -19,6 +20,54 @@ fn place(grant: &Value) -> String {
   match grant.get("scopeLabel").and_then(Value::as_str) {
     Some("") | None => "all projects".into(),
     Some(label) => label.into(),
+  }
+}
+
+/// Whether the server answered not found or refused, which is how it
+/// answers an id of the other kind, as it would a missing one.
+fn missing_or_refused(error: &anyhow::Error) -> bool {
+  matches!(
+    client::response_status(error),
+    Some(StatusCode::NOT_FOUND | StatusCode::FORBIDDEN)
+  )
+}
+
+fn not_found(error: &anyhow::Error) -> bool {
+  client::response_status(error) == Some(StatusCode::NOT_FOUND)
+}
+
+/// What a person or an AI agent reaches. They have their own endpoints, and
+/// only a new agent's `agt_` id says which an id is: agents restored from
+/// 0.1.x keep a `usr_` one. Any other id is asked of the people endpoint,
+/// then of the agent one.
+async fn access_of(
+  api: &client::ApiClient,
+  user: &str,
+) -> Result<Value> {
+  if user.starts_with(AGENT_ID_PREFIX) {
+    return api
+      .request(Method::GET, &api_paths::agents::access(user), None)
+      .await;
+  }
+  let person = match api
+    .request(Method::GET, &api_paths::users::access(user), None)
+    .await
+  {
+    Ok(data) => return Ok(data),
+    Err(error) if user != "me" && missing_or_refused(&error) => error,
+    Err(error) => return Err(error),
+  };
+  match api
+    .request(Method::GET, &api_paths::agents::access(user), None)
+    .await
+  {
+    Ok(data) => Ok(data),
+    Err(agent) if not_found(&agent) && not_found(&person) => {
+      bail!("no person or AI agent has the id {user}")
+    }
+    // The agent endpoint only knew as much as the people one did.
+    Err(agent) if not_found(&agent) => Err(person),
+    Err(agent) => Err(agent),
   }
 }
 
@@ -76,9 +125,7 @@ pub(crate) async fn execute(
     return Ok(0);
   }
   let user = args.user.unwrap_or_else(|| "me".into());
-  let data = api
-    .request(Method::GET, &api_paths::users::access(&user), None)
-    .await?;
+  let data = access_of(&api, &user).await?;
   if json_output {
     output::print_json(&data)?;
     return Ok(0);

@@ -78,7 +78,7 @@ async fn background_initialization_returns_credentials_only_to_the_launcher_and_
   assert_eq!(setup["email"], "root@dopbase.com");
   let password = setup["password"].as_str().unwrap();
   let storage = db(&data).await;
-  let before: String = sqlx::query_scalar("SELECT password_hash FROM admins")
+  let before: String = sqlx::query_scalar("SELECT password_hash FROM users")
     .fetch_one(storage.pool())
     .await
     .unwrap();
@@ -154,7 +154,7 @@ async fn background_initialization_returns_credentials_only_to_the_launcher_and_
   );
   assert!(started.get("setup").is_none());
   let storage = db(&data).await;
-  let after: String = sqlx::query_scalar("SELECT password_hash FROM admins")
+  let after: String = sqlx::query_scalar("SELECT password_hash FROM users")
     .fetch_one(storage.pool())
     .await
     .unwrap();
@@ -327,7 +327,7 @@ async fn failed_automatic_credential_delivery_preserves_initialization_and_stops
       assert_eq!(error["initialized"], true);
     }
     let storage = db(directory.path()).await;
-    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM admins")
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users")
       .fetch_one(storage.pool())
       .await
       .unwrap();

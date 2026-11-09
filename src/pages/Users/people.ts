@@ -1,13 +1,22 @@
 import type { PersonalToken } from "~/services/personal-tokens.api";
 import type { Role } from "~/services/roles.api";
 import type { User } from "~/services/users.api";
+import type { Agent } from "~/services/agents.api";
 
 /** How an account signs in, for the Sign-in column. */
 export type SignInMethod = "password" | "sso" | "disabled" | "none";
 
-/** AI agents sign in with tokens only and are listed on their own page. */
-export function isAgent(user: User): boolean {
-  return user.role === "ai_agent";
+/** A person or an AI agent, for screens that handle both. */
+export type Account = User | Agent;
+
+/** AI agents carry a name where people have an email. */
+export function isAgent(account: Account): account is Agent {
+  return !("email" in account);
+}
+
+/** A person's email or an agent's name. */
+export function accountName(account: Account): string {
+  return isAgent(account) ? account.name : account.email;
 }
 
 /** How full the people limit is. */

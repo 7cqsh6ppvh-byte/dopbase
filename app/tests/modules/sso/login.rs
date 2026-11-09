@@ -731,7 +731,7 @@ async fn unverified_unknown_and_root_emails_are_refused() {
       format!("/login?sso_error={reason}")
     );
   }
-  let linked: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM admin_identities")
+  let linked: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM user_identities")
     .fetch_one(fixture.state.db.pool())
     .await
     .unwrap();
@@ -931,7 +931,7 @@ async fn an_identity_links_to_one_account_only() {
   )
   .await;
   assert_eq!(status, 200);
-  let linked: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM admin_identities")
+  let linked: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM user_identities")
     .fetch_one(fixture.state.db.pool())
     .await
     .unwrap();
@@ -1133,7 +1133,7 @@ async fn switching_providers_relinks_people_by_verified_email() {
   assert_eq!(status, 200, "{body}");
   assert_eq!(body["data"]["session"]["email"], "member@dopbase.com");
   let subjects: Vec<String> =
-    sqlx::query_scalar("SELECT subject FROM admin_identities ORDER BY subject")
+    sqlx::query_scalar("SELECT subject FROM user_identities ORDER BY subject")
       .fetch_all(fixture.state.db.pool())
       .await
       .unwrap();

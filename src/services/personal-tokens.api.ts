@@ -39,7 +39,10 @@ export interface CreatePersonalTokenRequest {
   replaceExisting?: boolean;
 }
 
-/** `userId` is `me` for your own tokens. */
+/**
+ * `userId` is `me` for your own tokens. An AI agent's tokens are in
+ * `agents.api`.
+ */
 function base(userId: string): string {
   return `/api/v1/users/${encodeURIComponent(userId)}/tokens`;
 }

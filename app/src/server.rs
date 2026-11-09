@@ -22,7 +22,6 @@ use axum::{
 };
 use tower_http::{
   request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer},
-  timeout::TimeoutLayer,
   trace::TraceLayer,
 };
 use utoipa::openapi::security::{ApiKey, ApiKeyValue, Http, HttpAuthScheme, SecurityScheme};
@@ -72,37 +71,10 @@ pub(crate) async fn prepare_instance(config: &ServerConfig) -> Result<(DbClient,
   if reset_marker.exists() {
     // A reset marker is durable intent. Re-run the database phase during setup
     // so a process crash cannot leave a partially reset instance usable.
-    let mut tx = db.pool().begin().await?;
-    for table in [
-      "audit_events",
-      "audit_chain_anchor",
-      "audit_chain_genesis",
-      "runner_tokens",
-      "personal_tokens",
-      "grants",
-      "group_members",
-      "groups",
-      "secrets",
-      "environment_env_layout",
-      "environments",
-      "projects",
-      "cli_device_requests",
-      "sso_flows",
-      "admin_identities",
-      "sso_providers",
-      "sessions",
-      "admins",
-    ] {
-      sqlx::query(&format!("DELETE FROM {table}"))
-        .execute(&mut *tx)
-        .await
-        .with_context(|| format!("failed to resume factory reset for {table}"))?;
-    }
-    // Built-in roles come from migrations and stay; custom roles go.
-    sqlx::query("DELETE FROM roles WHERE builtin = 0")
-      .execute(&mut *tx)
+    let mut tx = db.pool().begin_with("BEGIN IMMEDIATE").await?;
+    crate::services::instance_tables::wipe(&mut tx)
       .await
-      .context("failed to resume factory reset for roles")?;
+      .context("failed to resume factory reset")?;
     tx.commit()
       .await
       .context("failed to commit resumed factory reset")?;
@@ -127,7 +99,7 @@ async fn build_instance_state(
   setup_enabled: bool,
 ) -> Result<AppState> {
   let (db, crypto) = prepare_instance(&config).await?;
-  let admin_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM admins")
+  let admin_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM accounts")
     .fetch_one(db.pool())
     .await?;
   // The presets are compiled in; a broken file fails here, not at the first
@@ -179,10 +151,7 @@ pub fn router(state: AppState) -> Router {
   router
     .fallback(static_fallback)
     .layer(DefaultBodyLimit::max(3 * 1024 * 1024))
-    .layer(TimeoutLayer::with_status_code(
-      StatusCode::REQUEST_TIMEOUT,
-      Duration::from_secs(30),
-    ))
+    .layer(middleware::from_fn(request_timeout))
     .layer(TraceLayer::new_for_http())
     .layer(PropagateRequestIdLayer::new(request_id.clone()))
     .layer(SetRequestIdLayer::new(request_id, MakeRequestUuid))
@@ -197,6 +166,24 @@ pub fn router(state: AppState) -> Router {
       middlewares::client_ip::capture,
     ))
     .with_state(state)
+}
+
+/// Most requests get 30 seconds. Uploading and restoring a backup copy the
+/// whole instance, and restoring a 0.1.x backup upgrades it first, so those
+/// get longer. The heavy parts run off the async workers either way.
+async fn request_timeout(
+  request: Request<axum::body::Body>,
+  next: Next,
+) -> Response {
+  let path = request.uri().path();
+  let long = path == api::backups::UPLOAD
+    || path == api::bootstrap::RESTORE
+    || (path.starts_with(api::backups::COLLECTION) && path.ends_with("/restore"));
+  let limit = Duration::from_secs(if long { 15 * 60 } else { 30 });
+  match tokio::time::timeout(limit, next.run(request)).await {
+    Ok(response) => response,
+    Err(_) => StatusCode::REQUEST_TIMEOUT.into_response(),
+  }
 }
 
 async fn maintenance_gate(

@@ -69,7 +69,8 @@ pub(crate) async fn execute(
       reason,
     } => {
       eprintln!(
-        "Dopbase warning: {reason}. Using encrypted cache fetched at {fetched_at} ({age} old)."
+        "Dopbase warning: {}. Using encrypted cache fetched at {fetched_at} ({age} old).",
+        reason.trim_end_matches('.')
       );
     }
   }

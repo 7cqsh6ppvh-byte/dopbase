@@ -5,7 +5,8 @@ import {
   suggestedTokenName,
   useAgentTokenDialog,
 } from "./AgentTokenDialog.controller";
-import * as tokensApi from "~/services/personal-tokens.api";
+import * as agentsApi from "~/services/agents.api";
+import type { PersonalToken } from "~/services/personal-tokens.api";
 import type { Grant } from "~/services/access.api";
 import type { Role } from "~/services/roles.api";
 import { ApiError } from "~/services/http.client";
@@ -19,7 +20,7 @@ import {
   tokenFixture,
 } from "~/tests/people";
 
-vi.mock("~/services/personal-tokens.api");
+vi.mock("~/services/agents.api");
 
 const projectGrant = grantFixture({
   id: "grt_pay",
@@ -39,7 +40,7 @@ const envGrant = grantFixture({
 async function openDialog({
   role = agentRole as Role | null,
   grants = [projectGrant, envGrant] as Grant[],
-  current = null as tokensApi.PersonalToken | null,
+  current = null as PersonalToken | null,
 } = {}) {
   const open = ref(false);
   const { controller } = mountController(() =>
@@ -60,7 +61,7 @@ beforeEach(() => {
   freshPinia();
   vi.clearAllMocks();
   signInAs(["users.manage"]);
-  vi.mocked(tokensApi.createPersonalToken).mockResolvedValue({
+  vi.mocked(agentsApi.createAgentToken).mockResolvedValue({
     token: tokenFixture(),
     plaintextToken: "dop_pat_x",
   });
@@ -75,7 +76,7 @@ describe("useAgentTokenDialog", () => {
     expect(dialog.nameError.value).toBe(
       "Name the token, like review-bot-token.",
     );
-    expect(tokensApi.createPersonalToken).not.toHaveBeenCalled();
+    expect(agentsApi.createAgentToken).not.toHaveBeenCalled();
   });
 
   it("refuses a name that isn't a slug", async () => {
@@ -244,7 +245,7 @@ describe("useAgentTokenDialog", () => {
 
     expect(await dialog.submit()).toBe(false);
     expect(dialog.expiryError.value).toBe("Their role allows at most 90 days.");
-    expect(tokensApi.createPersonalToken).not.toHaveBeenCalled();
+    expect(agentsApi.createAgentToken).not.toHaveBeenCalled();
   });
 
   it("names the live token the new one replaces", async () => {
@@ -269,7 +270,7 @@ describe("useAgentTokenDialog", () => {
     dialog.expiry.value = "90d";
 
     expect(await dialog.submit()).toBe(true);
-    expect(tokensApi.createPersonalToken).toHaveBeenCalledWith("usr_bot", {
+    expect(agentsApi.createAgentToken).toHaveBeenCalledWith("usr_bot", {
       name: "ci-deploy",
       level: "read",
       scopeType: "environment",
@@ -289,7 +290,7 @@ describe("useAgentTokenDialog", () => {
 
     await dialog.submit();
 
-    expect(tokensApi.createPersonalToken).toHaveBeenCalledWith("usr_bot", {
+    expect(agentsApi.createAgentToken).toHaveBeenCalledWith("usr_bot", {
       name: "nightly",
       level: "read",
       expiresIn: "45d",
@@ -298,7 +299,7 @@ describe("useAgentTokenDialog", () => {
   });
 
   it("flags the name when the agent already has a token called that", async () => {
-    vi.mocked(tokensApi.createPersonalToken).mockRejectedValue(
+    vi.mocked(agentsApi.createAgentToken).mockRejectedValue(
       new ApiError(409, { TOKEN_NAME_TAKEN: "Name taken." }),
     );
     const { dialog } = await openDialog();
@@ -312,7 +313,7 @@ describe("useAgentTokenDialog", () => {
   });
 
   it("shows the server's reason for any other failure", async () => {
-    vi.mocked(tokensApi.createPersonalToken).mockRejectedValue(
+    vi.mocked(agentsApi.createAgentToken).mockRejectedValue(
       new ApiError(403, { LEVEL_TOO_HIGH: "The role can't hold Read tokens." }),
     );
     const { dialog } = await openDialog();

@@ -2,11 +2,19 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { freshPinia } from "~/tests/pinia";
 import { useAccountActions } from "./account-actions";
 import * as usersApi from "~/services/users.api";
+import * as agentsApi from "~/services/agents.api";
 import { ApiError } from "~/services/http.client";
 import { useReauthentication } from "~/composable/reauthentication";
-import { maya, settle, userFixture } from "~/tests/people";
+import {
+  agentFixture,
+  maya,
+  reviewBot,
+  settle,
+  userFixture,
+} from "~/tests/people";
 
 vi.mock("~/services/users.api");
+vi.mock("~/services/agents.api");
 
 const challenge = () =>
   new ApiError(403, {
@@ -31,7 +39,7 @@ describe("useAccountActions", () => {
 
     actions.ask("disable", maya);
 
-    expect(actions.pending.value).toEqual({ kind: "disable", user: maya });
+    expect(actions.pending.value).toEqual({ kind: "disable", account: maya });
     expect(actions.copy.value).toMatchObject({
       title: "Disable maya@dopbase.com?",
       confirmLabel: "Disable account",
@@ -56,7 +64,7 @@ describe("useAccountActions", () => {
     expect(actions.pending.value).toBeNull();
     expect(actions.copy.value).toBeNull();
     expect(actions.busy.value).toBe(false);
-    expect(done).toHaveBeenCalledWith({ kind: "disable", user: maya });
+    expect(done).toHaveBeenCalledWith({ kind: "disable", account: maya });
   });
 
   it("turns a disabled user back on with a plain, non-danger confirmation", async () => {
@@ -74,7 +82,7 @@ describe("useAccountActions", () => {
 
     expect(usersApi.enableUser).toHaveBeenCalledWith("usr_maya");
     expect(usersApi.disableUser).not.toHaveBeenCalled();
-    expect(done).toHaveBeenCalledWith({ kind: "enable", user: disabled });
+    expect(done).toHaveBeenCalledWith({ kind: "enable", account: disabled });
   });
 
   it("warns that unlinking locks out someone who has no password", () => {
@@ -99,6 +107,18 @@ describe("useAccountActions", () => {
     expect(usersApi.unlinkUserSso).toHaveBeenCalledWith("usr_maya");
   });
 
+  it("refuses to unlink single sign-on for an AI agent, which has none", async () => {
+    const done = vi.fn();
+    const actions = useAccountActions(done);
+    actions.ask("unlink", reviewBot);
+    await actions.confirm();
+    expect(usersApi.unlinkUserSso).not.toHaveBeenCalled();
+    expect(done).not.toHaveBeenCalled();
+    expect(actions.error.value).toBe(
+      "AI agents have no single sign-on to unlink.",
+    );
+  });
+
   it("asks for the email before deleting an account", async () => {
     const done = vi.fn();
     const actions = useAccountActions(done);
@@ -114,7 +134,40 @@ describe("useAccountActions", () => {
 
     await actions.confirm();
     expect(usersApi.deleteUser).toHaveBeenCalledWith("usr_maya");
-    expect(done).toHaveBeenCalledWith({ kind: "delete", user: maya });
+    expect(done).toHaveBeenCalledWith({ kind: "delete", account: maya });
+  });
+
+  it("sends an AI agent's actions to its own endpoints and asks for its name to delete it", async () => {
+    vi.mocked(agentsApi.disableAgent).mockResolvedValue(
+      agentFixture({ status: "disabled" }),
+    );
+    vi.mocked(agentsApi.enableAgent).mockResolvedValue(reviewBot);
+    vi.mocked(agentsApi.deleteAgent).mockResolvedValue();
+    const done = vi.fn();
+    const actions = useAccountActions(done);
+
+    actions.ask("disable", reviewBot);
+    expect(actions.copy.value?.title).toBe("Disable review-bot?");
+    await actions.confirm();
+    actions.ask("enable", reviewBot);
+    await actions.confirm();
+    actions.ask("delete", reviewBot);
+    expect(actions.copy.value).toMatchObject({
+      title: "Delete review-bot?",
+      confirmWord: "review-bot",
+    });
+    await actions.confirm();
+
+    expect(agentsApi.disableAgent).toHaveBeenCalledWith("usr_bot");
+    expect(agentsApi.enableAgent).toHaveBeenCalledWith("usr_bot");
+    expect(agentsApi.deleteAgent).toHaveBeenCalledWith("usr_bot");
+    expect(usersApi.disableUser).not.toHaveBeenCalled();
+    expect(usersApi.enableUser).not.toHaveBeenCalled();
+    expect(usersApi.deleteUser).not.toHaveBeenCalled();
+    expect(done).toHaveBeenLastCalledWith({
+      kind: "delete",
+      account: reviewBot,
+    });
   });
 
   it("closes the confirmation on cancel without touching the account", () => {
@@ -157,7 +210,7 @@ describe("useAccountActions", () => {
     expect(actions.error.value).toBe(
       "They own AI agents. Move those agents to someone else on the AI agents page first.",
     );
-    expect(actions.pending.value).toEqual({ kind: "delete", user: maya });
+    expect(actions.pending.value).toEqual({ kind: "delete", account: maya });
     expect(actions.busy.value).toBe(false);
     expect(done).not.toHaveBeenCalled();
   });
@@ -220,7 +273,7 @@ describe("useAccountActions", () => {
 
     expect(actions.error.value).toBeNull();
     expect(actions.busy.value).toBe(false);
-    expect(actions.pending.value).toEqual({ kind: "disable", user: maya });
+    expect(actions.pending.value).toEqual({ kind: "disable", account: maya });
     expect(done).not.toHaveBeenCalled();
   });
 });

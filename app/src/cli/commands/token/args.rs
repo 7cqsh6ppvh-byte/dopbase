@@ -1,12 +1,30 @@
 use clap::Subcommand;
 
-use crate::constants::help::ENVIRONMENT_ARG_HELP;
+use crate::constants::{help::ENVIRONMENT_ARG_HELP, limits::RUNNER_TOKEN_MAX_DAYS};
 use crate::services::token;
 
 fn parse_expiry(value: &str) -> Result<String, String> {
   token::expiry_duration(value)
     .map(|_| value.to_owned())
     .map_err(str::to_owned)
+}
+
+/// A runner token lifetime: hours or days, never `never`, up to a year.
+fn parse_runner_expiry(value: &str) -> Result<String, String> {
+  match token::expiry_duration(value) {
+    Ok(Some(duration)) if duration <= chrono::Duration::days(RUNNER_TOKEN_MAX_DAYS) => {
+      Ok(value.to_owned())
+    }
+    Ok(Some(_)) => Err(format!(
+      "Runner tokens last at most {RUNNER_TOKEN_MAX_DAYS} days."
+    )),
+    Ok(None) => Err("Runner tokens always expire. Use a number of hours or days.".into()),
+    // The shared parser's message offers `never` and three years, which
+    // runner tokens don't allow.
+    Err(_) => Err(format!(
+      "Use a whole number of hours or days, such as 12h or 90d, up to {RUNNER_TOKEN_MAX_DAYS}d. Runner tokens always expire."
+    )),
+  }
 }
 
 #[derive(Subcommand, Debug)]
@@ -25,8 +43,9 @@ pub enum TokenCommand {
     /// Token role.
     #[arg(long, default_value = "runner")]
     role: String,
-    /// Token lifetime: never or a whole number followed by h or d (maximum 3 years).
-    #[arg(long, value_name = "DURATION", value_parser = parse_expiry)]
+    /// Token lifetime: a whole number followed by h or d. Defaults to 90d;
+    /// at most 365d.
+    #[arg(long, value_name = "DURATION", value_parser = parse_runner_expiry)]
     expires_in: Option<String>,
   },
   /// List tokens for an environment.
@@ -130,7 +149,7 @@ const CREATE_HELP: &str = "\
 Examples:
   dopbase token create payment-service/production --name deploy
   dopbase token create payment-service/production --name deploy --expires-in 45d
-  dopbase token create payment-service/production --name deploy --expires-in never
+  dopbase token create payment-service/production --name deploy --expires-in 365d
 ";
 const LIST_HELP: &str = "\
 Examples:

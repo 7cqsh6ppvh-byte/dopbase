@@ -1,10 +1,16 @@
+pub mod access;
 pub mod audit_chain;
 pub mod authx;
 pub mod cache;
+pub mod change;
 pub mod client_ip;
+pub mod credentials;
 pub mod crypto;
 pub mod db;
+pub mod events;
 pub mod features;
+pub mod instance_tables;
+pub mod legacy_schema;
 pub mod oidc;
 pub mod passcodes;
 pub mod status;

@@ -1,16 +1,19 @@
 use super::{model::*, repository};
 use crate::modules::common;
+use crate::utils::time::Stamp;
 use crate::{
-  constants::errors::{AUTHORIZATION_DENIED, ENVIRONMENT_NAME_INVALID, TOKEN_SCOPE_INVALID},
+  constants::errors::{ENVIRONMENT_NAME_INVALID, TOKEN_SCOPE_INVALID},
   extractors::require_person,
   http::HttpError,
   models::{AffectedCounts, AuthIdentity},
-  services::authx::{self, DataAccess, EnvironmentTarget, Level},
+  services::{
+    access::{Reach, Refusal, Resource},
+    authx::Level,
+  },
   state::AppState,
   utils::generator,
 };
 use chrono::Utc;
-use sqlx::{Sqlite, Transaction};
 
 fn unique(error: sqlx::Error) -> HttpError {
   if error.to_string().contains("UNIQUE") {
@@ -24,7 +27,7 @@ fn unique(error: sqlx::Error) -> HttpError {
 }
 
 pub(crate) async fn insert_generated(
-  tx: &mut Transaction<'_, Sqlite>,
+  tx: &mut sqlx::SqliteConnection,
   project_id: &str,
   name: &str,
   protected: bool,
@@ -51,47 +54,42 @@ pub(crate) async fn insert_generated(
 }
 
 fn not_found() -> HttpError {
-  HttpError::not_found(
-    "ENVIRONMENT_NOT_FOUND",
-    "The requested environment was not found.",
-  )
+  Refusal::Hidden.into_http(Resource::Environment)
 }
 
-fn target(environment: &EnvironmentResponse) -> EnvironmentTarget<'_> {
-  EnvironmentTarget {
-    project_id: &environment.project_id,
-    environment_id: &environment.id,
-    protected: environment.protected,
-  }
-}
-
-/// Fills in the caller's level and checks it reaches `needed`. An
-/// environment the caller cannot see at all is reported as missing, so its
-/// existence does not leak.
+/// The environment row with the caller's level on it, when that reaches
+/// `needed`. An environment the caller can't see at all is reported as
+/// missing, so its existence doesn't leak.
 fn check(
   mut environment: EnvironmentResponse,
-  access: &DataAccess,
+  reach: &Reach,
   needed: Level,
 ) -> Result<EnvironmentResponse, HttpError> {
-  environment.level = access.environment(target(&environment));
-  if environment.level == Level::None {
-    return Err(not_found());
-  }
-  if environment.level < needed {
-    return Err(HttpError::forbidden(
-      AUTHORIZATION_DENIED,
-      "Your access to this environment does not allow this.",
-    ));
-  }
+  environment.level = reach
+    .require_environment(&environment.id, needed)
+    .map_err(|refusal| refusal.into_http(Resource::Environment))?;
   Ok(environment)
 }
 
-pub(crate) async fn data_access(
+/// The caller's reach over every project, on a connection of its own.
+pub(crate) async fn reach(
   state: &AppState,
   identity: &AuthIdentity,
-) -> Result<DataAccess, HttpError> {
+) -> Result<Reach, HttpError> {
   let mut conn = state.db.pool().acquire().await?;
-  Ok(authx::data_access(&mut conn, identity).await?)
+  Ok(Reach::load(&mut conn, identity).await?)
+}
+
+/// The caller's reach over one environment's project, on a connection of
+/// its own. Enough to judge that environment, without reading every
+/// project and environment on each request.
+async fn reach_for(
+  state: &AppState,
+  identity: &AuthIdentity,
+  environment: &EnvironmentResponse,
+) -> Result<Reach, HttpError> {
+  let mut conn = state.db.pool().acquire().await?;
+  Ok(Reach::load_project(&mut conn, identity, &environment.project_id).await?)
 }
 
 /// The environment, when the caller's level on it is at least `needed`.
@@ -102,7 +100,25 @@ pub async fn authorize(
   needed: Level,
 ) -> Result<EnvironmentResponse, HttpError> {
   let environment = show(state, id).await?;
-  check(environment, &data_access(state, identity).await?, needed)
+  let reach = reach_for(state, identity, &environment).await?;
+  check(environment, &reach, needed)
+}
+
+/// Like [`authorize`], on the caller's write transaction, so a grant
+/// revoked a moment ago is seen. The [`Reach`] it returns knows only this
+/// environment's project; anything else reads as hidden.
+pub(crate) async fn authorize_in(
+  conn: &mut sqlx::SqliteConnection,
+  identity: &AuthIdentity,
+  id: &str,
+  needed: Level,
+) -> Result<(EnvironmentResponse, Reach), HttpError> {
+  let environment = repository::find_id(&mut *conn, id)
+    .await?
+    .ok_or_else(not_found)?;
+  let reach = Reach::load_project(conn, identity, &environment.project_id).await?;
+  let environment = check(environment, &reach, needed)?;
+  Ok((environment, reach))
 }
 
 /// The environment for a response: checked like [`authorize`] at
@@ -130,12 +146,12 @@ pub async fn list(
   project: Option<&str>,
 ) -> Result<Vec<EnvironmentResponse>, HttpError> {
   crate::extractors::require_metadata_access(identity)?;
-  let access = data_access(state, identity).await?;
+  let reach = reach(state, identity).await?;
   Ok(
     repository::list(state.db.pool(), project)
       .await?
       .into_iter()
-      .filter_map(|environment| check(environment, &access, Level::Metadata).ok())
+      .filter_map(|environment| check(environment, &reach, Level::Metadata).ok())
       .collect(),
   )
 }
@@ -184,11 +200,8 @@ pub async fn resolve(
     return Err(scope_refused(reference));
   }
   let environment = environment.ok_or_else(not_found)?;
-  let environment = check(
-    environment,
-    &data_access(state, identity).await?,
-    Level::Metadata,
-  )?;
+  let reach = reach_for(state, identity, &environment).await?;
+  let environment = check(environment, &reach, Level::Metadata)?;
   counted(state, environment).await
 }
 pub async fn create(
@@ -206,8 +219,8 @@ pub async fn create(
     Level::ProjectManager,
   )
   .await?;
-  let now = Utc::now().to_rfc3339();
-  let mut tx = state.db.pool().begin_with("BEGIN IMMEDIATE").await?;
+  let now = Utc::now().stamp();
+  let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
   // Protected from the first row, so no grant ever sees it unprotected.
   let id = insert_generated(&mut tx, &project.id, &request.name, request.protected, &now).await?;
   common::audit(
@@ -215,7 +228,7 @@ pub async fn create(
     identity.audit_actor_type(),
     Some(admin_id),
     Some(email),
-    "environment.created",
+    crate::services::events::Action::EnvironmentCreated,
     Some(&project.id),
     Some(&id),
     Some("environment"),
@@ -236,20 +249,34 @@ pub async fn update(
     common::validate_slug(name, ENVIRONMENT_NAME_INVALID, "Environment name")?;
   }
   let (admin_id, email) = require_person(identity)?;
-  let environment = authorize(state, identity, id, Level::Manage).await?;
+  // The check, the write and the answer share one transaction, so a grant
+  // changed meanwhile is seen and the reply matches what was committed.
+  let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
+  let (environment, _) = authorize_in(&mut tx, identity, id, Level::Manage).await?;
   let name = request.name.as_deref().unwrap_or(&environment.name);
   let protected = request.protected.unwrap_or(environment.protected);
-  let mut tx = state.db.pool().begin().await?;
-  let updated = sqlx::query("UPDATE environments SET name=?,protected=?,updated_at=? WHERE id=?")
-    .bind(name)
-    .bind(protected)
-    .bind(Utc::now().to_rfc3339())
-    .bind(id)
-    .execute(&mut *tx)
-    .await
-    .map_err(unique)?;
+  let updated =
+    sqlx::query("UPDATE environments SET name=$1,protected=$2,updated_at=$3 WHERE id=$4")
+      .bind(name)
+      .bind(protected)
+      .bind(Utc::now().stamp())
+      .bind(id)
+      .execute(&mut *tx)
+      .await
+      .map_err(unique)?;
   if updated.rows_affected() != 1 {
     return Err(not_found());
+  }
+  // Protecting stops grants inherited from the project. A caller whose
+  // Manage came from the project would lose the environment the moment
+  // this commits, so the change is refused and nothing is written.
+  let after = Reach::load_project(&mut tx, identity, &environment.project_id).await?;
+  let level = after.environment(id).unwrap_or(Level::None);
+  if level == Level::None {
+    return Err(HttpError::conflict(
+      "ENVIRONMENT_PROTECT_LOCKOUT",
+      "Protecting this environment would take away your own access to it. Ask a project manager to protect it.",
+    ));
   }
   if name != environment.name {
     common::audit(
@@ -257,7 +284,7 @@ pub async fn update(
       identity.audit_actor_type(),
       Some(admin_id),
       Some(email),
-      "environment.renamed",
+      crate::services::events::Action::EnvironmentRenamed,
       Some(&environment.project_id),
       Some(id),
       Some("environment"),
@@ -273,9 +300,9 @@ pub async fn update(
       Some(admin_id),
       Some(email),
       if protected {
-        "environment.protected"
+        crate::services::events::Action::EnvironmentProtected
       } else {
-        "environment.unprotected"
+        crate::services::events::Action::EnvironmentUnprotected
       },
       Some(&environment.project_id),
       Some(id),
@@ -285,10 +312,13 @@ pub async fn update(
     )
     .await?;
   }
+  let mut response = repository::find_id(&mut *tx, id)
+    .await?
+    .ok_or_else(not_found)?;
+  response.level = level;
+  response.secret_count = repository::secret_count(&mut *tx, id).await?;
   tx.commit().await?;
-  // Unprotecting can leave the caller with less than before, but never
-  // with nothing they could not already see.
-  detail(state, identity, id).await
+  Ok(response)
 }
 pub async fn delete(
   state: &AppState,
@@ -297,16 +327,17 @@ pub async fn delete(
 ) -> Result<DeleteEnvironmentResponse, HttpError> {
   let (admin_id, email) = require_person(identity)?;
   let environment = authorize(state, identity, id, Level::Manage).await?;
-  let mut tx = state.db.pool().begin_with("BEGIN IMMEDIATE").await?;
-  let secrets: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM secrets WHERE environment_id=?")
+  let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
+  let secrets: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM secrets WHERE environment_id=$1")
     .bind(id)
     .fetch_one(&mut *tx)
     .await?;
-  let tokens: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM runner_tokens WHERE environment_id=?")
-    .bind(id)
-    .fetch_one(&mut *tx)
-    .await?;
-  let deleted = sqlx::query("DELETE FROM environments WHERE id=?")
+  let tokens: i64 =
+    sqlx::query_scalar("SELECT COUNT(*) FROM runner_tokens WHERE environment_id=$1")
+      .bind(id)
+      .fetch_one(&mut *tx)
+      .await?;
+  let deleted = sqlx::query("DELETE FROM environments WHERE id=$1")
     .bind(id)
     .execute(&mut *tx)
     .await?;
@@ -318,7 +349,7 @@ pub async fn delete(
     identity.audit_actor_type(),
     Some(admin_id),
     Some(email),
-    "environment.deleted",
+    crate::services::events::Action::EnvironmentDeleted,
     Some(&environment.project_id),
     Some(id),
     Some("environment"),

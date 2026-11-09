@@ -78,22 +78,17 @@ pub(super) async fn metadata_agent_token(
       body
     }
   };
-  let agent = send(
-    "POST",
-    "/api/v1/users".into(),
-    json!({"email":name,"role":"ai_agent"}),
-  )
-  .await;
+  let agent = send("POST", "/api/v1/agents".into(), json!({"name":name})).await;
   let id = agent["data"]["id"].as_str().unwrap();
   send(
     "PUT",
     "/api/v1/grants".into(),
-    json!({"principalType":"user","principalId":id,"scopeType":"project","scope":project,"level":"metadata"}),
+    json!({"principalType":"agent","principalId":id,"scopeType":"project","scope":project,"level":"metadata"}),
   )
   .await;
   let token = send(
     "POST",
-    format!("/api/v1/users/{id}/tokens"),
+    format!("/api/v1/agents/{id}/tokens"),
     json!({"name":"default","level":"metadata"}),
   )
   .await;
@@ -268,10 +263,11 @@ async fn import_preview_audits_metadata_and_fails_closed_when_audit_fails() {
     .await
     .unwrap();
   assert_eq!(secret_count, 0);
-  let layout_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM environment_env_layout")
-    .fetch_one(state.db.pool())
-    .await
-    .unwrap();
+  let layout_count: i64 =
+    sqlx::query_scalar("SELECT COUNT(*) FROM environments WHERE env_layout IS NOT NULL")
+      .fetch_one(state.db.pool())
+      .await
+      .unwrap();
   assert_eq!(layout_count, 0);
   sqlx::query("CREATE TRIGGER reject_preview_audit BEFORE INSERT ON audit_events WHEN NEW.action='secret.import_previewed' BEGIN SELECT RAISE(FAIL, 'audit unavailable'); END").execute(state.db.pool()).await.unwrap();
   let (status, body, _) = call(&router, "POST", &path, Some(&token), Some(request)).await;
@@ -362,18 +358,17 @@ async fn import_checks_confirmation_before_validation_and_decryption_for_all_hum
   );
   let (cookie, csrf) = browser_login(&router).await;
   // Broken fixture ciphertext would return 500 if import tried to decrypt it.
-  sqlx::query("UPDATE secrets SET ciphertext=X'00' WHERE environment_id=?")
-    .bind(&id)
-    .execute(state.db.pool())
-    .await
-    .unwrap();
+  sqlx::query(
+    "UPDATE secret_versions SET ciphertext=X'00' WHERE environment_id=? AND ciphertext IS NOT NULL",
+  )
+  .bind(&id)
+  .execute(state.db.pool())
+  .await
+  .unwrap();
   expire_confirmation(&state).await;
-  for role in ["root", "admin", "member"] {
-    sqlx::query("UPDATE admins SET role=? WHERE email='admin@dopbase.com'")
-      .bind(role)
-      .execute(state.db.pool())
-      .await
-      .unwrap();
+  // The check reads the session, not the account's role label, so one
+  // account covers every role. (The label column is gone in 0.2.0.)
+  {
     for key in ["APP_SECRETS", "INVALID KEY"] {
       let (status, body) = browser_call(
         &router,

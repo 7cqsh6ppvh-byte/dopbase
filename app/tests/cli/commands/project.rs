@@ -125,13 +125,16 @@ async fn agent_metadata_rejects_invalid_expired_and_revoked_tokens_without_fallb
       assert!(!String::from_utf8_lossy(&result.stderr).contains(credential));
     }
     if scenario != "invalid" {
-      sqlx::query(&format!(
-        "UPDATE personal_tokens SET {column}=NULL WHERE id=?"
-      ))
-      .bind(token_id)
-      .execute(fixture.state.db.pool())
-      .await
-      .unwrap();
+      // Personal tokens always expire, so an expired one gets a future
+      // expiry back rather than none.
+      let reset = (column == "expires_at")
+        .then(|| (chrono::Utc::now() + chrono::Duration::days(1)).to_rfc3339());
+      sqlx::query(&format!("UPDATE personal_tokens SET {column}=? WHERE id=?"))
+        .bind(reset)
+        .bind(token_id)
+        .execute(fixture.state.db.pool())
+        .await
+        .unwrap();
     }
   }
 }

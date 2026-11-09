@@ -7,8 +7,9 @@ use crate::{
   http::HttpError,
   models::AuthIdentity,
   services::{
+    access::Reach,
     audit_chain,
-    authx::{self, Access, Capability, Catalog},
+    authx::{Access, Capability},
   },
   state::AppState,
 };
@@ -62,17 +63,16 @@ async fn visibility<'a>(
   if !access.has(Capability::AuditRead) {
     return Ok(Visibility::Own { actor_id });
   }
+  // The reader's account by itself, not an audit token's limit, decides:
+  // audit tokens reach no project data but read what their account reads.
   let mut conn = state.db.pool().acquire().await?;
-  let data = authx::account_data_access(&mut conn, actor_id, access).await?;
-  let catalog = Catalog::load(&mut conn).await?;
-  let projects: Vec<&String> = catalog
-    .projects
-    .iter()
-    .filter(|id| data.sees_project(id, catalog.environments_of(id)))
-    .collect();
-  Ok(Visibility::Projects {
+  let reach = Reach::of_account(&mut conn, actor_id, access).await?;
+  Ok(Visibility::Scoped {
     actor_id,
-    projects: serde_json::to_string(&projects).map_err(|_| HttpError::internal())?,
+    projects: reach.visible_projects(),
+    // Inside a visible project, environments the reader can't reach, such
+    // as a protected one, stay hidden.
+    hidden: reach.hidden_environments(),
   })
 }
 
@@ -89,10 +89,12 @@ pub async fn list(
     &visibility,
     cursor.as_ref().map(|(a, b)| (a.as_str(), b.as_str())),
     limit + 1,
-    query.action.as_deref(),
-    query.project_id.as_deref(),
-    query.environment_id.as_deref(),
-    query.actor.as_deref(),
+    repository::Filters {
+      action: query.action.as_deref(),
+      project: query.project_id.as_deref(),
+      environment: query.environment_id.as_deref(),
+      actor: query.actor.as_deref(),
+    },
   )
   .await?;
   let next_cursor = if items.len() > limit as usize {

@@ -21,7 +21,8 @@ impl UserStatus {
   }
 }
 
-/// User account representation.
+/// A person's account. AI agents are `AgentResponse`, from
+/// `/api/v1/agents`.
 #[derive(Clone, Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UserResponse {
@@ -29,9 +30,9 @@ pub struct UserResponse {
   pub id: String,
   /// User email address.
   pub email: String,
-  /// The fixed role closest to the account's role: `root`, `admin`,
-  /// `member`, or `ai_agent`. Custom roles show as `member`, or `ai_agent`
-  /// when they sign in with tokens only. Prefer `roleId` and `roleName`.
+  /// The fixed role closest to the account's role: `root`, `admin`, or
+  /// `member`. Custom roles show as `member`. Prefer `roleId` and
+  /// `roleName`.
   pub role: AdminRole,
   /// The account's role. Empty for root, which has no role.
   pub role_id: Option<String>,
@@ -45,10 +46,6 @@ pub struct UserResponse {
   pub has_password: bool,
   /// The account has a single sign-on identity linked.
   pub sso_linked: bool,
-  /// The accountable person behind an AI agent account.
-  pub owner_id: Option<String>,
-  /// The owner's email, so an agent's owner shows without listing people.
-  pub owner_email: Option<String>,
   /// `active` or `disabled`.
   pub status: UserStatus,
   /// ISO 8601 time of the last password, single sign-on, or CLI browser
@@ -61,13 +58,13 @@ pub struct UserResponse {
   pub counts_toward_limit: bool,
 }
 
-/// Just enough of an account to name it.
+/// Just enough of a person to name them.
 #[derive(Clone, Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UserIdentity {
   /// Unique user identifier with `usr_` prefix.
   pub id: String,
-  /// User email address. For an AI agent, its name.
+  /// User email address.
   pub email: String,
 }
 
@@ -75,8 +72,7 @@ pub struct UserIdentity {
 #[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateUserRequest {
-  /// User email address. For an AI agent, its name: letters, digits, dots,
-  /// dashes, and underscores.
+  /// User email address.
   pub email: String,
   /// Account password (minimum 12 characters). Leave it out to create an
   /// account that signs in only through single sign-on, which must be on.
@@ -86,11 +82,13 @@ pub struct CreateUserRequest {
   /// precedence over `role`.
   #[serde(default)]
   pub role_id: Option<String>,
-  /// Account role (`admin`, `member`, or `ai_agent`). Defaults to `admin`.
-  /// An AI agent has no password, signs in with personal tokens only, and
-  /// the person who creates it becomes its owner.
+  /// Account role (`admin` or `member`). Defaults to `admin`. AI agents
+  /// are added with `POST /api/v1/agents`.
   #[serde(default)]
   pub role: Option<AdminRole>,
+  /// Refused with `OWNER_INVALID`: people have no owner.
+  #[serde(default)]
+  pub owner_id: Option<String>,
 }
 
 /// Request to update an existing user account.
@@ -106,7 +104,8 @@ pub struct UpdateUserRequest {
   /// A role id from `GET /api/v1/roles`. Takes precedence over `role`.
   #[serde(default)]
   pub role_id: Option<String>,
-  /// A new owner for an AI agent account: a person who signs in.
+  /// Refused with `OWNER_INVALID`: people have no owner. AI agents change owner with
+  /// `PATCH /api/v1/agents/{id}`.
   #[serde(default)]
   pub owner_id: Option<String>,
 }

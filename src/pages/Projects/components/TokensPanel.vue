@@ -29,8 +29,8 @@ import {
 import { formatDate } from "~/utils/format";
 import type { RunnerToken } from "~/services";
 import {
-  MAX_TOKEN_EXPIRY_DAYS,
-  MAX_TOKEN_EXPIRY_HOURS,
+  RUNNER_TOKEN_DEFAULT_EXPIRY,
+  RUNNER_TOKEN_MAX_DAYS,
   expiryDate,
   runnerTokenExpiryPresets,
   tokenExpiresIn,
@@ -74,7 +74,7 @@ const scope = computed(() => `${props.projectName} / ${props.environmentName}`);
 
 const showCreate = ref(false);
 const newName = ref("");
-const expiryChoice = ref("90d");
+const expiryChoice = ref(RUNNER_TOKEN_DEFAULT_EXPIRY);
 const customAmount = ref("");
 const customUnit = ref("d");
 const createError = ref<string | null>(null);
@@ -85,7 +85,7 @@ const revokeError = ref<string | null>(null);
 
 function openCreate(): void {
   newName.value = "";
-  expiryChoice.value = "90d";
+  expiryChoice.value = RUNNER_TOKEN_DEFAULT_EXPIRY;
   customAmount.value = "";
   customUnit.value = "d";
   createError.value = null;
@@ -99,7 +99,12 @@ const createSummary = computed(() => {
   let until: Date | null = null;
   try {
     until = expiryDate(
-      tokenExpiresIn(expiryChoice.value, customAmount.value, customUnit.value),
+      tokenExpiresIn(
+        expiryChoice.value,
+        customAmount.value,
+        customUnit.value,
+        RUNNER_TOKEN_MAX_DAYS,
+      ),
     );
   } catch {
     return `${name} can read every value in ${scope.value}.`;
@@ -132,6 +137,7 @@ async function submitCreate(): Promise<void> {
       expiryChoice.value,
       customAmount.value,
       customUnit.value,
+      RUNNER_TOKEN_MAX_DAYS,
     );
   } catch (error) {
     expiryError.value =
@@ -351,8 +357,8 @@ const expiresClass: Record<string, string> = {
             :min="1"
             :max="
               customUnit === 'h'
-                ? MAX_TOKEN_EXPIRY_HOURS
-                : MAX_TOKEN_EXPIRY_DAYS
+                ? RUNNER_TOKEN_MAX_DAYS * 24
+                : RUNNER_TOKEN_MAX_DAYS
             "
             :step="1"
             :error="expiryError"

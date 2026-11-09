@@ -6,9 +6,8 @@ import {
   useAgentsController,
 } from "./Agents.controller";
 import type { PersonalToken } from "~/services/personal-tokens.api";
-import * as accessApi from "~/services/access.api";
+import * as agentsApi from "~/services/agents.api";
 import * as rolesApi from "~/services/roles.api";
-import * as tokensApi from "~/services/personal-tokens.api";
 import * as usersApi from "~/services/users.api";
 import { ApiError } from "~/services/http.client";
 import { formatDate } from "~/utils/format";
@@ -16,6 +15,7 @@ import { mountController } from "~/tests/mount-controller";
 import {
   accessFixture,
   adminRole,
+  agentFixture,
   agentRole,
   grantFixture,
   lead,
@@ -26,7 +26,6 @@ import {
   settle,
   signInAs,
   tokenFixture,
-  userFixture,
 } from "~/tests/people";
 
 const { push } = vi.hoisted(() => ({ push: vi.fn() }));
@@ -36,28 +35,24 @@ vi.mock("vue-router", () => ({
 }));
 
 vi.mock("~/services/users.api");
-vi.mock("~/services/personal-tokens.api");
+vi.mock("~/services/agents.api");
 vi.mock("~/services/roles.api", async (original) => ({
   ...(await original<typeof rolesApi>()),
   fetchRoles: vi.fn(),
-}));
-vi.mock("~/services/access.api", async (original) => ({
-  ...(await original<typeof accessApi>()),
-  fetchUserAccess: vi.fn(),
 }));
 
 const NOW = new Date("2026-10-31T00:00:00Z");
 
 /** Owned by lead, so maya does not own it. */
-const deployBot = userFixture({
-  ...reviewBot,
+const deployBot = agentFixture({
   id: "usr_deploy",
-  email: "deploy-bot",
+  name: "deploy-bot",
   ownerId: "usr_lead",
+  ownerEmail: "lead@dopbase.com",
 });
 
-function tokensFor(lists: Record<string, tokensApi.PersonalToken[] | Error>) {
-  vi.mocked(tokensApi.listPersonalTokens).mockImplementation(async (userId) => {
+function tokensFor(lists: Record<string, PersonalToken[] | Error>) {
+  vi.mocked(agentsApi.listAgentTokens).mockImplementation(async (userId) => {
     const list = lists[userId ?? "me"] ?? [];
     if (list instanceof Error) throw list;
     return list;
@@ -85,12 +80,8 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(NOW);
   signInAs(["users.view", "agents.view", "agents.view_all", "agents.manage"]);
-  vi.mocked(usersApi.fetchUsers).mockResolvedValue([
-    maya,
-    lead,
-    reviewBot,
-    deployBot,
-  ]);
+  vi.mocked(usersApi.fetchUsers).mockResolvedValue([maya, lead]);
+  vi.mocked(agentsApi.fetchAgents).mockResolvedValue([reviewBot, deployBot]);
   vi.mocked(rolesApi.fetchRoles).mockResolvedValue([memberRole, agentRole]);
   tokensFor({ usr_bot: [tokenFixture()], usr_deploy: [] });
 });
@@ -134,7 +125,7 @@ describe("liveToken", () => {
 });
 
 describe("useAgentsController", () => {
-  it("lists only AI agents and keeps people apart as possible owners", async () => {
+  it("lists the AI agents and the people who could own them", async () => {
     const controller = await mountAgents();
 
     expect(controller.agents.value?.map((agent) => agent.id)).toEqual([
@@ -145,18 +136,18 @@ describe("useAgentsController", () => {
       "usr_maya",
       "usr_lead",
     ]);
-    expect(tokensApi.listPersonalTokens).toHaveBeenCalledWith(
+    expect(agentsApi.listAgentTokens).toHaveBeenCalledWith(
       "usr_bot",
       expect.any(AbortSignal),
     );
-    expect(tokensApi.listPersonalTokens).toHaveBeenCalledWith(
+    expect(agentsApi.listAgentTokens).toHaveBeenCalledWith(
       "usr_deploy",
       expect.any(AbortSignal),
     );
   });
 
-  it("says it could not load the agents when the users list fails", async () => {
-    vi.mocked(usersApi.fetchUsers).mockRejectedValue(
+  it("says it could not load the agents when their list fails", async () => {
+    vi.mocked(agentsApi.fetchAgents).mockRejectedValue(
       new ApiError(500, { INTERNAL: "The server broke." }),
     );
     const controller = await mountAgents();
@@ -166,20 +157,20 @@ describe("useAgentsController", () => {
     expect(controller.rows.value).toEqual([]);
   });
 
-  it("names the owner by email, or says No owner or Unknown", async () => {
-    const orphan = userFixture({
-      ...reviewBot,
+  it("names the owner by email from the people list, or says No owner or Unknown", async () => {
+    const unnamed = agentFixture({ ownerEmail: null });
+    const orphan = agentFixture({
       id: "usr_orphan",
-      ownerId: null,
+      ownerId: "",
+      ownerEmail: null,
     });
-    const stray = userFixture({
-      ...reviewBot,
+    const stray = agentFixture({
       id: "usr_stray",
       ownerId: "usr_gone",
+      ownerEmail: null,
     });
-    vi.mocked(usersApi.fetchUsers).mockResolvedValue([
-      maya,
-      reviewBot,
+    vi.mocked(agentsApi.fetchAgents).mockResolvedValue([
+      unnamed,
       orphan,
       stray,
     ]);
@@ -313,11 +304,10 @@ describe("useAgentsController", () => {
 
   it("names the owner from the agent, without listing people", async () => {
     signInAs(["agents.view_all"], { adminId: "usr_reader", role: "member" });
-    vi.mocked(usersApi.fetchUsers).mockResolvedValue([
-      { ...deployBot, ownerEmail: "lead@dopbase.com" },
-    ]);
+    vi.mocked(agentsApi.fetchAgents).mockResolvedValue([deployBot]);
     const controller = await mountAgents();
 
+    expect(usersApi.fetchUsers).not.toHaveBeenCalled();
     expect(rowOf(controller, "usr_deploy").owner).toBe("lead@dopbase.com");
   });
 
@@ -331,14 +321,8 @@ describe("useAgentsController", () => {
   });
 
   it("offers each owner once, sorted, as a filter", async () => {
-    const twin = userFixture({
-      ...reviewBot,
-      id: "usr_twin",
-      email: "twin-bot",
-    });
-    vi.mocked(usersApi.fetchUsers).mockResolvedValue([
-      maya,
-      lead,
+    const twin = agentFixture({ id: "usr_twin", name: "twin-bot" });
+    vi.mocked(agentsApi.fetchAgents).mockResolvedValue([
       reviewBot,
       deployBot,
       twin,
@@ -451,7 +435,7 @@ describe("useAgentsController", () => {
 
   it("loads the agent's grants when opening New token", async () => {
     const grants = [grantFixture({ principalId: "usr_bot", level: "read" })];
-    vi.mocked(accessApi.fetchUserAccess).mockResolvedValue(
+    vi.mocked(agentsApi.fetchAgentAccess).mockResolvedValue(
       accessFixture({ userId: "usr_bot", grants }),
     );
     const controller = await mountAgents();
@@ -459,7 +443,7 @@ describe("useAgentsController", () => {
 
     await controller.openToken(row);
 
-    expect(accessApi.fetchUserAccess).toHaveBeenCalledWith(
+    expect(agentsApi.fetchAgentAccess).toHaveBeenCalledWith(
       "usr_bot",
       expect.any(AbortSignal),
     );
@@ -468,7 +452,7 @@ describe("useAgentsController", () => {
   });
 
   it("still opens New token with no grants when they fail to load", async () => {
-    vi.mocked(accessApi.fetchUserAccess)
+    vi.mocked(agentsApi.fetchAgentAccess)
       .mockResolvedValueOnce(accessFixture())
       .mockRejectedValueOnce(new Error("down"));
     const controller = await mountAgents();
@@ -487,7 +471,7 @@ describe("useAgentsController", () => {
       token: tokenFixture({ id: "pat_2" }),
       plaintextToken: "dop_pat_x",
     };
-    const listed = vi.mocked(tokensApi.listPersonalTokens).mock.calls.length;
+    const listed = vi.mocked(agentsApi.listAgentTokens).mock.calls.length;
 
     controller.tokenCreated(created);
     await settle();
@@ -495,7 +479,7 @@ describe("useAgentsController", () => {
     expect(controller.tokenFor.value).toBeNull();
     expect(controller.createdToken.value).toEqual(created);
     expect(
-      vi.mocked(tokensApi.listPersonalTokens).mock.calls.length,
+      vi.mocked(agentsApi.listAgentTokens).mock.calls.length,
     ).toBeGreaterThan(listed);
   });
 
@@ -506,23 +490,20 @@ describe("useAgentsController", () => {
     });
     const controller = await mountAgents();
     controller.askRevoke(rowOf(controller, "usr_bot"));
-    const listed = vi.mocked(tokensApi.listPersonalTokens).mock.calls.length;
+    const listed = vi.mocked(agentsApi.listAgentTokens).mock.calls.length;
 
     await controller.confirmRevoke();
 
-    expect(tokensApi.revokePersonalToken).toHaveBeenCalledWith(
-      "usr_bot",
-      "pat_1",
-    );
+    expect(agentsApi.revokeAgentToken).toHaveBeenCalledWith("usr_bot", "pat_1");
     expect(controller.revoking.value).toBeNull();
     expect(controller.revokeError.value).toBeNull();
     expect(
-      vi.mocked(tokensApi.listPersonalTokens).mock.calls.length,
+      vi.mocked(agentsApi.listAgentTokens).mock.calls.length,
     ).toBeGreaterThan(listed);
   });
 
   it("keeps the confirmation open with the server's reason when revoking fails", async () => {
-    vi.mocked(tokensApi.revokePersonalToken).mockRejectedValue(
+    vi.mocked(agentsApi.revokeAgentToken).mockRejectedValue(
       new ApiError(404, { TOKEN_NOT_FOUND: "That token no longer exists." }),
     );
     const controller = await mountAgents();
@@ -533,7 +514,7 @@ describe("useAgentsController", () => {
     expect(controller.revoking.value?.agent.id).toBe("usr_bot");
     expect(controller.revokeError.value).toBe("That token no longer exists.");
     expect(controller.revokeBusy.value).toBe(false);
-    expect(usersApi.fetchUsers).toHaveBeenCalledTimes(1);
+    expect(agentsApi.fetchAgents).toHaveBeenCalledTimes(1);
   });
 
   it("does nothing when the agent has no live token to revoke", async () => {
@@ -542,12 +523,12 @@ describe("useAgentsController", () => {
 
     await controller.confirmRevoke();
 
-    expect(tokensApi.revokePersonalToken).not.toHaveBeenCalled();
+    expect(agentsApi.revokeAgentToken).not.toHaveBeenCalled();
   });
 
   it("ignores cancel while the revoke is still in flight", async () => {
     let finish!: () => void;
-    vi.mocked(tokensApi.revokePersonalToken).mockReturnValue(
+    vi.mocked(agentsApi.revokeAgentToken).mockReturnValue(
       new Promise((resolve) => {
         finish = () => resolve(tokenFixture({ revokedAt: NOW.toISOString() }));
       }),
@@ -581,7 +562,7 @@ describe("useAgentsController", () => {
     await controller.transferred();
 
     expect(controller.transferring.value).toBeNull();
-    expect(usersApi.fetchUsers).toHaveBeenCalledTimes(2);
+    expect(agentsApi.fetchAgents).toHaveBeenCalledTimes(2);
   });
 
   it("reloads the list after deleting an agent from its row menu", async () => {
@@ -590,8 +571,8 @@ describe("useAgentsController", () => {
 
     await controller.actions.confirm();
 
-    expect(usersApi.deleteUser).toHaveBeenCalledWith("usr_deploy");
-    expect(usersApi.fetchUsers).toHaveBeenCalledTimes(2);
+    expect(agentsApi.deleteAgent).toHaveBeenCalledWith("usr_deploy");
+    expect(agentsApi.fetchAgents).toHaveBeenCalledTimes(2);
   });
 });
 

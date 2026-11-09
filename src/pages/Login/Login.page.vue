@@ -34,6 +34,9 @@ const notice = computed(() => {
   if (route.query.notice === "backup-restored") {
     return "Backup restored. Sign in with an account from the backup.";
   }
+  if (route.query.notice === "backup-upgraded") {
+    return "Your Dopbase 0.1.x backup was upgraded and restored. Sign in with an account from the backup.";
+  }
   if (route.query.notice === "cli-approve") {
     return "Sign in to approve the request from your terminal. You'll go straight back to it.";
   }

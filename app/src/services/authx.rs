@@ -356,7 +356,7 @@ pub async fn role_access(
   role_id: &str,
 ) -> Result<Option<Access>, sqlx::Error> {
   let row: Option<(String, String, String)> =
-    sqlx::query_as("SELECT name, max_level, sign_in FROM roles WHERE id = ?")
+    sqlx::query_as("SELECT name, max_level, sign_in FROM roles WHERE id = $1")
       .bind(role_id)
       .fetch_optional(&mut *conn)
       .await?;
@@ -364,7 +364,7 @@ pub async fn role_access(
     return Ok(None);
   };
   let capabilities: Vec<String> =
-    sqlx::query_scalar("SELECT capability FROM role_capabilities WHERE role_id = ?")
+    sqlx::query_scalar("SELECT capability FROM role_capabilities WHERE role_id = $1")
       .bind(role_id)
       .fetch_all(&mut *conn)
       .await?;
@@ -414,7 +414,7 @@ async fn access_of(
   active_only: bool,
 ) -> Result<Option<Access>, sqlx::Error> {
   let row: Option<(i64, Option<String>)> = sqlx::query_as(
-    "SELECT is_root, role_id FROM admins WHERE id = ? AND (status = 'active' OR ? = 0)",
+    "SELECT is_root, role_id FROM accounts WHERE id = $1 AND (status = 'active' OR NOT $2)",
   )
   .bind(admin_id)
   .bind(active_only)
@@ -441,15 +441,28 @@ pub enum Scope {
 }
 
 impl Scope {
-  pub fn from_row(
-    scope_type: &str,
-    scope_id: String,
+  /// Reads the `scope`, `project_id` and `environment_id` columns that
+  /// grants and personal tokens store. `None` for a shape the schema's
+  /// CHECKs refuse.
+  pub fn from_columns(
+    scope: &str,
+    project_id: Option<String>,
+    environment_id: Option<String>,
   ) -> Option<Self> {
-    match scope_type {
-      "all" => Some(Self::All),
-      "project" => Some(Self::Project(scope_id)),
-      "environment" => Some(Self::Environment(scope_id)),
+    match (scope, project_id, environment_id) {
+      ("all", None, None) => Some(Self::All),
+      ("project", Some(project_id), None) => Some(Self::Project(project_id)),
+      ("environment", Some(_), Some(environment_id)) => Some(Self::Environment(environment_id)),
       _ => None,
+    }
+  }
+
+  /// The stored `scope` value.
+  pub fn kind(&self) -> &'static str {
+    match self {
+      Self::All => "all",
+      Self::Project(_) => "project",
+      Self::Environment(_) => "environment",
     }
   }
 }
@@ -550,8 +563,8 @@ pub async fn grants_for(
   conn: &mut SqliteConnection,
   admin_id: &str,
 ) -> Result<Vec<Grant>, sqlx::Error> {
-  let rows: Vec<(String, String, String)> = sqlx::query_as(
-    "SELECT scope_type, scope_id, level FROM grants WHERE (principal_type = 'user' AND principal_id = ?1) OR (principal_type = 'group' AND principal_id IN (SELECT group_id FROM group_members WHERE user_id = ?1))",
+  let rows: Vec<(String, Option<String>, Option<String>, String)> = sqlx::query_as(
+    "SELECT scope, project_id, environment_id, level FROM grants WHERE account_id = $1 OR group_id IN (SELECT group_id FROM group_members WHERE account_id = $1)",
   )
   .bind(admin_id)
   .fetch_all(&mut *conn)
@@ -559,38 +572,14 @@ pub async fn grants_for(
   Ok(
     rows
       .into_iter()
-      .filter_map(|(scope_type, scope_id, level)| {
+      .filter_map(|(scope, project_id, environment_id, level)| {
         Some(Grant::new(
-          Scope::from_row(&scope_type, scope_id)?,
+          Scope::from_columns(&scope, project_id, environment_id)?,
           Level::parse(&level)?,
         ))
       })
       .collect(),
   )
-}
-
-/// The level an account has on one environment, or `None` when the
-/// environment does not exist.
-pub async fn level_on_environment(
-  conn: &mut SqliteConnection,
-  admin_id: &str,
-  access: &Access,
-  environment_id: &str,
-) -> Result<Option<Level>, sqlx::Error> {
-  let row: Option<(String, i64)> =
-    sqlx::query_as("SELECT project_id, protected FROM environments WHERE id = ?")
-      .bind(environment_id)
-      .fetch_optional(&mut *conn)
-      .await?;
-  let Some((project_id, protected)) = row else {
-    return Ok(None);
-  };
-  let data = account_data_access(conn, admin_id, access).await?;
-  Ok(Some(data.environment(EnvironmentTarget {
-    project_id: &project_id,
-    environment_id,
-    protected: protected == 1,
-  })))
 }
 
 /// Everything one principal can reach in projects and environments, loaded
@@ -757,6 +746,28 @@ impl Catalog {
     })
   }
 
+  /// One project and its environments, for a decision about that project
+  /// alone. Anything outside it reads as missing, so a question about
+  /// another project is refused rather than answered wrongly.
+  pub async fn load_project(
+    conn: &mut SqliteConnection,
+    project_id: &str,
+  ) -> Result<Self, sqlx::Error> {
+    let projects = sqlx::query_scalar("SELECT id FROM projects WHERE id = $1")
+      .bind(project_id)
+      .fetch_all(&mut *conn)
+      .await?;
+    let environments =
+      sqlx::query_as("SELECT project_id, id, protected FROM environments WHERE project_id = $1")
+        .bind(project_id)
+        .fetch_all(&mut *conn)
+        .await?;
+    Ok(Self {
+      projects,
+      environments,
+    })
+  }
+
   pub fn environments(&self) -> Vec<EnvironmentTarget<'_>> {
     self
       .environments
@@ -769,6 +780,24 @@ impl Catalog {
         },
       )
       .collect()
+  }
+
+  /// One environment as a decision target, without building the list.
+  pub fn find_environment(
+    &self,
+    environment_id: &str,
+  ) -> Option<EnvironmentTarget<'_>> {
+    self
+      .environments
+      .iter()
+      .find(|(_, id, _)| id == environment_id)
+      .map(
+        |(project_id, environment_id, protected)| EnvironmentTarget {
+          project_id,
+          environment_id,
+          protected: *protected,
+        },
+      )
   }
 
   pub fn environments_of<'a>(

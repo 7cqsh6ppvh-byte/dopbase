@@ -3,7 +3,7 @@ use super::grants_access::{As, Person, grant, instance, person, send};
 use super::*;
 
 /// Creates an AI agent as `by` and returns its id.
-async fn agent(
+pub(crate) async fn agent(
   router: &Router,
   by: &Person,
   name: &str,
@@ -11,29 +11,38 @@ async fn agent(
   let (status, body) = send(
     router,
     "POST",
-    "/api/v1/users",
+    "/api/v1/agents",
     by.browser(),
-    Some(json!({"email":name,"role":"ai_agent"})),
+    Some(json!({"name":name})),
   )
   .await;
   assert_eq!(status, 201, "{body}");
   assert_eq!(body["data"]["ownerId"], by.id);
+  assert!(
+    body["data"]["id"].as_str().unwrap().starts_with("agt_"),
+    "{body}"
+  );
   body["data"]["id"].as_str().unwrap().to_owned()
 }
 
-/// The emails of the accounts `who` may list.
+/// The people (by email) and then the AI agents (by name) `who` may list.
 async fn listed(
   router: &Router,
   who: &Person,
 ) -> Vec<String> {
-  let (status, body) = send(router, "GET", "/api/v1/users", who.browser(), None).await;
-  assert_eq!(status, 200, "{body}");
-  body["data"]
-    .as_array()
-    .unwrap()
-    .iter()
-    .map(|user| user["email"].as_str().unwrap().to_owned())
-    .collect()
+  let mut seen = Vec::new();
+  for (path, field) in [("/api/v1/users", "email"), ("/api/v1/agents", "name")] {
+    let (status, body) = send(router, "GET", path, who.browser(), None).await;
+    assert_eq!(status, 200, "{path}: {body}");
+    seen.extend(
+      body["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|account| account[field].as_str().unwrap().to_owned()),
+    );
+  }
+  seen
 }
 
 async fn custom_role(
@@ -94,7 +103,7 @@ async fn a_member_gives_their_own_agent_no_more_than_they_reach() {
   let (_, user) = send(
     &router,
     "GET",
-    &format!("/api/v1/users/{bot}"),
+    &format!("/api/v1/agents/{bot}"),
     maya.browser(),
     None,
   )
@@ -107,7 +116,7 @@ async fn a_member_gives_their_own_agent_no_more_than_they_reach() {
     let (status, body) = grant(
       &router,
       &maya,
-      ("user", &bot),
+      ("agent", &bot),
       ("project", Some("payments")),
       level,
     )
@@ -118,7 +127,7 @@ async fn a_member_gives_their_own_agent_no_more_than_they_reach() {
     let (status, body) = grant(
       &router,
       &maya,
-      ("user", &bot),
+      ("agent", &bot),
       ("project", Some("payments")),
       level,
     )
@@ -130,7 +139,7 @@ async fn a_member_gives_their_own_agent_no_more_than_they_reach() {
     let (status, body) = grant(
       &router,
       &maya,
-      ("user", &bot),
+      ("agent", &bot),
       ("project", Some(project)),
       "read",
     )
@@ -138,7 +147,7 @@ async fn a_member_gives_their_own_agent_no_more_than_they_reach() {
     assert_eq!(status, 404, "{project}: {body}");
   }
   // Nor does all projects.
-  let (status, _) = grant(&router, &maya, ("user", &bot), ("all", None), "read").await;
+  let (status, _) = grant(&router, &maya, ("agent", &bot), ("all", None), "read").await;
   assert_eq!(status, 403);
 
   // Once prod is protected her project Write stops there, so she can't
@@ -156,7 +165,7 @@ async fn a_member_gives_their_own_agent_no_more_than_they_reach() {
   let (status, _) = grant(
     &router,
     &maya,
-    ("user", &bot),
+    ("agent", &bot),
     ("environment", Some(prod)),
     "read",
   )
@@ -165,7 +174,7 @@ async fn a_member_gives_their_own_agent_no_more_than_they_reach() {
   let (status, body) = grant(
     &router,
     &maya,
-    ("user", &bot),
+    ("agent", &bot),
     ("environment", Some(&env["payments/dev"])),
     "read",
   )
@@ -177,7 +186,7 @@ async fn a_member_gives_their_own_agent_no_more_than_they_reach() {
   let (status, access) = send(
     &router,
     "GET",
-    &format!("/api/v1/users/{bot}/access"),
+    &format!("/api/v1/agents/{bot}/access"),
     maya.browser(),
     None,
   )
@@ -192,7 +201,7 @@ async fn a_member_gives_their_own_agent_no_more_than_they_reach() {
   let (status, body) = send(
     &router,
     "POST",
-    &format!("/api/v1/users/{bot}/tokens"),
+    &format!("/api/v1/agents/{bot}/tokens"),
     maya.browser(),
     Some(json!({"name":"ci","level":"read"})),
   )
@@ -243,7 +252,7 @@ async fn a_member_gives_their_own_agent_no_more_than_they_reach() {
   let (status, capped) = send(
     &router,
     "GET",
-    &format!("/api/v1/users/{bot}/access"),
+    &format!("/api/v1/agents/{bot}/access"),
     maya.browser(),
     None,
   )
@@ -255,13 +264,13 @@ async fn a_member_gives_their_own_agent_no_more_than_they_reach() {
 
   // She renames, disables and enables it, revokes its token and takes its
   // access away, but can't hand it to someone else.
-  let item = format!("/api/v1/users/{bot}");
+  let item = format!("/api/v1/agents/{bot}");
   let (status, body) = send(
     &router,
     "PATCH",
     &item,
     maya.browser(),
-    Some(json!({"email":"deploy-bot"})),
+    Some(json!({"name":"deploy-bot"})),
   )
   .await;
   assert_eq!(status, 200, "{body}");
@@ -336,25 +345,21 @@ async fn an_owner_reaches_only_their_own_agents_and_never_people() {
   .await;
   let sam = person(&router, &root, "sam@dopbase.com", "admin").await;
   let theirs = agent(&router, &sam, "sam-bot").await;
-  let item = format!("/api/v1/users/{theirs}");
+  let item = format!("/api/v1/agents/{theirs}");
 
   // Someone else's agent, and every person, doesn't exist for her.
-  for id in [theirs.as_str(), sam.id.as_str()] {
-    let (status, _) = send(
-      &router,
-      "GET",
-      &format!("/api/v1/users/{id}"),
-      maya.browser(),
-      None,
-    )
-    .await;
-    assert_eq!(status, 404, "{id}");
+  for path in [
+    format!("/api/v1/agents/{theirs}"),
+    format!("/api/v1/users/{}", sam.id),
+  ] {
+    let (status, _) = send(&router, "GET", &path, maya.browser(), None).await;
+    assert_eq!(status, 404, "{path}");
   }
   // She can't change it, read or make its tokens, or give it access, even
   // on payments where she has Write: only a project manager grants to
   // agents she doesn't own.
   for (method, path, body) in [
-    ("PATCH", item.clone(), Some(json!({"email":"mine-now"}))),
+    ("PATCH", item.clone(), Some(json!({"name":"mine-now"}))),
     ("POST", format!("{item}/disable"), None),
     ("DELETE", item.clone(), None),
     ("GET", format!("{item}/tokens"), None),
@@ -371,7 +376,7 @@ async fn an_owner_reaches_only_their_own_agents_and_never_people() {
   let (status, _) = grant(
     &router,
     &maya,
-    ("user", &theirs),
+    ("agent", &theirs),
     ("project", Some("payments")),
     "read",
   )
@@ -391,9 +396,9 @@ async fn an_owner_reaches_only_their_own_agents_and_never_people() {
   let (status, _) = send(
     &router,
     "POST",
-    "/api/v1/users",
+    "/api/v1/agents",
     maya.cli(),
-    Some(json!({"email":"cli-bot","role":"ai_agent"})),
+    Some(json!({"name":"cli-bot"})),
   )
   .await;
   assert_eq!(status, 403);
@@ -406,7 +411,7 @@ async fn seeing_every_agent_and_managing_them_are_separate_capabilities() {
   let (root, _) = instance(&state, &router).await;
   let maya = person(&router, &root, "maya@dopbase.com", "member").await;
   let bot = agent(&router, &maya, "maya-bot").await;
-  let item = format!("/api/v1/users/{bot}");
+  let item = format!("/api/v1/agents/{bot}");
 
   // agents.view_all sees every agent and its owner, but no people, and
   // changes nothing.
@@ -426,7 +431,7 @@ async fn seeing_every_agent_and_managing_them_are_separate_capabilities() {
     assert_eq!(status, 200, "{path}: {body}");
   }
   for (method, path, body) in [
-    ("PATCH", item.clone(), Some(json!({"email":"lead-bot"}))),
+    ("PATCH", item.clone(), Some(json!({"name":"lead-bot"}))),
     ("POST", format!("{item}/disable"), None),
     (
       "POST",
@@ -462,16 +467,16 @@ async fn seeing_every_agent_and_managing_them_are_separate_capabilities() {
     "PATCH",
     &item,
     people.browser(),
-    Some(json!({"email":"people-bot"})),
+    Some(json!({"name":"people-bot"})),
   )
   .await;
   assert_eq!(status, 403, "{body}");
   let (status, body) = send(
     &router,
     "POST",
-    "/api/v1/users",
+    "/api/v1/agents",
     people.browser(),
-    Some(json!({"email":"people-bot","role":"ai_agent"})),
+    Some(json!({"name":"people-bot"})),
   )
   .await;
   assert_eq!(status, 403, "{body}");
@@ -484,7 +489,7 @@ async fn seeing_every_agent_and_managing_them_are_separate_capabilities() {
     "PATCH",
     &item,
     sam.browser(),
-    Some(json!({"email":"renamed-bot"})),
+    Some(json!({"name":"renamed-bot"})),
   )
   .await;
   assert_eq!(status, 200, "{body}");
@@ -594,7 +599,7 @@ async fn only_agents_manage_gives_someone_elses_agent_access() {
   let (status, body) = grant(
     &router,
     &people,
-    ("user", &bot),
+    ("agent", &bot),
     ("project", Some("payments")),
     "read",
   )
@@ -607,7 +612,7 @@ async fn only_agents_manage_gives_someone_elses_agent_access() {
   let (status, body) = grant(
     &router,
     &lead,
-    ("user", &bot),
+    ("agent", &bot),
     ("project", Some("payments")),
     "read",
   )
@@ -660,12 +665,29 @@ async fn agents_manage_hands_agents_over_but_creates_none() {
   let (status, body) = send(
     &router,
     "POST",
-    "/api/v1/users",
+    "/api/v1/agents",
     lead.browser(),
-    Some(json!({"email":"lead-bot","role":"ai_agent"})),
+    Some(json!({"name":"lead-bot"})),
   )
   .await;
   assert_eq!(status, 403, "{body}");
+  // Naming another owner on create is refused out loud, not dropped, and
+  // nothing is created.
+  let (status, body) = send(
+    &router,
+    "POST",
+    "/api/v1/agents",
+    maya.browser(),
+    Some(json!({"name":"gift-bot","ownerId":other.id})),
+  )
+  .await;
+  assert_eq!(status, 400, "{body}");
+  assert!(body["error"]["OWNER_NOT_SETTABLE"].is_string(), "{body}");
+  assert!(
+    !listed(&router, &root)
+      .await
+      .contains(&"gift-bot".to_owned())
+  );
 
   // The lead sees the people who could own an agent, so the console can
   // offer them, but not the ones who couldn't.
@@ -681,7 +703,7 @@ async fn agents_manage_hands_agents_over_but_creates_none() {
   let (status, body) = send(
     &router,
     "POST",
-    &format!("/api/v1/users/{bot}/tokens"),
+    &format!("/api/v1/agents/{bot}/tokens"),
     maya.browser(),
     Some(json!({"name":"ci","level":"read"})),
   )
@@ -693,7 +715,7 @@ async fn agents_manage_hands_agents_over_but_creates_none() {
   let (status, body) = send(
     &router,
     "PATCH",
-    &format!("/api/v1/users/{bot}"),
+    &format!("/api/v1/agents/{bot}"),
     lead.browser(),
     Some(json!({"ownerId":maya.id})),
   )
@@ -705,7 +727,7 @@ async fn agents_manage_hands_agents_over_but_creates_none() {
   let (status, body) = send(
     &router,
     "PATCH",
-    &format!("/api/v1/users/{bot}"),
+    &format!("/api/v1/agents/{bot}"),
     lead.browser(),
     Some(json!({"ownerId":other.id})),
   )
@@ -718,7 +740,7 @@ async fn agents_manage_hands_agents_over_but_creates_none() {
   let (status, body) = send(
     &router,
     "GET",
-    &format!("/api/v1/users/{bot}/tokens"),
+    &format!("/api/v1/agents/{bot}/tokens"),
     other.browser(),
     None,
   )
@@ -743,7 +765,7 @@ async fn an_owner_doesnt_undo_a_disable_by_agents_manage() {
   let maya = person(&router, &root, "maya@dopbase.com", "member").await;
   let sam = person(&router, &root, "sam@dopbase.com", "admin").await;
   let bot = agent(&router, &maya, "maya-bot").await;
-  let item = format!("/api/v1/users/{bot}");
+  let item = format!("/api/v1/agents/{bot}");
   // Sam turns it off, and it stays off until agents.manage turns it on.
   // Her own disable she undoes herself.
   for (who, action, expected) in [
@@ -774,15 +796,24 @@ async fn an_agent_owner_cant_probe_other_accounts() {
   let sam = person(&router, &root, "sam@dopbase.com", "admin").await;
   agent(&router, &maya, "maya-bot").await;
 
-  // Root, a person and a missing id answer alike, whatever she asks.
-  for id in [root.id.as_str(), sam.id.as_str(), "usr_missing"] {
-    let item = format!("/api/v1/users/{id}");
+  // Root, a person and a missing id answer alike, whatever she asks and
+  // whichever endpoint she asks it on.
+  for item in [root.id.as_str(), sam.id.as_str(), "usr_missing"]
+    .into_iter()
+    .flat_map(|id| {
+      [
+        format!("/api/v1/users/{id}"),
+        format!("/api/v1/agents/{id}"),
+      ]
+    })
+  {
+    let rename = if item.starts_with("/api/v1/agents") {
+      json!({"name":"x-bot"})
+    } else {
+      json!({"email":"x@dopbase.com"})
+    };
     for (method, path, body) in [
-      (
-        "PATCH",
-        item.clone(),
-        Some(json!({"email":"x@dopbase.com"})),
-      ),
+      ("PATCH", item.clone(), Some(rename)),
       ("POST", format!("{item}/disable"), None),
       ("POST", format!("{item}/enable"), None),
       ("DELETE", item.clone(), None),
@@ -795,5 +826,237 @@ async fn an_agent_owner_cant_probe_other_accounts() {
       );
     }
   }
+
+  // Access and tokens answer an id of the other kind as they answer a
+  // missing one, so they don't tell her which ids are AI agents either.
+  let roots_bot = agent(&router, &root, "root-bot").await;
+  for (other_kind, missing) in [
+    (
+      format!("/api/v1/users/{roots_bot}"),
+      "/api/v1/users/usr_missing",
+    ),
+    (
+      format!("/api/v1/agents/{}", sam.id),
+      "/api/v1/agents/agt_missing",
+    ),
+  ] {
+    for tail in ["access", "tokens"] {
+      let path = format!("{other_kind}/{tail}");
+      let (status, response) = send(&router, "GET", &path, maya.browser(), None).await;
+      let (missing_status, missing_response) = send(
+        &router,
+        "GET",
+        &format!("{missing}/{tail}"),
+        maya.browser(),
+        None,
+      )
+      .await;
+      assert_eq!(status, missing_status, "{path}: {response}");
+      assert_eq!(response["error"], missing_response["error"], "{path}");
+    }
+  }
+  state.db.close().await;
+}
+
+#[tokio::test]
+async fn an_agent_id_that_doesnt_exist_is_missing_to_whoever_manages_agents() {
+  let (_dir, state, router) = test_app().await;
+  let (root, _) = instance(&state, &router).await;
+  let maya = person(&router, &root, "maya@dopbase.com", "member").await;
+  let bot = agent(&router, &maya, "maya-bot").await;
+
+  // Someone who sees and manages every agent, but no people, hears that a
+  // mistyped agent id doesn't exist, on every agent endpoint.
+  let lead_role = custom_role(
+    &router,
+    &root,
+    "Agent admin",
+    &["agents.view", "agents.view_all", "agents.manage"],
+  )
+  .await;
+  let lead = with_role(&router, &root, "lead@dopbase.com", &lead_role).await;
+  for (method, path, body) in [
+    ("GET", "/api/v1/agents/agt_typo", None),
+    ("GET", "/api/v1/agents/agt_typo/access", None),
+    ("GET", "/api/v1/agents/agt_typo/tokens", None),
+    (
+      "POST",
+      "/api/v1/agents/agt_typo/tokens",
+      Some(json!({"name":"x","level":"read"})),
+    ),
+    ("POST", "/api/v1/agents/agt_typo/tokens/pat_x/revoke", None),
+  ] {
+    let (status, response) = send(&router, method, path, lead.browser(), body).await;
+    assert_eq!(status, 404, "{method} {path}: {response}");
+    assert!(
+      response["error"]["AGENT_NOT_FOUND"].is_string(),
+      "{method} {path}: {response}"
+    );
+  }
+
+  // Someone who sees only people gets the same answer for an agent that
+  // exists as for one that doesn't, so agent ids can't be probed.
+  let people_role = custom_role(&router, &root, "People viewer", &["users.view"]).await;
+  let viewer = with_role(&router, &root, "viewer@dopbase.com", &people_role).await;
+  for tail in ["access", "tokens"] {
+    let real = format!("/api/v1/agents/{bot}/{tail}");
+    let missing = format!("/api/v1/agents/agt_missing/{tail}");
+    let (status, response) = send(&router, "GET", &real, viewer.browser(), None).await;
+    let (missing_status, missing_response) =
+      send(&router, "GET", &missing, viewer.browser(), None).await;
+    assert_eq!(status, missing_status, "{real}: {response}");
+    assert_eq!(response["error"], missing_response["error"], "{real}");
+  }
+  state.db.close().await;
+}
+
+#[tokio::test]
+async fn people_and_agents_stay_on_their_own_endpoints() {
+  let (_dir, state, router) = test_app().await;
+  let (root, _) = instance(&state, &router).await;
+  let maya = person(&router, &root, "maya@dopbase.com", "member").await;
+  let bot = agent(&router, &maya, "maya-bot").await;
+
+  // Each list holds one kind only, even for root who sees everyone.
+  let (_, people) = send(&router, "GET", "/api/v1/users", root.browser(), None).await;
+  let people: Vec<&str> = people["data"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .map(|user| user["id"].as_str().unwrap())
+    .collect();
+  assert!(people.contains(&maya.id.as_str()), "{people:?}");
+  assert!(!people.contains(&bot.as_str()), "{people:?}");
+  let (_, agents) = send(&router, "GET", "/api/v1/agents", root.browser(), None).await;
+  let agents: Vec<&str> = agents["data"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .map(|agent| agent["id"].as_str().unwrap())
+    .collect();
+  assert_eq!(agents, [bot.as_str()]);
+
+  // An agent's id on a people endpoint, or a person's on an agent
+  // endpoint, is not found, even for root.
+  for (path, code) in [
+    (format!("/api/v1/users/{bot}"), "USER_NOT_FOUND"),
+    (format!("/api/v1/users/{bot}/access"), "USER_NOT_FOUND"),
+    (format!("/api/v1/users/{bot}/tokens"), "USER_NOT_FOUND"),
+    (format!("/api/v1/agents/{}", maya.id), "AGENT_NOT_FOUND"),
+    (
+      format!("/api/v1/agents/{}/access", maya.id),
+      "AGENT_NOT_FOUND",
+    ),
+    (
+      format!("/api/v1/agents/{}/tokens", maya.id),
+      "AGENT_NOT_FOUND",
+    ),
+  ] {
+    let (status, body) = send(&router, "GET", &path, root.browser(), None).await;
+    assert_eq!(status, 404, "{path}: {body}");
+    assert!(body["error"][code].is_string(), "{path}: {body}");
+  }
+  let (status, body) = send(
+    &router,
+    "POST",
+    &format!("/api/v1/users/{bot}/disable"),
+    root.browser(),
+    None,
+  )
+  .await;
+  assert_eq!(status, 404, "{body}");
+
+  // `me` on the agent endpoints is never a person, so a person can't read
+  // or make their own tokens there.
+  for (method, path, request) in [
+    ("GET", "/api/v1/agents/me/access", None),
+    ("GET", "/api/v1/agents/me/tokens", None),
+    (
+      "POST",
+      "/api/v1/agents/me/tokens",
+      Some(json!({"name":"through-agents"})),
+    ),
+  ] {
+    let (status, body) = send(&router, method, path, root.browser(), request).await;
+    assert_eq!(status, 404, "{method} {path}: {body}");
+    assert!(
+      body["error"]["AGENT_NOT_FOUND"].is_string(),
+      "{method} {path}: {body}"
+    );
+  }
+
+  // People are added at /users and AI agents at /agents, never the other
+  // way round.
+  let (status, body) = send(
+    &router,
+    "POST",
+    "/api/v1/users",
+    root.browser(),
+    Some(json!({"email":"build-bot","role":"ai_agent"})),
+  )
+  .await;
+  assert_eq!(status, 400, "{body}");
+  assert!(body["error"]["ROLE_INVALID"].is_string(), "{body}");
+  let (status, body) = send(
+    &router,
+    "POST",
+    "/api/v1/agents",
+    root.browser(),
+    Some(json!({"name":"build-bot","roleId":"rol_member"})),
+  )
+  .await;
+  assert_eq!(status, 400, "{body}");
+  assert!(body["error"]["ROLE_INVALID"].is_string(), "{body}");
+  // A person has no owner, so ownerId is refused as it is on a change.
+  let (status, body) = send(
+    &router,
+    "POST",
+    "/api/v1/users",
+    root.browser(),
+    Some(json!({"email":"sam@dopbase.com","password":"correct-horse-battery","role":"member","ownerId":maya.id})),
+  )
+  .await;
+  assert_eq!(status, 400, "{body}");
+  assert!(body["error"]["OWNER_INVALID"].is_string(), "{body}");
+
+  // A grant names the kind it gives access to, and it has to be right.
+  for (principal, id) in [("user", bot.as_str()), ("agent", maya.id.as_str())] {
+    let (status, body) = grant(
+      &router,
+      &root,
+      (principal, id),
+      ("project", Some("payments")),
+      "read",
+    )
+    .await;
+    assert_eq!(status, 422, "{principal}: {body}");
+    assert!(
+      body["error"]["GRANT_PRINCIPAL_INVALID"].is_string(),
+      "{body}"
+    );
+  }
+  let (status, body) = grant(
+    &router,
+    &root,
+    ("agent", &bot),
+    ("project", Some("payments")),
+    "read",
+  )
+  .await;
+  assert_eq!(status, 200, "{body}");
+  assert_eq!(body["data"]["principalType"], "agent");
+  assert_eq!(body["data"]["principalLabel"], "maya-bot");
+
+  // Two agents can't share a name, whatever the case.
+  let (status, body) = send(
+    &router,
+    "POST",
+    "/api/v1/agents",
+    maya.browser(),
+    Some(json!({"name":"Maya-Bot"})),
+  )
+  .await;
+  assert_eq!(status, 409, "{body}");
+  assert!(body["error"]["AGENT_NAME_TAKEN"].is_string(), "{body}");
   state.db.close().await;
 }

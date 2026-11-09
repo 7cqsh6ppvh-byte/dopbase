@@ -349,7 +349,10 @@ async fn client_connect_local_fails_when_tls_fails_instead_of_calling_it_stopped
     .env("DOPBASE_PUBLIC_URL", &https_url)
     .args(["client", "connect", "local"]);
   let result = output(connect, None).await;
-  failure(&result, &format!("Could not connect to Dopbase at {https_url}"));
+  failure(
+    &result,
+    &format!("Could not connect to Dopbase at {https_url}"),
+  );
   assert!(
     !String::from_utf8_lossy(&result.stdout).contains("No server is running"),
     "{}",

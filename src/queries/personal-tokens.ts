@@ -3,23 +3,30 @@ import {
   listPersonalTokens,
   type PersonalToken,
 } from "~/services/personal-tokens.api";
+import { listAgentTokens } from "~/services/agents.api";
 import { keys } from "./keys";
 import { readQuery } from "./helpers";
 
 /**
- * One account's personal tokens; `"me"` is the viewer. The plaintext of a
- * new token is never part of it.
+ * One person's personal tokens; `"me"` is the viewer, whoever they are.
+ * The plaintext of a new token is never part of it.
  */
 export const personalTokensQuery = defineQueryOptions((userId: string) => ({
   key: keys.personalTokens.user(userId),
   query: ({ signal }) => listPersonalTokens(userId, signal),
 }));
 
+/** One AI agent's tokens, live and past. */
+export const agentTokensQuery = defineQueryOptions((agentId: string) => ({
+  key: keys.personalTokens.agent(agentId),
+  query: ({ signal }) => listAgentTokens(agentId, signal),
+}));
+
 /**
  * The tokens of several AI agents, read through each agent's own entry so
  * the agent's page needs no new request. A list that fails is `null`.
  */
-export const agentTokensQuery = defineQueryOptions(
+export const everyAgentTokensQuery = defineQueryOptions(
   ({
     cache,
     agentIds,
@@ -33,7 +40,7 @@ export const agentTokensQuery = defineQueryOptions(
     }): Promise<Record<string, PersonalToken[] | null>> => {
       const lists = await Promise.allSettled(
         agentIds.map((id) =>
-          readQuery(cache, personalTokensQuery(id), { signal }),
+          readQuery(cache, agentTokensQuery(id), { signal }),
         ),
       );
       return Object.fromEntries(

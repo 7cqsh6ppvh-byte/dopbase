@@ -1,5 +1,6 @@
 import { computed, ref, watch, type Ref } from "vue";
-import { createPersonalToken } from "~/services/personal-tokens.api";
+import { createAgentToken } from "~/services/agents.api";
+import type { Agent } from "~/services/agents.api";
 import type {
   CreatedPersonalToken,
   PersonalToken,
@@ -7,7 +8,6 @@ import type {
 import type { Grant, Level } from "~/services/access.api";
 import { reaches } from "~/services/access.api";
 import type { Role } from "~/services/roles.api";
-import type { User } from "~/services/users.api";
 import { ApiError } from "~/services/http.client";
 import { errorMessage } from "~/services/api-errors";
 import { useReauthentication } from "~/composable/reauthentication";
@@ -73,7 +73,7 @@ export function suggestedTokenName(agentName: string): string {
  */
 export function useAgentTokenDialog(
   open: Ref<boolean>,
-  agent: Ref<User>,
+  agent: Ref<Agent>,
   role: Ref<Role | null>,
   grants: Ref<Grant[]>,
   current: Ref<PersonalToken | null>,
@@ -81,7 +81,7 @@ export function useAgentTokenDialog(
   const { runWithReauth } = useReauthentication();
 
   const name = ref("");
-  const namePlaceholder = computed(() => suggestedTokenName(agent.value.email));
+  const namePlaceholder = computed(() => suggestedTokenName(agent.value.name));
   /** Read when the role allows it, so the default is never a disabled choice. */
   const startLevel = (): Level =>
     reaches(role.value?.tokenMaxLevel ?? "read", "read") ? "read" : "metadata";
@@ -115,7 +115,7 @@ export function useAgentTokenDialog(
     const options: TokenScopeOption[] = [
       {
         value: "all",
-        label: `Every project ${agent.value.email} reaches`,
+        label: `Every project ${agent.value.name} reaches`,
         scopeType: "all",
       },
     ];
@@ -188,7 +188,7 @@ export function useAgentTokenDialog(
     saving.value = true;
     try {
       await runWithReauth(async () => {
-        created.value = await createPersonalToken(agent.value.id, {
+        created.value = await createAgentToken(agent.value.id, {
           name: trimmed,
           level: level.value,
           ...(scope && scope.scopeType !== "all"

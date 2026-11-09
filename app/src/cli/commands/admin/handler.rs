@@ -1,6 +1,7 @@
 use super::{AdminCommand, target};
 use crate::cli::{output, prompt};
 use crate::config::{ServerConfig, ServerOverrides, database_path};
+use crate::utils::time::Stamp;
 use anyhow::{Context, Result, bail};
 use serde_json::json;
 use std::{
@@ -125,21 +126,24 @@ async fn mint_launch_passcode(
   };
 
   check_schema(db).await?;
-  let has_table: Option<i64> =
-    sqlx::query_scalar("SELECT 1 FROM sqlite_master WHERE type='table' AND name='passcodes'")
-      .fetch_optional(db.pool())
-      .await?;
-  if has_table.is_none() {
-    bail!(
-      "the running server is older than this command. Restart the server on this version first"
-    );
-  }
   let account: Option<(String, String)> =
-    sqlx::query_as("SELECT id,email FROM admins WHERE email=? COLLATE NOCASE")
+    sqlx::query_as("SELECT id, email FROM users WHERE lower(email) = lower($1)")
       .bind(email)
       .fetch_optional(db.pool())
       .await?;
-  let (admin_id, email) = account.context("no account exists with that email")?;
+  let Some((admin_id, email)) = account else {
+    // AI agents have a name, not an email, so say why one can't sign in
+    // rather than claim it doesn't exist.
+    let agent: Option<String> =
+      sqlx::query_scalar("SELECT name FROM agents WHERE lower(name) = lower($1)")
+        .bind(email)
+        .fetch_optional(db.pool())
+        .await?;
+    if let Some(name) = agent {
+      bail!("{name} is an AI agent and signs in with tokens only, so it can't use a passcode");
+    }
+    bail!("no account exists with that email");
+  };
   let mut connection = db.pool().acquire().await?;
   let access = authx::load_access(&mut connection, &admin_id, &config.features).await?;
   drop(connection);
@@ -166,7 +170,7 @@ async fn mint_launch_passcode(
     .map_err(|_| anyhow::anyhow!("could not generate a passcode"))?;
   let hostname = crate::cli::client::local_hostname();
   let now = chrono::Utc::now();
-  let mut tx = db.pool().begin().await?;
+  let mut tx = crate::services::change::Change::begin(db.pool()).await?;
   let expires_at = passcodes::issue(
     &mut tx,
     PasscodePurpose::Launch,
@@ -182,7 +186,7 @@ async fn mint_launch_passcode(
     "system",
     None,
     Some("server-cli"),
-    "passcode.issued",
+    crate::services::events::Action::PasscodeIssued,
     None,
     None,
     Some("admin"),
@@ -232,10 +236,11 @@ async fn factory_reset_offline(
       )
     })?
     .context("factory reset requires a file-backed SQLite database")?;
+  crate::services::db::refuse_legacy(&config.database_url).await?;
   let db = crate::services::db::DbClient::connect(&config.database_url).await?;
 
   let root: Option<(String, String)> =
-    sqlx::query_as("SELECT email,password_hash FROM admins WHERE is_root=1")
+    sqlx::query_as("SELECT u.email, COALESCE(u.password_hash, '') FROM users u JOIN accounts a ON a.id = u.id WHERE a.is_root = 1")
       .fetch_optional(db.pool())
       .await?;
   let (root_email, root_password_hash) =
@@ -523,6 +528,7 @@ async fn reset_password(
   }
   eprintln!("Instance: {}", config.data_dir.display());
 
+  crate::services::db::refuse_legacy(&config.database_url).await?;
   let db = crate::services::db::DbClient::connect(&config.database_url).await?;
   let reset = reset_password_in(&db, &config, email.trim()).await;
   db.close().await;
@@ -550,7 +556,7 @@ async fn reset_password_in(
   check_schema(db).await?;
   crate::services::crypto::CryptoService::open_existing(db.pool(), &config.master_key.path).await?;
   let admin: Option<(String, String)> =
-    sqlx::query_as("SELECT id,email FROM admins WHERE email=? COLLATE NOCASE")
+    sqlx::query_as("SELECT id, email FROM users WHERE lower(email) = lower($1)")
       .bind(email)
       .fetch_optional(db.pool())
       .await?;
@@ -570,10 +576,14 @@ async fn reset_password_in(
   let lock = crate::server::InstanceLock::acquire_if_free(&config.database_url)?;
   let running = lock.is_none();
   check_schema(db).await?;
-  let now = chrono::Utc::now().to_rfc3339();
-  let mut tx = db.pool().begin().await?;
-  let updated = sqlx::query("UPDATE admins SET password_hash=?,updated_at=? WHERE id=?")
+  let now = chrono::Utc::now().stamp();
+  let mut tx = crate::services::change::Change::begin(db.pool()).await?;
+  let updated = sqlx::query("UPDATE users SET password_hash=$1 WHERE id=$2")
     .bind(hash)
+    .bind(&admin_id)
+    .execute(&mut *tx)
+    .await?;
+  sqlx::query("UPDATE accounts SET updated_at=$1 WHERE id=$2")
     .bind(&now)
     .bind(&admin_id)
     .execute(&mut *tx)
@@ -581,16 +591,24 @@ async fn reset_password_in(
   if updated.rows_affected() != 1 {
     bail!("{normalized} was removed while the password was being typed");
   }
-  sqlx::query("UPDATE sessions SET revoked_at=? WHERE revoked_at IS NULL")
+  sqlx::query("UPDATE sessions SET revoked_at=$1 WHERE revoked_at IS NULL")
     .bind(&now)
     .execute(&mut *tx)
     .await?;
+  // Tokens made under the old password stop working with it.
+  sqlx::query(
+    "UPDATE personal_tokens SET revoked_at=$1 WHERE account_id=$2 AND revoked_at IS NULL",
+  )
+  .bind(&now)
+  .bind(&admin_id)
+  .execute(&mut *tx)
+  .await?;
   crate::modules::common::audit(
     &mut tx,
     "system",
     None,
     Some("offline-recovery"),
-    "admin.password_reset",
+    crate::services::events::Action::AdminPasswordReset,
     None,
     None,
     Some("admin"),
@@ -608,33 +626,34 @@ async fn reset_password_in(
 }
 
 /// Refuse a database this binary cannot safely write: one that isn't a
-/// Dopbase database, one a newer version upgraded, or one too old to have
-/// the hash-chained audit log the reset writes to.
+/// Dopbase database, one from 0.1.x, one a newer version upgraded, or one
+/// whose baseline hasn't been applied yet.
 async fn check_schema(db: &crate::services::db::DbClient) -> Result<()> {
-  let applied: Vec<(i64, bool)> =
-    match sqlx::query_as("SELECT version,success FROM _sqlx_migrations")
-      .fetch_all(db.pool())
-      .await
-    {
-      Ok(applied) => applied,
-      Err(_) => bail!("this database was never set up by Dopbase"),
-    };
+  use crate::services::db::{Generation, LEGACY_DATA_MESSAGE, MIGRATOR, generation};
+  let mut connection = db.pool().acquire().await?;
+  match generation(&mut connection).await? {
+    Generation::Empty => bail!("this database was never set up by Dopbase"),
+    Generation::Legacy => bail!(LEGACY_DATA_MESSAGE),
+    Generation::Newer => {
+      bail!("a newer version of Dopbase upgraded this database. Run this command with that version")
+    }
+    Generation::Current => {}
+  }
+  let applied: Vec<(i64, bool)> = sqlx::query_as("SELECT version, success FROM _sqlx_migrations")
+    .fetch_all(&mut *connection)
+    .await?;
   if applied.iter().any(|(_, success)| !success) {
     bail!("a database upgrade failed on this instance. Start the server to see the error");
   }
-  let newest = crate::services::db::MIGRATOR
+  let missing = MIGRATOR
     .iter()
-    .map(|migration| migration.version)
-    .max()
-    .unwrap_or_default();
-  if applied.iter().any(|(version, _)| *version > newest) {
-    bail!("a newer version of Dopbase upgraded this database. Run this command with that version");
-  }
-  let chained: Option<i64> =
-    sqlx::query_scalar("SELECT 1 FROM pragma_table_info('audit_events') WHERE name='record_hash'")
-      .fetch_optional(db.pool())
-      .await?;
-  if chained.is_none() {
+    .filter(|migration| !migration.migration_type.is_down_migration())
+    .any(|migration| {
+      !applied
+        .iter()
+        .any(|(version, _)| *version == migration.version)
+    });
+  if missing {
     bail!(
       "this database is older than this command. Start the server on this version once, then run it again"
     );

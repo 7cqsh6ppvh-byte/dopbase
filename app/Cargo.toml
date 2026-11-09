@@ -113,3 +113,11 @@ codegen-units = 1
 # release binary needs stripping.
 [profile.release.build-override]
 strip = false
+
+# Argon2 runs at production cost in tests. Optimising just the hashing crates
+# cuts the suite from about 400 s to 160 s serially without touching `src`.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3

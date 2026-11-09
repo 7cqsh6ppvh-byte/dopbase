@@ -9,6 +9,7 @@ use super::{
   repository::{self, NewDeviceRequest},
   service::issue_session,
 };
+use crate::utils::time::Stamp;
 use crate::{
   constants::{
     api::auth::CLI_APPROVE_PAGE,
@@ -26,7 +27,7 @@ use crate::{
   http::HttpError,
   models::{AdminRole, AuthIdentity, SessionKind},
   modules::common,
-  services::{client_ip, token},
+  services::{cache::Reservation, client_ip, token},
   state::AppState,
   utils::passcode,
 };
@@ -165,12 +166,11 @@ pub async fn start(
   let ip_address = client_ip::current().map(|address| address.to_string());
   let device_code = token::generate(DEVICE_CODE_PREFIX).map_err(|_| HttpError::internal())?;
 
-  let now_text = now.to_rfc3339();
-  let mut tx = state.db.pool().begin().await?;
+  let now_text = now.stamp();
+  let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
   // Expired rows stay for an hour so a late poll still reads "expired"
   // rather than "invalid", then this recurring path removes them.
-  repository::delete_stale_device_requests(&mut tx, &(now - Duration::hours(1)).to_rfc3339())
-    .await?;
+  repository::delete_stale_device_requests(&mut tx, &(now - Duration::hours(1)).stamp()).await?;
   let (pending, pending_here) =
     repository::pending_device_requests(&mut tx, ip_address.as_deref(), &now_text).await?;
   if pending >= MAX_PENDING_CLI_DEVICE_REQUESTS
@@ -196,7 +196,7 @@ pub async fn start(
         client_name: client.as_deref(),
         client_ip: ip_address.as_deref(),
         now: &now_text,
-        expires_at: &expires_at.to_rfc3339(),
+        expires_at: &expires_at.stamp(),
       },
     )
     .await?;
@@ -258,7 +258,7 @@ pub async fn poll(
       }
       None => false,
     };
-    repository::touch_device_request(state.db.pool(), &row.id, &now.to_rfc3339()).await?;
+    repository::touch_device_request(state.db.pool(), &row.id, &now.stamp()).await?;
     return Ok(DeviceTokenResponse {
       status: if too_fast {
         DevicePollStatus::SlowDown
@@ -269,7 +269,7 @@ pub async fn poll(
     });
   }
 
-  let mut tx = state.db.pool().begin().await?;
+  let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
   // The status check and the flip happen in one statement, so two polls
   // racing on the same approved code cannot both receive a session.
   let approved = repository::consume_device_request(&mut tx, &row.id).await?;
@@ -280,13 +280,9 @@ pub async fn poll(
     .ok_or_else(invalid_code)?;
   let role = AdminRole::parse(&role_value).ok_or_else(HttpError::internal)?;
   if purpose == "reauth" {
-    let confirmed = repository::confirm_session_of(
-      &mut tx,
-      target_session.as_deref(),
-      &admin_id,
-      &now.to_rfc3339(),
-    )
-    .await?;
+    let confirmed =
+      repository::confirm_session_of(&mut tx, target_session.as_deref(), &admin_id, &now.stamp())
+        .await?;
     if !confirmed {
       return Err(invalid_code());
     }
@@ -295,7 +291,7 @@ pub async fn poll(
       role.audit_actor_type(),
       Some(&admin_id),
       Some(&email),
-      "admin.reauthenticated",
+      crate::services::events::Action::AdminReauthenticated,
       None,
       None,
       Some("session"),
@@ -315,7 +311,7 @@ pub async fn poll(
     role.audit_actor_type(),
     Some(&admin_id),
     Some(&email),
-    "login.succeeded",
+    crate::services::events::Action::LoginSucceeded,
     None,
     None,
     Some("session"),
@@ -333,7 +329,7 @@ pub async fn poll(
       session_kind: SessionKind::Cli,
       token: Some(session.token),
       csrf_token: None,
-      last_login_at: Some(session.created_at.to_rfc3339()),
+      last_login_at: Some(session.created_at.stamp()),
     }),
   })
 }
@@ -347,7 +343,7 @@ pub async fn cancel(
   repository::cancel_device_request(
     state.db.pool(),
     &token::hash(device_code),
-    &Utc::now().to_rfc3339(),
+    &Utc::now().stamp(),
   )
   .await?;
   Ok(())
@@ -359,15 +355,17 @@ async fn user_code_hash(
   state: &AppState,
   session_id: &str,
   user_code: &str,
-) -> Result<(String, Vec<u8>), HttpError> {
+) -> Result<(Reservation, Vec<u8>), HttpError> {
   let limit_key = format!("cli_user_code:{session_id}");
-  if !state.rate_limiter.check(&limit_key).await {
-    return Err(rate_limited());
-  }
+  let attempt = state
+    .rate_limiter
+    .reserve(&limit_key)
+    .await
+    .ok_or_else(rate_limited)?;
   match passcode::normalize(user_code) {
-    Some(code) => Ok((limit_key, token::hash(&code))),
+    Some(code) => Ok((attempt, token::hash(&code))),
     None => {
-      state.rate_limiter.failure(&limit_key).await;
+      attempt.fail();
       Err(unknown_user_code())
     }
   }
@@ -379,12 +377,12 @@ pub async fn inspect(
   user_code: &str,
 ) -> Result<DeviceRequestDetails, HttpError> {
   let (admin_id, _, session_id) = require_browser_human(identity)?;
-  let (limit_key, hash) = user_code_hash(state, session_id, user_code).await?;
+  let (attempt, hash) = user_code_hash(state, session_id, user_code).await?;
   let details =
-    repository::pending_device_request(state.db.pool(), &hash, admin_id, &Utc::now().to_rfc3339())
+    repository::pending_device_request(state.db.pool(), &hash, admin_id, &Utc::now().stamp())
       .await?;
   let Some(row) = details else {
-    state.rate_limiter.failure(&limit_key).await;
+    attempt.fail();
     return Err(unknown_user_code());
   };
   Ok(DeviceRequestDetails {
@@ -413,13 +411,13 @@ pub async fn decide(
   if approve {
     require_recent_browser_auth(identity)?;
   }
-  let (limit_key, hash) = user_code_hash(state, session_id, user_code).await?;
-  let now = Utc::now().to_rfc3339();
-  let mut tx = state.db.pool().begin().await?;
+  let (attempt, hash) = user_code_hash(state, session_id, user_code).await?;
+  let now = Utc::now().stamp();
+  let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
   let decided = repository::decide_device_request(&mut tx, &hash, admin_id, approve, &now).await?;
   let Some((request_id, hostname)) = decided else {
     drop(tx);
-    state.rate_limiter.failure(&limit_key).await;
+    attempt.fail();
     return Err(unknown_user_code());
   };
   common::audit(
@@ -428,9 +426,9 @@ pub async fn decide(
     Some(admin_id),
     Some(email),
     if approve {
-      "cli_login.approved"
+      crate::services::events::Action::CliLoginApproved
     } else {
-      "cli_login.denied"
+      crate::services::events::Action::CliLoginDenied
     },
     None,
     None,
@@ -440,6 +438,6 @@ pub async fn decide(
   )
   .await?;
   tx.commit().await?;
-  state.rate_limiter.clear(&limit_key).await;
+  attempt.succeed();
   Ok(())
 }

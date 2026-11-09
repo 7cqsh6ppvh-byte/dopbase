@@ -2,6 +2,7 @@ use super::{model::*, service};
 use crate::{
   http::{HttpResponse, HttpResponseFormat},
   models::AuthIdentity,
+  modules::accounts::Kind,
   state::AppState,
 };
 use axum::{
@@ -11,9 +12,9 @@ use axum::{
 
 /// List personal tokens
 ///
-/// List an account's personal tokens. Use `me` for your own. Another
-/// person's tokens need users.view; an AI agent's need agents.view_all, or
-/// agents.view when you own it.
+/// List a person's personal tokens. Use `me` for your own. Another
+/// person's tokens need users.view. An AI agent's tokens are at
+/// `/api/v1/agents/{id}/tokens`.
 #[utoipa::path(
   get,
   path = crate::constants::api::users::TOKENS,
@@ -33,20 +34,18 @@ pub async fn list(
   Path(id): Path<String>,
 ) -> Result<HttpResponse<Vec<PersonalTokenResponse>>, crate::http::HttpError> {
   Ok(HttpResponse::ok(
-    service::list(&state, &identity, &id).await?,
+    service::list(&state, &identity, &id, Kind::User).await?,
     "PERSONAL_TOKENS_FETCHED",
   ))
 }
 
 /// Create a personal token
 ///
-/// Create a token for yourself (`me`), which needs tokens.personal, or for
-/// an AI agent: one you own with agents.view, or anyone's with agents.manage
-/// when its access is within yours. A token reaches at most what its
-/// account reaches, within its own scope and level, and always expires.
-/// With `replaceExisting`, an AI agent's other valid tokens are revoked in
-/// the same step. Browser sessions need recent authentication and the CSRF
-/// header.
+/// Create a token for yourself (`me`), which needs tokens.personal. A
+/// token reaches at most what its account reaches, within its own scope and
+/// level, and always expires. AI agent tokens are made at
+/// `/api/v1/agents/{id}/tokens`. Browser sessions need recent
+/// authentication and the CSRF header.
 #[utoipa::path(
   post,
   path = crate::constants::api::users::TOKENS,
@@ -71,16 +70,16 @@ pub async fn create(
   axum::Json(request): axum::Json<CreatePersonalTokenRequest>,
 ) -> Result<HttpResponse<CreatedPersonalTokenResponse>, crate::http::HttpError> {
   Ok(HttpResponse::created(
-    service::create(&state, &identity, &headers, &id, request).await?,
+    service::create(&state, &identity, &headers, &id, request, Kind::User).await?,
     "PERSONAL_TOKEN_CREATED",
   ))
 }
 
 /// Revoke a personal token
 ///
-/// Revoke your own token; an AI agent's when you own it (agents.view) or
-/// hold agents.manage; or a person's with tokens.revoke_others. Someone
-/// else's account must be within your access.
+/// Revoke your own token, or a person's with tokens.revoke_others when
+/// their account is within your access. AI agent tokens are revoked at
+/// `/api/v1/agents/{id}/tokens/{token_id}/revoke`.
 #[utoipa::path(
   post,
   path = crate::constants::api::users::TOKEN_REVOKE,
@@ -105,7 +104,7 @@ pub async fn revoke(
   Path((id, token_id)): Path<(String, String)>,
 ) -> Result<HttpResponse<PersonalTokenResponse>, crate::http::HttpError> {
   Ok(HttpResponse::ok(
-    service::revoke(&state, &identity, &headers, &id, &token_id).await?,
+    service::revoke(&state, &identity, &headers, &id, &token_id, Kind::User).await?,
     "PERSONAL_TOKEN_REVOKED",
   ))
 }

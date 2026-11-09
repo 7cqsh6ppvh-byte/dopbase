@@ -2,6 +2,7 @@ use super::{
   model::*,
   repository::{self, RoleRow, RoleSettings},
 };
+use crate::utils::time::Stamp;
 use crate::{
   constants::{errors::AUTHORIZATION_DENIED, tokens::ROLE_ID_PREFIX},
   extractors::{
@@ -320,8 +321,8 @@ pub async fn create(
   }
   .validate()?;
   let id = token::public_id(ROLE_ID_PREFIX);
-  let now = Utc::now().to_rfc3339();
-  let mut tx = state.db.pool().begin().await?;
+  let now = Utc::now().stamp();
+  let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
   repository::insert(&mut tx, &id, &settings.row(), &now)
     .await
     .map_err(map_unique)?;
@@ -331,7 +332,7 @@ pub async fn create(
     identity.audit_actor_type(),
     Some(&actor_id),
     Some(&actor_email),
-    "role.created",
+    crate::services::events::Action::RoleCreated,
     None,
     None,
     Some("role"),
@@ -383,8 +384,8 @@ pub async fn update(
     rank: request.rank.unwrap_or(current.rank),
   }
   .validate()?;
-  let now = Utc::now().to_rfc3339();
-  let mut tx = state.db.pool().begin_with("BEGIN IMMEDIATE").await?;
+  let now = Utc::now().stamp();
+  let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
   repository::update(&mut tx, id, &settings.row(), &now)
     .await
     .map_err(map_unique)?;
@@ -394,7 +395,7 @@ pub async fn update(
     identity.audit_actor_type(),
     Some(&actor_id),
     Some(&actor_email),
-    "role.updated",
+    crate::services::events::Action::RoleUpdated,
     None,
     None,
     Some("role"),
@@ -423,14 +424,14 @@ pub async fn delete(
       "Accounts still hold this role. Give them another role first.",
     ));
   }
-  let mut tx = state.db.pool().begin_with("BEGIN IMMEDIATE").await?;
+  let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
   repository::delete(&mut tx, id).await?;
   common::audit(
     &mut tx,
     identity.audit_actor_type(),
     Some(&actor_id),
     Some(&actor_email),
-    "role.deleted",
+    crate::services::events::Action::RoleDeleted,
     None,
     None,
     Some("role"),

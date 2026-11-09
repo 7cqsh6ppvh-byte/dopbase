@@ -210,7 +210,7 @@ async fn offline_password_reset_updates_the_account_and_revokes_sessions() {
   ))
   .await
   .unwrap();
-  let hash: String = sqlx::query_scalar("SELECT password_hash FROM admins WHERE email=?")
+  let hash: String = sqlx::query_scalar("SELECT password_hash FROM users WHERE email=?")
     .bind(EMAIL)
     .fetch_one(db.pool())
     .await
@@ -335,7 +335,7 @@ mod reset_password {
       .execute(pool)
       .await
       .unwrap();
-    let before: String = sqlx::query_scalar("SELECT password_hash FROM admins WHERE email=?")
+    let before: String = sqlx::query_scalar("SELECT password_hash FROM users WHERE email=?")
       .bind(EMAIL)
       .fetch_one(pool)
       .await
@@ -354,7 +354,7 @@ mod reset_password {
     ))
     .await
     .unwrap();
-    let after: String = sqlx::query_scalar("SELECT password_hash FROM admins WHERE email=?")
+    let after: String = sqlx::query_scalar("SELECT password_hash FROM users WHERE email=?")
       .bind(EMAIL)
       .fetch_one(db.pool())
       .await
@@ -687,7 +687,7 @@ async fn factory_reset_command_requires_a_stopped_instance_and_root_confirmation
         key
       );
       let db = app::services::db::DbClient::connect(&url).await.unwrap();
-      let accounts: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM admins")
+      let accounts: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users")
         .fetch_one(db.pool())
         .await
         .unwrap();
@@ -830,11 +830,15 @@ mod passcode {
   async fn running_it_again_replaces_the_code_and_leaves_expired_ones_alone() {
     let fixture = Fixture::new().await;
     let _lock = running(&fixture);
-    sqlx::query("INSERT INTO admins(id,email,password_hash,role,role_id,is_root,created_at,updated_at) VALUES('usr_stale','stale@dopbase.com','','member','rol_member',0,'t','t')")
+    sqlx::query("INSERT INTO accounts(id,kind,role_id,is_root,created_at,updated_at) VALUES('usr_stale','user','rol_member',0,'t','t')")
       .execute(fixture.state.db.pool())
       .await
       .unwrap();
-    sqlx::query("INSERT INTO passcodes(id,purpose,admin_id,code_hash,created_at,expires_at) VALUES('psc_stale','launch','usr_stale',x'00','2020-01-01T00:00:00+00:00','2020-01-01T00:01:00+00:00')")
+    sqlx::query("INSERT INTO users(id,email) VALUES('usr_stale','stale@dopbase.com')")
+      .execute(fixture.state.db.pool())
+      .await
+      .unwrap();
+    sqlx::query("INSERT INTO passcodes(id,purpose,user_id,code_hash,created_at,expires_at) VALUES('psc_stale','launch','usr_stale',x'00','2020-01-01T00:00:00+00:00','2020-01-01T00:01:00+00:00')")
       .execute(fixture.state.db.pool())
       .await
       .unwrap();
@@ -881,11 +885,24 @@ mod passcode {
       ("usr_gone", "gone@dopbase.com", "rol_member", "disabled"),
       ("usr_member", "member@dopbase.com", "rol_member", "active"),
     ] {
-      sqlx::query("INSERT INTO admins(id,email,password_hash,role,role_id,is_root,status,created_at,updated_at) VALUES(?,?,'','member',?,0,?,'t','t')")
+      let agent = role_id == "rol_ai_agent";
+      sqlx::query("INSERT INTO accounts(id,kind,role_id,is_root,status,created_at,updated_at) VALUES(?,?,?,0,?,'t','t')")
         .bind(id)
-        .bind(email)
+        .bind(if agent { "agent" } else { "user" })
         .bind(role_id)
         .bind(status)
+        .execute(fixture.state.db.pool())
+        .await
+        .unwrap();
+      // An AI agent has a name, not an email, and root answers for it here.
+      let child = if agent {
+        "INSERT INTO agents(id,name,owner_id) VALUES(?,?,(SELECT id FROM accounts WHERE is_root=1))"
+      } else {
+        "INSERT INTO users(id,email) VALUES(?,?)"
+      };
+      sqlx::query(child)
+        .bind(id)
+        .bind(email)
         .execute(fixture.state.db.pool())
         .await
         .unwrap();
@@ -903,7 +920,7 @@ mod passcode {
       "turned off",
     );
 
-    sqlx::query("INSERT INTO sso_providers(id,preset,display_name,issuer,client_id,client_secret_ciphertext,client_secret_nonce,enabled,require_sso,created_at,updated_at) VALUES('sso_x','generic','Okta','https://idp.example.com','client',x'00',x'00',1,1,'t','t')")
+    sqlx::query("INSERT INTO sso_providers(id,preset,display_name,issuer,client_id,client_secret_ciphertext,client_secret_nonce,enabled,require_sso,verified_at,created_at,updated_at) VALUES('sso_x','generic','Okta','https://idp.example.com','client',x'00',x'00',1,1,'t','t','t')")
       .execute(fixture.state.db.pool())
       .await
       .unwrap();
