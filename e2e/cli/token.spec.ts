@@ -1,0 +1,351 @@
+import { about, expect, step, test, useServer } from "../harness/index.ts";
+import { grant, printVar, tempDir } from "./support.ts";
+
+// Members and personal tokens need people management turned on.
+const app = useServer({ env: { DOPBASE_RBAC: "true" } });
+
+/** Env for a machine that holds only `token`. */
+async function tokenEnv(token: string): Promise<Record<string, string>> {
+  return {
+    HOME: app.server.root,
+    DOPBASE_URL: app.url,
+    DOPBASE_TOKEN: token,
+    DOPBASE_DATA_DIR: await tempDir(app, "token"),
+  };
+}
+
+test(
+  "runner token create, list and revoke",
+  {
+    tag: "@tokens",
+    annotation: about(
+      "`token create` prints a dbs_ token once, `token list` shows it active and never shows the token, and `token revoke` marks it revoked.",
+    ),
+  },
+  async () => {
+    const env = await app.make.environment();
+    const created = await step(
+      `dopbase --json token create ${env.ref} --name deploy --expires-in 45d`,
+      async () =>
+        app
+          .cli([
+            "--json",
+            "token",
+            "create",
+            env.ref,
+            "--name",
+            "deploy",
+            "--expires-in",
+            "45d",
+          ])
+          .json(),
+    );
+    await step(
+      "It returns a tok_ id and a dbs_ token for the environment",
+      async () => {
+        expect(created.token.id).toMatch(/^tok_/);
+        expect(created.token.environmentId).toBe(env.id);
+        expect(created.plaintextToken).toMatch(/^dbs_/);
+        const days =
+          (Date.parse(created.token.expiresAt) -
+            Date.parse(created.token.createdAt)) /
+          86_400_000;
+        expect(Math.round(days)).toBe(45);
+      },
+    );
+    const human = await step(
+      `dopbase token create ${env.ref} --name ci`,
+      async () =>
+        app.cli(["token", "create", env.ref, "--name", "ci"]).stdout(),
+    );
+    await step(
+      "It says Created token ci and shows the token once",
+      async () => {
+        expect(human).toContain(`Created token ci for ${env.ref}.`);
+        expect(human).toMatch(/Token:\s+dbs_\S+/);
+      },
+    );
+
+    const list = await step(`dopbase --json token list ${env.ref}`, async () =>
+      app.cli(["--json", "token", "list", env.ref]).json<any[]>(),
+    );
+    await step("Both tokens are listed, without the secret part", async () => {
+      expect(list.map((t) => t.name).sort()).toEqual(["ci", "deploy"]);
+      expect(JSON.stringify(list)).not.toContain(created.plaintextToken);
+    });
+    const revoked = await step(
+      `dopbase token revoke ${created.token.id}`,
+      async () => app.cli(["token", "revoke", created.token.id]).stdout(),
+    );
+    await step("It says Revoked token", async () => {
+      expect(revoked).toBe(`Revoked token ${created.token.id}.`);
+    });
+    const table = await step(`dopbase token list ${env.ref}`, async () =>
+      app.cli(["token", "list", env.ref]).stdout(),
+    );
+    await step("The table shows deploy revoked and ci active", async () => {
+      expect(table).toMatch(
+        /^NAME\s+ID\s+STATUS\s+EXPIRES\s+LAST USED\s+CREATED/,
+      );
+      expect(table).toMatch(
+        new RegExp(`deploy\\s+${created.token.id}\\s+revoked`),
+      );
+      expect(table).toMatch(/ci\s+tok_\w+\s+active/);
+    });
+    const bad = await step(
+      `dopbase token create ${env.ref} --name long --expires-in 400d`,
+      async () =>
+        app
+          .cli([
+            "token",
+            "create",
+            env.ref,
+            "--name",
+            "long",
+            "--expires-in",
+            "400d",
+          ])
+          .fails(),
+    );
+    await step("A lifetime over 365 days is refused", async () => {
+      expect(bad.stderr).toMatch(/365|expires/i);
+    });
+  },
+);
+
+test(
+  "a revoked runner token is refused by run",
+  {
+    tag: ["@tokens", "@run"],
+    annotation: about(
+      "A runner token works with `dopbase run` until `token revoke`; after that run fails with an authentication error and never starts the child.",
+    ),
+  },
+  async () => {
+    const env = await app.make.environment();
+    const value = await app.make.secret(env, "API_KEY");
+    const created = await app
+      .cli(["--json", "token", "create", env.ref, "--name", "ci"])
+      .json();
+    const ci = await tokenEnv(created.plaintextToken);
+    await step("DOPBASE_TOKEN=dbs_… dopbase run -- … works", async () => {
+      const result = await app
+        .cliRaw(["run", "--", ...printVar("API_KEY")], { env: ci })
+        .stdout();
+      expect(result).toBe(value);
+    });
+    await step(`dopbase token revoke ${created.token.id}`, async () => {
+      await app.cli(["token", "revoke", created.token.id]).ok();
+    });
+    const refused = await step(
+      "DOPBASE_TOKEN=dbs_… dopbase run -- … after revoke",
+      async () =>
+        app
+          .cliRaw(["run", "--", "sh", "-c", "echo started"], {
+            env: { ...ci, DOPBASE_DATA_DIR: await tempDir(app, "revoked") },
+          })
+          .fails(1),
+    );
+    await step(
+      "It fails authentication and the child never starts",
+      async () => {
+        expect(refused.stderr).toContain("Dopbase authentication failed");
+        expect(refused.stdout).not.toContain("started");
+      },
+    );
+  },
+);
+
+test(
+  "personal token create, list and revoke",
+  {
+    tag: "@tokens",
+    annotation: about(
+      "A member's `token personal create` prints a dpp_ token with its level and scope, `token personal list` shows it, and `token personal revoke` ends it; root has no personal tokens.",
+    ),
+  },
+  async () => {
+    const member = await app.make.user({ role: "Member" });
+    const project = await app.make.project();
+    await grant(app, member, project.name, "write");
+    const created = await step(
+      `dopbase --json token personal create --name laptop --level metadata --project ${project.name}`,
+      async () =>
+        app
+          .cli(
+            [
+              "--json",
+              "token",
+              "personal",
+              "create",
+              "--name",
+              "laptop",
+              "--level",
+              "metadata",
+              "--project",
+              project.name,
+            ],
+            { as: member },
+          )
+          .json(),
+    );
+    await step(
+      "It returns a dpp_ token with level metadata on the project",
+      async () => {
+        expect(created.plaintextToken).toMatch(/^dpp_/);
+        expect(created.token.level).toBe("metadata");
+        expect(created.token.scopeLabel).toBe(project.name);
+      },
+    );
+    const human = await step(
+      "dopbase token personal create --name reader",
+      async () =>
+        app
+          .cli(["token", "personal", "create", "--name", "reader"], {
+            as: member,
+          })
+          .stdout(),
+    );
+    await step(
+      "It says Created personal token reader, up to read on all projects",
+      async () => {
+        expect(human).toContain("Created personal token reader.");
+        expect(human).toMatch(/Up to:\s+read on all projects/);
+        expect(human).toMatch(/Token:\s+dpp_\S+/);
+      },
+    );
+    const list = await step("dopbase --json token personal list", async () =>
+      app
+        .cli(["--json", "token", "personal", "list"], { as: member })
+        .json<any[]>(),
+    );
+    await step("Both tokens are listed", async () => {
+      expect(list.map((t) => t.name).sort()).toEqual(["laptop", "reader"]);
+    });
+    const revoked = await step(
+      `dopbase token personal revoke ${created.token.id}`,
+      async () =>
+        app
+          .cli(["token", "personal", "revoke", created.token.id], {
+            as: member,
+          })
+          .stdout(),
+    );
+    await step("It says Revoked personal token", async () => {
+      expect(revoked).toBe(`Revoked personal token ${created.token.id}.`);
+    });
+    const table = await step("dopbase token personal list", async () =>
+      app.cli(["token", "personal", "list"], { as: member }).stdout(),
+    );
+    await step("laptop shows revoked", async () => {
+      expect(table).toMatch(
+        /^NAME\s+ID\s+STATUS\s+LEVEL\s+SCOPE\s+EXPIRES\s+LAST USED/,
+      );
+      expect(table).toMatch(/laptop\s+ptk_\w+\s+revoked/);
+    });
+    await step("The revoked token no longer works", async () => {
+      await app
+        .cliRaw(["project", "list"], {
+          env: await tokenEnv(created.plaintextToken),
+        })
+        .fails(1);
+    });
+    const root = await step(
+      "dopbase token personal create --name x as root",
+      async () =>
+        app.cli(["token", "personal", "create", "--name", "x"]).fails(1),
+    );
+    await step("Root is refused: it has no personal tokens", async () => {
+      expect(root.stderr).toContain("ROOT_PROTECTED");
+    });
+  },
+);
+
+test(
+  "a personal token never reaches more than its scope and level",
+  {
+    tag: "@tokens",
+    annotation: about(
+      "A metadata token scoped to one project lists that project's keys but can't read values, write, or see another project the member can reach.",
+    ),
+  },
+  async () => {
+    const member = await app.make.user({ role: "Member" });
+    const inScope = await app.make.environment();
+    const outOfScope = await app.make.environment();
+    await app.make.secret(inScope, "API_KEY");
+    await app.make.secret(outOfScope, "API_KEY");
+    await grant(app, member, inScope.projectName, "write");
+    await grant(app, member, outOfScope.projectName, "write");
+    const created = await app
+      .cli(
+        [
+          "--json",
+          "token",
+          "personal",
+          "create",
+          "--name",
+          app.uniq("scoped"),
+          "--level",
+          "metadata",
+          "--project",
+          inScope.projectName,
+        ],
+        { as: member },
+      )
+      .json();
+    const env = await tokenEnv(created.plaintextToken);
+
+    await step(
+      `DOPBASE_TOKEN=dpp_… dopbase secret list ${inScope.ref}`,
+      async () => {
+        const keys = await app
+          .cliRaw(["--json", "secret", "list", inScope.ref], { env })
+          .json<any[]>();
+        expect(keys.map((s) => s.key)).toEqual(["API_KEY"]);
+      },
+    );
+    const projects = await step(
+      "DOPBASE_TOKEN=dpp_… dopbase project list",
+      async () =>
+        app.cliRaw(["--json", "project", "list"], { env }).json<any[]>(),
+    );
+    await step("Only the scoped project is visible", async () => {
+      expect(projects.map((p) => p.name)).toEqual([inScope.projectName]);
+    });
+    const outside = await step(
+      `DOPBASE_TOKEN=dpp_… dopbase secret list ${outOfScope.ref}`,
+      async () =>
+        app.cliRaw(["secret", "list", outOfScope.ref], { env }).fails(1),
+    );
+    await step("The other project is out of reach", async () => {
+      expect(outside.stderr).toMatch(/^Error: \w+: /);
+    });
+    const values = await step(
+      `DOPBASE_TOKEN=dpp_… dopbase export ${inScope.ref} --stdout`,
+      async () =>
+        app.cliRaw(["export", inScope.ref, "--stdout"], { env }).fails(1),
+    );
+    await step("Metadata level can't read values", async () => {
+      expect(values.stderr).toMatch(/^Error: \w+: /);
+      expect(values.stdout).toBe("");
+    });
+    const write = await step(
+      `DOPBASE_TOKEN=dpp_… dopbase secret set ${inScope.ref} NEW --stdin`,
+      async () =>
+        app
+          .cliRaw(["secret", "set", inScope.ref, "NEW", "--stdin"], {
+            env,
+            stdin: app.value(),
+          })
+          .fails(1),
+    );
+    await step("Metadata level can't write either", async () => {
+      expect(write.stderr).toMatch(/^Error: \w+: /);
+      const keys = await app
+        .cli(["--json", "secret", "list", inScope.ref])
+        .json<any[]>();
+      expect(keys.map((s) => s.key)).toEqual(["API_KEY"]);
+    });
+  },
+);
