@@ -6,17 +6,9 @@ import {
   test,
   useServer,
 } from "../harness/index.ts";
-import { pty, script, signedInEnv } from "./support.ts";
+import { injected, pty, script, signedInEnv } from "./support.ts";
 
 const app = useServer();
-
-/** The value `dopbase run` injects for `key`, read back by a child shell. */
-async function injected(ref: string, key: string): Promise<string> {
-  const result = await app
-    .cli(["run", ref, "--", "sh", "-c", `printf %s "$${key}"`])
-    .ok();
-  return result.stdout;
-}
 
 test(
   "env create, list, show, rename and delete",
@@ -207,8 +199,8 @@ test(
       ]);
     });
     await step("dopbase run in the clone sees the same values", async () => {
-      expect(await injected(ref, "API_KEY")).toBe(apiKey);
-      expect(await injected(ref, "DATABASE_URL")).toBe(dbUrl);
+      expect(await injected(app, ref, "API_KEY")).toBe(apiKey);
+      expect(await injected(app, ref, "DATABASE_URL")).toBe(dbUrl);
     });
     const human = await step(
       `dopbase env clone ${source.ref} preview2 --yes`,
@@ -353,8 +345,8 @@ test(
       expect(applied.output).toContain(`Saved secrets in ${env.ref}.`);
     });
     await step("run sees the new key and the old one unchanged", async () => {
-      expect(await injected(env.ref, "NEW_KEY")).toBe(added);
-      expect(await injected(env.ref, "API_KEY")).toBe(kept);
+      expect(await injected(app, env.ref, "NEW_KEY")).toBe(added);
+      expect(await injected(app, env.ref, "API_KEY")).toBe(kept);
     });
   },
 );

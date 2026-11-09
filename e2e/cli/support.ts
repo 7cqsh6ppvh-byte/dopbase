@@ -167,6 +167,24 @@ export async function tempDir(app: App, prefix: string): Promise<string> {
   return mkdtemp(join(base, `${prefix}-`));
 }
 
+/** A child command for `dopbase run` that prints the value of `key`. */
+export function printVar(key: string): string[] {
+  return ["sh", "-c", `printf %s "$${key}"`];
+}
+
+/**
+ * The value `dopbase run <ref>` injects for `key`, read back by a child
+ * shell, as root.
+ */
+export async function injected(
+  app: App,
+  ref: string,
+  key: string,
+): Promise<string> {
+  const result = await app.cli(["run", ref, "--", ...printVar(key)]).ok();
+  return result.stdout;
+}
+
 /** Env for a CLI process signed in as `account` (root by default). */
 export async function signedInEnv(
   app: App,
