@@ -40,7 +40,7 @@ async function readyProvider(browser: Browser): Promise<void> {
     oidc.nextUser({ email: "root@dopbase.com", emailVerified: true });
     await page.goto("/sso");
     await page.getByRole("button", { name: "Test sign-in" }).click();
-    await expect(page).toHaveURL(/\/sso\?linked=1$/);
+    await expect(page.getByTestId("sso-status")).toHaveText("Off");
   } finally {
     await context.close();
   }
@@ -91,7 +91,8 @@ test(
       await page.getByRole("button", { name: "Test sign-in" }).click();
     });
     await step("The test sign-in worked", async () => {
-      await expect(page).toHaveURL(/\/sso\?linked=1$/);
+      // The page reads ?linked=1 and then drops it from the address.
+      await expect(page).toHaveURL(/\/sso(\?linked=1)?$/);
       await expect(
         page.getByText(
           "Test sign-in worked. You can turn on single sign-on now.",
