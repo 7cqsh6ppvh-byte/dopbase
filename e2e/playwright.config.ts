@@ -1,21 +1,38 @@
 import { defineConfig, devices } from "@playwright/test";
 
-// global-setup.ts starts the server on this port, so baseURL is known before
-// any worker starts. Set E2E_PORT if it clashes with something local.
-export const e2ePort = Number(process.env.E2E_PORT ?? 18390);
+// Every spec file boots its own server through useServer() in
+// harness/index.ts, so files run in parallel and tests inside a file run in
+// order. All output goes to ../.e2e/, which git ignores.
+const agent = Boolean(process.env.E2E_AGENT);
+const ci = Boolean(process.env.CI);
 
 export default defineConfig({
-  globalSetup: "./global-setup.ts",
   testMatch: "**/*.spec.ts",
-  // One shared server holds state, so tests run one at a time.
-  workers: 1,
-  reporter: process.env.CI ? "github" : "list",
+  outputDir: "../.e2e/results",
+  fullyParallel: false,
+  workers: ci ? 2 : "50%",
+  retries: ci ? 1 : 0,
+  timeout: 30_000,
+  expect: { timeout: 10_000 },
+  reporter: [
+    ["./harness/reporter.ts", { outputFile: "../.e2e/last-run.json" }],
+    ["html", { outputFolder: "../.e2e/playwright", open: "never" }],
+    [agent ? "null" : "list"],
+  ],
   use: {
-    baseURL: `http://127.0.0.1:${e2ePort}`,
     trace: "retain-on-failure",
+    screenshot: "only-on-failure",
+    video: "retain-on-failure",
   },
   projects: [
+    { name: "cli", testDir: "./cli" },
     { name: "api", testDir: "./api" },
     { name: "ui", testDir: "./ui", use: { ...devices["Desktop Chrome"] } },
+    {
+      name: "journeys",
+      testDir: "./journeys",
+      timeout: 120_000,
+      use: { ...devices["Desktop Chrome"] },
+    },
   ],
 });

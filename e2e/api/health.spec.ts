@@ -1,7 +1,21 @@
-import { expect, test } from "../fixtures.ts";
+import { about, expect, step, test, useServer } from "../harness/index.ts";
 
-test("health answers ok", async ({ request }) => {
-  const response = await request.get("/api/v1/health");
-  expect(response.ok()).toBe(true);
-  expect(await response.json()).toMatchObject({ success: true });
-});
+const app = useServer();
+
+test(
+  "health answers ok",
+  {
+    tag: "@smoke",
+    annotation: about(
+      "The health endpoint answers 200 with success true on a fresh server.",
+    ),
+  },
+  async () => {
+    const api = await app.anonymousApi();
+    await step("GET /api/v1/health", async () => {
+      const health = await api.get("/health");
+      expect(health.status).toBe(200);
+      expect(health.body).toMatchObject({ success: true });
+    });
+  },
+);
