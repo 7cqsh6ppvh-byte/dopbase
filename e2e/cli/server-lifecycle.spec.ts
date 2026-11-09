@@ -18,71 +18,75 @@ test(
   },
   async () => {
     const instance = await Instance.create(app, "fresh");
-    const foreground = await step(
-      "dopbase server start --no-web-ui on an empty data dir",
-      async () =>
-        instance
-          .cli(["server", "start", "--no-web-ui", ...instance.listen], {
-            DOPBASE_ROOT_EMAIL: "",
-          })
-          .fails(1),
-    );
-    await step("It says the instance needs setup", async () => {
-      expect(foreground.stderr).toContain(
-        "This instance needs setup before it can start.",
+    try {
+      const foreground = await step(
+        "dopbase server start --no-web-ui on an empty data dir",
+        async () =>
+          instance
+            .cli(["server", "start", "--no-web-ui", ...instance.listen], {
+              DOPBASE_ROOT_EMAIL: "",
+            })
+            .fails(1),
       );
-      expect(foreground.stderr).toContain("dopbase server setup");
-    });
-    await step("No data dir was created", async () => {
-      expect(existsSync(instance.dataDir)).toBe(false);
-    });
-
-    const background = await step(
-      "dopbase server start --background --no-web-ui",
-      async () =>
-        instance
-          .cli(
-            [
-              "server",
-              "start",
-              "--background",
-              "--no-web-ui",
-              ...instance.listen,
-            ],
-            { DOPBASE_ROOT_EMAIL: "" },
-          )
-          .fails(1),
-    );
-    await step(
-      "It refuses the same way and still creates nothing",
-      async () => {
-        expect(background.stderr).toContain("dopbase server setup");
+      await step("It says the instance needs setup", async () => {
+        expect(foreground.stderr).toContain(
+          "This instance needs setup before it can start.",
+        );
+        expect(foreground.stderr).toContain("dopbase server setup");
+      });
+      await step("No data dir was created", async () => {
         expect(existsSync(instance.dataDir)).toBe(false);
-      },
-    );
+      });
 
-    const json = await step(
-      "dopbase --json server start --background --no-web-ui",
-      async () =>
-        instance
-          .cli(
-            [
-              "--json",
-              "server",
-              "start",
-              "--background",
-              "--no-web-ui",
-              ...instance.listen,
-            ],
-            { DOPBASE_ROOT_EMAIL: "" },
-          )
-          .fails(1),
-    );
-    await step("The JSON answer has code SETUP_REQUIRED", async () => {
-      const body = JSON.parse(json.stdout);
-      expect(body.success).toBe(false);
-      expect(body.info.code).toBe("SETUP_REQUIRED");
-    });
+      const background = await step(
+        "dopbase server start --background --no-web-ui",
+        async () =>
+          instance
+            .cli(
+              [
+                "server",
+                "start",
+                "--background",
+                "--no-web-ui",
+                ...instance.listen,
+              ],
+              { DOPBASE_ROOT_EMAIL: "" },
+            )
+            .fails(1),
+      );
+      await step(
+        "It refuses the same way and still creates nothing",
+        async () => {
+          expect(background.stderr).toContain("dopbase server setup");
+          expect(existsSync(instance.dataDir)).toBe(false);
+        },
+      );
+
+      const json = await step(
+        "dopbase --json server start --background --no-web-ui",
+        async () =>
+          instance
+            .cli(
+              [
+                "--json",
+                "server",
+                "start",
+                "--background",
+                "--no-web-ui",
+                ...instance.listen,
+              ],
+              { DOPBASE_ROOT_EMAIL: "" },
+            )
+            .fails(1),
+      );
+      await step("The JSON answer has code SETUP_REQUIRED", async () => {
+        const body = JSON.parse(json.stdout);
+        expect(body.success).toBe(false);
+        expect(body.info.code).toBe("SETUP_REQUIRED");
+      });
+    } finally {
+      await instance.stop();
+    }
   },
 );
 

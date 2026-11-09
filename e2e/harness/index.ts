@@ -194,12 +194,14 @@ export class App {
   /** The API as root, or as `account`, through a browser session. */
   get api(): ApiClient {
     return new Proxy({} as ApiClient, {
-      get:
-        (_, prop) =>
-        async (...args: unknown[]) => {
+      get: (_, prop) => {
+        // Not a thenable, or `await app.api` would hang.
+        if (prop === "then") return undefined;
+        return async (...args: unknown[]) => {
           const client = await this.apiAs(ROOT);
           return (client as any)[prop](...args);
-        },
+        };
+      },
     });
   }
 

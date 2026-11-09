@@ -300,7 +300,11 @@ export async function withSeedServer<T>(
         sessionKind: "browser",
       }),
     });
-    const csrf = ((await login.json()) as any).data.csrfToken as string;
+    const loginBody: any = await login.json();
+    if (!login.ok) {
+      throw new Error(`Seed server login: ${JSON.stringify(loginBody)}`);
+    }
+    const csrf = loginBody.data.csrfToken as string;
     const cookie = login.headers
       .getSetCookie()
       .map((c) => c.split(";")[0])

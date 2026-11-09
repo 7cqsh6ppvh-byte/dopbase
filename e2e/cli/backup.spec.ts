@@ -56,13 +56,17 @@ test(
       expect(bytes.includes(Buffer.from(value))).toBe(false);
     });
     const human = await step("dopbase backup", async () =>
-      app.cli(["backup"]).stdout(),
+      app.cli(["backup"]).ok(),
     );
     await step(
       "It says Backup complete and warns about the master key",
       async () => {
-        expect(human).toContain("Backup complete.");
-        expect(human).toMatch(/Filename:\s+dopbase_backup_\S+\.dop/);
+        expect(human.stdout).toContain("Backup complete.");
+        expect(human.stdout).toMatch(/Filename:\s+dopbase_backup_\S+\.dop/);
+        // The warning goes to stderr.
+        expect(human.stderr).toContain(
+          "Warning: This backup uses the instance master key. Restoring it on another server requires both files.",
+        );
       },
     );
     const again = await step(

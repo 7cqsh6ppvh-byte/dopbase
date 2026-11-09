@@ -244,11 +244,12 @@ test(
       expect(table).toMatch(/laptop\s+ptk_\w+\s+revoked/);
     });
     await step("The revoked token no longer works", async () => {
-      await app
+      const refused = await app
         .cliRaw(["project", "list"], {
           env: await tokenEnv(created.plaintextToken),
         })
         .fails(1);
+      expect(refused.stderr).toMatch(/^Error: AUTHENTICATION_INVALID: /);
     });
     const root = await step(
       "dopbase token personal create --name x as root",
@@ -319,7 +320,8 @@ test(
         app.cliRaw(["secret", "list", outOfScope.ref], { env }).fails(1),
     );
     await step("The other project is out of reach", async () => {
-      expect(outside.stderr).toMatch(/^Error: \w+: /);
+      // Not found rather than denied, so the token can't tell it exists.
+      expect(outside.stderr).toMatch(/^Error: ENVIRONMENT_NOT_FOUND: /);
     });
     const values = await step(
       `DOPBASE_TOKEN=dpp_… dopbase export ${inScope.ref} --stdout`,
@@ -327,7 +329,7 @@ test(
         app.cliRaw(["export", inScope.ref, "--stdout"], { env }).fails(1),
     );
     await step("Metadata level can't read values", async () => {
-      expect(values.stderr).toMatch(/^Error: \w+: /);
+      expect(values.stderr).toMatch(/^Error: AUTHORIZATION_DENIED: /);
       expect(values.stdout).toBe("");
     });
     const write = await step(
@@ -341,7 +343,7 @@ test(
           .fails(1),
     );
     await step("Metadata level can't write either", async () => {
-      expect(write.stderr).toMatch(/^Error: \w+: /);
+      expect(write.stderr).toMatch(/^Error: AUTHORIZATION_DENIED: /);
       const keys = await app
         .cli(["--json", "secret", "list", inScope.ref])
         .json<any[]>();

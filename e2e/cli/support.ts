@@ -74,16 +74,29 @@ export async function pty(
       ? `script -q /dev/null ${inner}`
       : `script -qfec ${shellQuote(inner)} /dev/null`;
   const run = `cat | { ${scriptCommand}; printf '\\n${EXIT_MARKER}%s\\n' "$?"; }`;
+  // Its own process group, so a kill reaches cat and script too. Killing
+  // only sh would leave them holding the pipes, and "close" would never come.
   const child = spawn("sh", ["-c", run], {
     env: cleanEnv({ TERM: "xterm-256color", ...opts.env }),
+    detached: true,
   });
   let raw = "";
   let code: number | null = null;
   let exited = false;
+  let closedYet = false;
+  let timedOut = false;
   let waiter: (() => void) | undefined;
+  const killGroup = () => {
+    try {
+      process.kill(-child.pid!, "SIGKILL");
+    } catch {
+      // Already gone.
+    }
+  };
   const onData = (chunk: Buffer) => {
     raw += chunk.toString();
-    const marker = raw.match(new RegExp(`${EXIT_MARKER}(\\d+)`));
+    // Wait for the newline printf ends with: a chunk can split the code.
+    const marker = raw.match(new RegExp(`${EXIT_MARKER}(\\d+)\\r?\\n`));
     if (marker && !exited) {
       code = Number(marker[1]);
       raw = raw.slice(0, marker.index);
@@ -95,13 +108,15 @@ export async function pty(
   child.stdout.on("data", onData);
   child.stderr.on("data", onData);
   const closed = once(child, "close").then(() => {
+    closedYet = true;
     exited = true;
     waiter?.();
   });
-  const timer = setTimeout(
-    () => child.kill("SIGKILL"),
-    opts.timeoutMs ?? 30_000,
-  );
+  const timeoutMs = opts.timeoutMs ?? 30_000;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    killGroup();
+  }, timeoutMs);
 
   let cursor = 0;
   try {
@@ -127,9 +142,12 @@ export async function pty(
             done();
           } else if (exited) {
             waiter = undefined;
+            const why = timedOut
+              ? `was still waiting after ${timeoutMs} ms for`
+              : "exited before showing";
             fail(
               new Error(
-                `dopbase ${args.join(" ")} exited before showing ${String(step.wait)}:\n${plain(raw)}`,
+                `dopbase ${args.join(" ")} ${why} ${String(step.wait)}:\n${plain(raw)}`,
               ),
             );
           }
@@ -140,12 +158,17 @@ export async function pty(
       child.stdin.write(step.send);
     }
     await closed;
+    if (timedOut) {
+      throw new Error(
+        `dopbase ${args.join(" ")} didn't finish within ${timeoutMs} ms:\n${plain(raw)}`,
+      );
+    }
     return { code, output: plain(raw) };
   } finally {
     clearTimeout(timer);
-    if (child.exitCode === null && child.signalCode === null) {
+    if (!closedYet) {
       child.stdin.end();
-      child.kill("SIGKILL");
+      killGroup();
     }
     try {
       await test.info().attach(`pty: dopbase ${args.join(" ")}`, {
@@ -221,22 +244,25 @@ export async function browserLogin(
   const route =
     opts.decision === "deny" ? "/auth/cli/deny" : "/auth/cli/approve";
   let answered: Promise<unknown> | undefined;
+  // Kept until the login finishes, so a failed approval surfaces as itself
+  // instead of as an unhandled rejection mid-login.
+  let answerError: { error: unknown } | undefined;
   const result = await app.cliRaw(["login", "--browser"], {
     env,
     timeoutMs: 45_000,
     onStderr: (text) => {
       const code = text.match(/shows this code:\s+(\S+)/)?.[1];
       if (code && !answered) {
-        answered = approver.send(
-          "POST",
-          route,
-          { userCode: code },
-          { record: false },
-        );
+        answered = approver
+          .send("POST", route, { userCode: code }, { record: false })
+          .catch((error: unknown) => {
+            answerError = { error };
+          });
       }
     },
   });
   await answered;
+  if (answerError) throw answerError.error;
   return result;
 }
 

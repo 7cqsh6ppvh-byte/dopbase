@@ -348,22 +348,32 @@ test.describe.serial(`restore a ${seed.version} backup`, () => {
           expect(JSON.stringify(page.items[0].metadata)).toContain("0.1.x");
         },
       );
-      await step("The project's 0.1.9 history is there", async () => {
-        const page = expectOk(
-          await app.api.get(
-            `/audit-events?projectId=${seed.project.id}&limit=200`,
-          ),
-        );
-        const archived = await app.api.must(
+      await step("Every 0.1.9 audit event is kept", async () => {
+        const page = expectOk(await app.api.get("/audit-events?limit=200"));
+        expect(page.nextCursor, "more than one page of events").toBeNull();
+        const restore = await app.api.must(
           "GET",
           "/audit-events?action=backup.restored_bootstrap",
           undefined,
           QUIET,
         );
+        const restoredAt = restore.items[0].createdAt;
         const archivedCount =
-          archived.items[0].metadata.upgrade?.archivedAuditRecords ?? 0;
-        // Records from before 0.1.x chained its log go to the archive instead.
-        expect(page.items.length + archivedCount).toBeGreaterThan(0);
+          restore.items[0].metadata.upgrade?.archivedAuditRecords ?? 0;
+        // Events from before the restore came from 0.1.9. Records from
+        // before 0.1.x chained its log go to the archive instead.
+        const carried = page.items.filter(
+          (e: { createdAt: string }) => e.createdAt < restoredAt,
+        );
+        expect(carried.length + archivedCount).toBeGreaterThanOrEqual(
+          seed.auditEventsBefore,
+        );
+        expect(
+          carried.some(
+            (e: { action: string; projectId: string | null }) =>
+              e.action === "project.created" && e.projectId === seed.project.id,
+          ) || archivedCount > 0,
+        ).toBe(true);
       });
     },
   );
@@ -380,7 +390,12 @@ test(
   async () => {
     const root = await mkdtemp(join(tmpdir(), "dopbase-e2e-old-"));
     try {
-      spawnSync("tar", ["-xzf", join(FIXTURE, "data-dir.tar.gz"), "-C", root]);
+      const untar = spawnSync(
+        "tar",
+        ["-xzf", join(FIXTURE, "data-dir.tar.gz"), "-C", root],
+        { encoding: "utf8" },
+      );
+      expect(untar.status, `tar failed: ${untar.stderr}`).toBe(0);
       const before = readFileSync(join(root, "data", "dopbase.db")).toString(
         "base64",
       );
