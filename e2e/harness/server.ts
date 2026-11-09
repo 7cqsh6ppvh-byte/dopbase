@@ -112,8 +112,9 @@ function waitForBoot(
     );
     const onData = (chunk: Buffer) => {
       output += chunk.toString();
-      const match = output.match(/^setup_\S+/m);
-      if (expectToken && match) finish(undefined, { setupToken: match[0] });
+      // The trailing \s waits for the whole token when a chunk splits it.
+      const match = output.match(/^(setup_\S+)\s/m);
+      if (expectToken && match) finish(undefined, { setupToken: match[1] });
     };
     const onExit = (code: number | null) =>
       finish(new Error(`Server exited with code ${code}:\n${output}`));
@@ -275,6 +276,8 @@ export type RunOptions = {
   /** Called with each chunk of stderr, e.g. to read a login code. */
   onStderr?: (text: string) => void;
   timeoutMs?: number;
+  /** False keeps setup and cleanup calls out of CLI coverage. */
+  record?: boolean;
 };
 
 /** Runs the dopbase CLI with a clean environment plus `env`. */

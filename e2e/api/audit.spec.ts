@@ -269,10 +269,13 @@ test(
       expect(result.anchor).toBeTruthy();
     });
     await step("A wrong anchor hash fails verification", async () => {
-      const result = await app.api.get(
-        `/audit-events/verify?anchorSeq=${report.headSeq}&anchorHash=${"0".repeat(64)}`,
+      const result = expectOk(
+        await app.api.get(
+          `/audit-events/verify?anchorSeq=${report.headSeq}&anchorHash=${"0".repeat(64)}`,
+        ),
       );
-      expect(result.status === 200 ? result.data.ok : false).toBe(false);
+      expect(result.ok).toBe(false);
+      expect(result.anchor.status).toBe("mismatch");
     });
     await step("anchorSeq without anchorHash is 400", async () => {
       expectError(

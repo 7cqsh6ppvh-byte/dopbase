@@ -406,7 +406,7 @@ export class Instance {
     this.foreground.length = 0;
     await this.app.cliRaw(
       ["--data-dir", this.dataDir, "server", "stop", "--timeout", "2"],
-      { env: this.env },
+      { env: this.env, record: false },
     );
   }
 }

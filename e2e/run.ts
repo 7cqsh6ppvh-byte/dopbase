@@ -69,7 +69,8 @@ function newestMtime(path: string): number {
   if (!existsSync(path)) return 0;
   const stat = statSync(path);
   if (!stat.isDirectory()) return stat.mtimeMs;
-  let newest = 0;
+  // The directory's own time moves when a file in it is deleted or renamed.
+  let newest = stat.mtimeMs;
   for (const entry of readdirSync(path)) {
     if (
       entry === "node_modules" ||
@@ -102,11 +103,14 @@ function ensureBinary(agent: boolean): void {
   if (process.env.DOPBASE_BIN) return;
   const binary = join(ROOT, "app/target/release/dopbase");
   const uiIndex = join(ROOT, "ui/dist/index.html");
-  const uiStale =
-    newestMtime(join(ROOT, "ui/src")) > newestMtime(uiIndex) ||
-    !existsSync(uiIndex);
+  const uiSources = Math.max(
+    newestMtime(join(ROOT, "ui/src")),
+    newestMtime(join(ROOT, "ui/public")),
+    newestMtime(join(ROOT, "ui/index.html")),
+  );
+  const uiStale = uiSources > newestMtime(uiIndex) || !existsSync(uiIndex);
   if (uiStale) {
-    if (agent) console.log("Building the Admin UI (ui/src changed)…");
+    if (agent) console.log("Building the Admin UI (its sources changed)…");
     if (run("bun", ["run", "build:ui"], agent) !== 0) process.exit(1);
   }
   const sources = Math.max(
