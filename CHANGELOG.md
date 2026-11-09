@@ -4,63 +4,45 @@ All notable changes to Dopbase are documented in this file.
 
 ## Unreleased
 
+## 0.2.0 - 2026-11-10
+
+[Dopbase](https://dopbase.com) 0.2.0 adds roles, grants and groups, so you can
+give people access per project or per environment. It also adds personal
+tokens, AI agent accounts with an owner, protected environments, and a Compare
+tab for environments.
+
+The Admin UI is reorganized around a Projects tree. Single
+sign-on and people management are off by default, and runner tokens always
+expire. 0.2.0 won't start on a 0.1.x data directory, so reinstalling over 0.1.10
+doesn't upgrade it: back up on 0.1.x and restore into a fresh 0.2.0 as described
+in [Upgrade to 0.2.0](docs/self-hosting/upgrade-to-0-2.md). Several API fields,
+error messages and the backup format change; see the **Breaking** entries.
+
 ### Added
 
 - `dopbase restore`, the **Backups** upload and restore during setup take
-  0.1.x backups and upgrade them on the way in. The responses add an optional
-  `upgrade` report of rows left out and values changed, which the CLI and Admin
-  UI show. Audit records from before 0.1.x had a hash chain travel inside the
-  upgraded backup and reach `audit-archive/` only when it is restored, so
-  uploading one leaves this server's archive alone. See
-  [Upgrade to 0.2.0](docs/self-hosting/upgrade-to-0-2.md).
-
-- `dopbase admin passcode <email>` signs an account in to the Admin UI
-  without a password. Run it on the server machine while the server runs; it
-  prints a one-time passcode and a `/launch#identity=…&passcode=…` link that
-  opens Projects as that account. The passcode lasts 60 seconds (`--ttl`, 15 to
-  600), works once, and is deleted after five wrong tries. AI agents, turned-off
-  accounts, and anyone but root while single sign-on is required are refused.
-  `POST /api/v1/auth/launch` trades the passcode for a browser session, and
-  every failure answers `401` `PASSCODE_INVALID`. Failed tries are limited per
-  email and client address, IPv6 clients share one budget per /64, and tries
-  sent at once can't get past it. Tries while no passcode is live don't count
-  against the email, so someone who only knows the email can't lock its owner
-  out. They count against the client address instead: after five, that
-  address's further tries are refused without a database write or audit
-  event, while a passcode that is waiting still works. If the server
-  doesn't answer, the `/launch` page offers to send the same passcode again.
-  It refuses while the CLI is connected to a different server.
+  0.1.x backups and upgrade them on the way in, with a report of what was left
+  out or changed. See [Upgrade to 0.2.0](docs/self-hosting/upgrade-to-0-2.md).
+- `dopbase admin passcode <email>`, run on the server machine, prints a
+  one-time passcode and a `/launch` link that signs that account in to the
+  Admin UI. It lasts 60 seconds (`--ttl`) and works once. API:
+  `POST /api/v1/auth/launch`, which answers `401` `PASSCODE_INVALID` on failure.
 - `DOPBASE_SSO`, `DOPBASE_RBAC` and `DOPBASE_RBAC_ROLES` (`sso`, `rbac`,
   `rbac_roles` in `server.toml`) turn on single sign-on, people and group
-  management, and custom roles. `GET /api/v1/auth/session` lists them in
-  `features`; a feature that's off answers `403` `FEATURE_DISABLED`. Without
-  RBAC, admins can still set someone a new password. A grant to an AI agent
-  has `principalType` `agent`.
-- `DOPBASE_RBAC_MAX_USERS` (`rbac_max_users` in `server.toml`) caps how many
-  active people an instance holds while RBAC is on. Root, AI agents and
-  disabled accounts don't count, and `0` or leaving it unset means no limit.
-  At the limit, adding or enabling someone answers `409`
-  `USER_LIMIT_REACHED`. The session carries `maxUsers` and each user carries
-  `countsTowardLimit`, the Users page shows the active user count, and once
-  the limit is full the console turns off **Add user** and **Turn account
-  back on**. The Status page warns too.
-- AI agents have their own capabilities. `agents.view` creates agents and
-  runs the ones you own, `agents.view_all` shows every agent, and
-  `agents.manage` changes, deletes, or transfers anyone's. Admins get all
-  three, Members get `agents.view`, and Auditors get `agents.view_all`.
-  Giving someone else's agent access takes `agents.manage` on top of project
-  manager. `agents.manage` lists the people who could own an agent, so it can
-  hand one over without `users.view`, but creating an agent takes
-  `agents.view`, because its creator owns it. An agent that `agents.manage`
-  disables stays off until `agents.manage` enables it again. `ownerId` on
-  `POST /api/v1/agents` answers `400` `OWNER_NOT_SETTABLE`.
-- An agent's owner gives it access without being a project manager, only where
-  they reach and up to their own level there. Accounts carry `ownerEmail`.
+  management, and custom roles. A feature that's off answers `403`
+  `FEATURE_DISABLED`.
+- `DOPBASE_RBAC_MAX_USERS` (`rbac_max_users`) caps active people while RBAC is
+  on. Root, AI agents and disabled accounts don't count. At the limit, adding
+  or enabling someone answers `409` `USER_LIMIT_REACHED`.
 - Roles and grants. A role holds capabilities and caps the access its grants
   can give; Admin, Member, Auditor and AI agent are built in. A grant gives a
   user or group a level, from `metadata` to `project_manager`, on all
   projects, one project or one environment. `GET /api/v1/auth/session` adds
   `roleName`, `capabilities` and `maxLevel`.
+- AI agent capabilities: `agents.view` creates agents and runs your own,
+  `agents.view_all` shows every agent, and `agents.manage` changes anyone's.
+  Members can create agents, and an agent's owner can give it access up to
+  their own. `ownerId` on `POST /api/v1/agents` answers `OWNER_NOT_SETTABLE`.
 - **Access** tab on the project page lists who reaches the project, and
   project managers give or remove access there. API: `PUT /api/v1/grants`,
   `DELETE /api/v1/grants/{id}`, `GET /api/v1/projects/{ref}/access` and
@@ -79,16 +61,17 @@ All notable changes to Dopbase are documented in this file.
   `dopbase access --project <ref>` lists who reaches a project.
 - Protected environments, which a project grant below project manager doesn't
   reach. Turn protection on from Access or with `{"protected": true}` on
-  `PATCH /api/v1/environments/{id}`, or create one already protected with
-  `{"protected": true}` on `POST /api/v1/projects/{ref}/environments`.
-  Project setup creates production that way, so it is never open to project
-  grants, even for a moment.
+  `PATCH /api/v1/environments/{id}` or `POST /api/v1/projects/{ref}/environments`.
 - **Compare** tab on the project page shows which keys match, differ or are
   missing across up to four environments, and fills a missing key from
   another environment without showing the value. API:
   `GET /api/v1/environments/{id}/compare`,
   `POST /api/v1/environments/{id}/secrets/{key}/copy`, and `"createOnly": true`
   on `PUT /api/v1/environments/{id}/secrets/{key}` to refuse a key that exists.
+- Guided setup: a checklist on Projects until the first project exists, a
+  development, staging and protected production list for an empty project, and
+  copy or `.env` import for an empty environment
+  (`POST /api/v1/environments/{id}/copy-secrets`).
 - Environment IDs in the console. Click one to copy it, then use it in place
   of `project/environment`, as in `dopbase run env_918204 -- npm start`.
 - **Activity** tab with the audit trail for an environment or its project,
@@ -96,9 +79,8 @@ All notable changes to Dopbase are documented in this file.
 - **Settings** tab where project managers rename the project and protect,
   rename or delete its environments.
 - **AI agents** page for token-only accounts used by bots and CI, with an
-  owner, **Transfer owner** and **New token**, which replaces the agent's
-  token in one step (`"replaceExisting": true` on
-  `POST /api/v1/agents/{id}/tokens`).
+  owner, **New token** and **Transfer owner**, which revokes the agent's
+  tokens. API: `"replaceExisting": true` on `POST /api/v1/agents/{id}/tokens`.
 - A page for each person and each group, with tabs for their access, groups
   or members, and tokens. Access shows where every grant comes from.
 - Disable an account without deleting it: it is signed out and its tokens
@@ -113,138 +95,50 @@ All notable changes to Dopbase are documented in this file.
 - **Forgot password?** on the sign-in page says who can reset it.
 - `GET /api/v1/users/identities` returns only each account's `id` and
   `email`.
-- Health checks on `GET /api/v1/status` for accounts with `instance.view`, and
-  `POST /api/v1/status/checks/run` to run them now.
+- Health checks on the Status page and `GET /api/v1/status`, with a fix button
+  for each failing one, **Run checks**, **Copy diagnostics** and a **Disk
+  usage** card. `POST /api/v1/status/checks/run` runs them now.
 - `update_check` in `server.toml` (or `DOPBASE_UPDATE_CHECK=true`) lets the
   Status page say when a newer release is out. It is off by default.
 - `GET /api/v1/runtime/secrets` gives a runner token the secrets of its own
-  environment, so an SDK needs only the server URL and the token. It returns
-  a `revision` and an `ETag`; a matching `If-None-Match` gets a `304` that
-  reads no ciphertext and writes no audit event. The `ETag` also changes when
-  the project or environment is renamed. `?reference=` checks the environment
-  first.
+  environment, so an SDK needs only the server URL and the token. It supports
+  `ETag` and `If-None-Match`.
 
 ### Changed
 
 - **Breaking:** 0.2.0 stores its data in a new schema and won't start on a
   0.1.x data directory. Back up on 0.1.x, then run `dopbase restore` on a fresh
   0.2.0. Everyone signs in again afterwards.
-- **Breaking:** Backups are written as `DOPBASE_BACKUP_V3`, which 0.1.x can't
-  restore.
-- **Breaking:** Restore during setup checks the setup token before it reads the
-  file or the master key. Send it in `X-Dopbase-Setup-Token` or as the form
-  field before `file` and `master_key`; otherwise it answers `400`
-  `SETUP_TOKEN_REQUIRED`. A `setup_token` field over 256 bytes or a
-  `master_key` field over 1 KiB answers `400` `MULTIPART_FIELD_TOO_LARGE`.
-- **Breaking:** Runner tokens always expire: 90 days by default, a year at
-  most. `--expires-in never` and `expiresIn: "never"` answer `400`
-  `EXPIRY_INVALID`. Runner tokens restored from 0.1.x expire within 365 days.
-- Personal tokens restored from 0.1.x expire when their role's longest token
-  lifetime runs out, counted from when they were made, since 0.2.0 refuses an
-  older token anyway. A token already past that comes across expired, and the
-  upgrade report counts it.
-- Timestamps in API responses look like `2026-11-08T09:30:00.000Z`, with
-  milliseconds and `Z` instead of `+00:00`.
-- Uploading and restoring a backup get 15 minutes before they time out,
-  instead of 30 seconds.
-- CLI commands against an `http://` server start about 100 ms faster on macOS,
-  because they no longer load the system root certificates they don't need.
-  Single sign-on builds its HTTP client once per server process instead of
-  once per sign-in.
-
-- Example emails in CLI help, the sign-in and setup placeholders, and the docs
-  use `dopbase.com` addresses, such as `root@dopbase.com`.
-- `dopbase client connect local` no longer needs the local server to be
-  running. If the connection is refused, it switches after confirmation and
-  tells you to run `dopbase server start` and `dopbase login`. A DNS or TLS
-  failure still stops the switch. `local` now follows the
-  instance's public URL from `server.toml` or `DOPBASE_PUBLIC_URL` instead of
-  always meaning `http://localhost:8840`. Passing your own instance's URL works
-  the same way. Something that answers but isn't Dopbase is still refused,
-  and other servers still have to be reachable. With nothing saved, `local`
-  stays on the default address when that already reaches this machine's
-  server, so it doesn't switch or sign you out. `--json` output adds
-  `server_reachable`. See [client connect](docs/cli/client-connect.md#return-to-the-local-server).
 - **Breaking:** Single sign-on and people management are off by default. If
   you use them, set `DOPBASE_SSO=true` and `DOPBASE_RBAC=true` before
   upgrading, or accounts that only sign in with single sign-on are locked out.
-- Audit records are kept for 365 days by default, and
-  `audit_retention_days = 0` keeps them forever. Leaving the setting out used
-  to keep everything, so an instance whose `server.toml` has no
-  `audit_retention_days` line starts archiving records older than a year to
-  `audit-archive/` after the upgrade. Set it to `0` to keep the whole log. New
-  instances apply retention from their first start instead of after a
-  restart.
-- The sidebar's **People & access** section is now **Access**, which fits
-  members who only see AI agents as well as admins.
-- Opening Single sign-on, Groups or Roles while the server has that feature
-  off says what it needs and that a server administrator can turn it on, with
-  a **docs** link to optional features instead of the setting to change.
-- The role editor uses the full page width. Each section has its
-  explanation beside its fields, and a Summary before **Create role** shows how
-  far the role reaches, what holders can do, their tokens, who can give it
-  (built-in roles with `users.manage` that cover it) and the closest built-in
-  role, with a warning for broad roles.
-- Members can create AI agents. `users.view` and `users.manage` no longer
-  reach agents, `GET /api/v1/agents` lists only the agents you may see, and a
-  new owner needs `agents.view` instead of `users.view`.
-- **Breaking:** People and AI agents are stored and served apart. Every
-  account has a row in `accounts`, plus one in `users` for a person or in
-  `agents` for an AI agent. `/api/v1/users` now lists, adds and changes
-  people only, and answers `400` `ROLE_INVALID` for a role that uses tokens
-  only. AI agents use `GET` and `POST /api/v1/agents`, `GET`, `PATCH` and
-  `DELETE /api/v1/agents/{id}`, and `/disable`, `/enable`, `/access` and
-  `/tokens` under it. An agent has a `name` instead of an `email`, and new ones
-  get an `agt_` id. An id of the other kind gets the answer a missing id gets,
-  so the answer doesn't give away which kind an id is. `me` under
-  `/api/v1/agents` only ever means an AI agent. Grants take `principalType`
-  `agent` for an AI agent, and group members carry `kind` (`user` or
-  `agent`), so an agent restored from 0.1.x with a `usr_` id still links to
-  its own page. Someone who manages agents but not people now gets `404`
-  `AGENT_NOT_FOUND` for a mistyped id on `/access` and `/tokens` too.
-  `ownerId` on `POST /api/v1/users` answers `400` `OWNER_INVALID`, as it does
-  on `PATCH`. The database itself now refuses a session, passcode or single
-  sign-on link for an agent, and an agent owned by anything but a person. An
-  account missing its person or agent details is left out of lists and the
-  **Status** page flags it. Restoring a 0.1.x backup sorts its accounts into
-  the new tables.
-- Deleting a person while someone hands them an AI agent answers `409`
-  `OWNS_AI_AGENTS` instead of a server error.
-- The role editor no longer lists `grants.manage`, which Dopbase doesn't check
-  yet. A role that has it keeps it.
+- **Breaking:** Audit records are kept for 365 days by default. A
+  `server.toml` with no `audit_retention_days` line starts archiving older
+  records to `audit-archive/` after the upgrade; set it to `0` to keep all.
+- **Breaking:** Backups are written as `DOPBASE_BACKUP_V3`, which 0.1.x can't
+  restore.
+- **Breaking:** Restore during setup needs the setup token before the file and
+  master key, in `X-Dopbase-Setup-Token` or as the first form field. Otherwise
+  it answers `400` `SETUP_TOKEN_REQUIRED`; oversized fields answer
+  `MULTIPART_FIELD_TOO_LARGE`.
+- **Breaking:** Runner tokens always expire: 90 days by default, a year at
+  most, and new ones pick a lifetime. `--expires-in never` answers
+  `EXPIRY_INVALID`. Runner tokens restored from 0.1.x expire within 365 days.
+- **Breaking:** New runner token names must be lowercase letters, numbers and
+  single hyphens; others get `TOKEN_NAME_INVALID`. Existing tokens keep theirs.
+- **Breaking:** `/api/v1/users` lists and changes people only. AI agents live
+  under `/api/v1/agents`, have a `name` instead of an `email`, and new ones get
+  an `agt_` id. See [identity](docs/reference/identity.md).
 - **Breaking:** Refused admin requests say `Your role does not allow this operation.`
   instead of `This operation requires an administrator.`
 - **Breaking:** `PATCH /api/v1/environments/{id}` returns
   `ENVIRONMENT_UPDATED` instead of `ENVIRONMENT_RENAMED`.
-- **Breaking:** New runner token names must be lowercase letters, numbers and
-  single hyphens; others get `TOKEN_NAME_INVALID`. Existing tokens keep theirs.
-- Service accounts are now AI agent accounts. The upgrade makes each one an
-  agent owned by root with the same reach, and its `dpa_` tokens keep working.
-- The built-in AI agent role reaches up to Write, so an agent can set and
-  rotate secrets where it is granted Write. New agent tokens start on Read
-  instead of Names only.
-- Root's profile has a **Tokens** card that points to **AI agents**, since
-  root has no personal tokens. The **AI agents** page no longer tells root to
-  make one.
-- Root's page under **Users** drops its Access, Groups and Tokens tabs, which
-  were always empty or locked. It shows root's account (with its ID and single
-  sign-on link), a **Full access** card that explains why, and root's five
-  latest audit events with what each touched and the address it came from, to
-  people who can read the whole audit log. Links to the old tabs open the page.
-- New roles sign in with password or single sign-on. The **Signs in with**
-  choice is hidden on **New role** for now, and a duplicate of a token-only
-  role starts on password or single sign-on. Existing roles still show how
-  their holders sign in.
-- The **AI agents** list drops the **Reaches at most** column; an agent's page
-  still shows how far it reaches. **Transfer owner** is hidden when no one
-  else could own the agent.
-- An agent's **Tokens** tab shows state in its own **Status** column and puts
-  the live token first. Revoked and expired tokens follow, dimmed, and past
-  ten the older ones wait behind **Show older**. The tab now says why a new
-  token revokes the old one, and **New token** suggests a name from the
-  agent's, like `main-agent-token`.
-  Long names and places stay on one line and show in full on hover, and
-  columns drop as the table narrows instead of squeezing the name.
+- **Breaking:** `dopbase login` and `dopbase logout` exit with code 1 while
+  `DOPBASE_TOKEN` is set, since the token wins over a saved login. Drop
+  `dopbase logout` from CI cleanup that runs with the token set.
+- Service accounts are now AI agents owned by root with the same reach, and
+  their `dpa_` tokens keep working. The built-in AI agent role reaches up to
+  Write, and new agent tokens start on Read.
 - Lists show only the projects and environments your grants reach, and the
   rest return 404. The upgrade gives admins `project_manager` and members
   `write` on all projects; new members start with no access.
@@ -253,43 +147,29 @@ All notable changes to Dopbase are documented in this file.
 - Nobody can change an account above their own, give a role they don't hold,
   or change their own grants.
 - The audit log shows each reader what their role allows. Auditor and root
-  see every event, and members see their own actions instead of a 403.
+  see every event; members see their own actions and nothing from
+  environments they can't reach.
 - A personal token that reaches values can reveal, export and run without a
   password prompt.
-- Password sign-in refuses disabled and token-only accounts.
+- `dopbase run` with a runner token runs the token's environment and needs no
+  reference. A reference or `DOPBASE_ENV` naming another environment stops the
+  run.
 - `dopbase client status` shows the account's role and how the CLI signed in.
   The JSON output adds `role`.
-- The Status page is rebuilt around the health checks, with a fix button for
-  each failing one, **Run checks** and **Copy diagnostics**.
+- `dopbase client connect local` no longer needs the local server running, and
+  follows the instance's public URL. See
+  [client connect](docs/cli/client-connect.md#return-to-the-local-server).
+- `dopbase admin reset-password` works with the server running or stopped,
+  and prints the data directory it changed.
+- Timestamps in API responses look like `2026-11-08T09:30:00.000Z`, with
+  milliseconds and `Z` instead of `+00:00`.
 - `GET /api/v1/status` returns `null` for a count it couldn't read instead of
   failing. `GET /api/v1/instance` can report `keyAvailability` as `changed`,
   `missing` or `unreadable`.
-- **Give access** opens its own page from an Access tab, and several grants
-  can be removed at once.
-- The project Access tab gives access on that same page, so you can grant
-  several environments at once and levels stop at the person's role. Change
-  level uses the same dialog as on people and groups.
-- Sign in, Setup and CLI approval share a new split layout. Sign in puts
-  single sign-on first and warns when Caps Lock is on.
-- After setup, root sees a **Finish setting up Dopbase** checklist on Projects
-  until the first project exists.
-- A project with no environments offers project managers a setup list that
-  creates development, staging and a protected production.
-- An empty environment offers to copy keys, or keys and values, from another
-  environment, or to import a `.env` file. API:
-  `POST /api/v1/environments/{id}/copy-secrets`; environments add
-  `secretCount`.
-- The Single sign-on page has a status card at the top, and **Test sign-in**
-  comes first until a test works.
-- **Backups** puts each backup's actions in a row menu, and deleting one asks
-  for its file name.
-- **Audit log** filters are chips kept in the address.
-- **Account** has tabs, and **New token** starts from an AI agent or script
-  preset.
-- **Users**, **Groups** and **Roles** are tables with row menus.
-- New Dopbase logo and icon set in the console, docs and README.
-- The sidebar groups pages under Workspace, People & access and Instance, and
-  a page your role can't open shows **No access**.
+- Uploading and restoring a backup get 15 minutes before they time out,
+  instead of 30 seconds.
+- CLI commands against an `http://` server start about 100 ms faster on macOS.
+- A runner token's `last_used_at` is written at most once a minute.
 - **Projects** is a tree: each project opens to list its environments.
 - Environment pages use names, as in `/projects/payments/prod/secrets`. Old
   ID links redirect, and renaming an environment breaks links to its old name.
@@ -297,46 +177,16 @@ All notable changes to Dopbase are documented in this file.
   (press E) and **Run**, which shows how to run an app with its values.
 - The **Secrets** table has a key filter, a .env view and a row menu. **Copy
   value** copies without showing the value and is audited like a reveal.
-- New runner tokens pick a lifetime, and the token dialog shows the
-  `dopbase run` line to use it.
+- The sidebar groups pages under Workspace, Access and Instance, and a page
+  your role can't open shows **No access**.
+- Sign in, Setup and CLI approval have a new layout. Sign in puts single
+  sign-on first and warns when Caps Lock is on.
+- **Backups** puts each backup's actions in a row menu, and deleting one asks
+  for its file name.
+- **Audit log** filters are chips kept in the address.
+- The Admin UI caches what it has read, so going back to a screen is instant.
 - The project page works on phones.
-- `dopbase run` with a runner token runs the token's environment and needs no
-  reference. A reference or `DOPBASE_ENV` naming another environment stops the
-  run before the child starts, and the saved default is ignored. Against an
-  older server the refusal reads the same, and the offline cache still works
-  without a reference.
-- A runner token's `last_used_at` is written at most once a minute, and the
-  requests in between don't touch the database for it.
-- The Admin UI keeps what it has read in a shared cache. Going back to a
-  screen shows its data at once and refreshes it in the background, and a
-  change shows up on every screen that lists it. Signing out, an expired
-  session or signing in as someone else empties the cache.
-- The personal token code moved from `modules/personal_tokens` to
-  `modules/tokens/personal`, next to runner tokens, and its tests moved to
-  match. Routes, the API and behavior are unchanged.
-- The **Source** column on a user's, agent's or group's Access tab has an ⓘ
-  that says what **Direct** and **via** a group mean.
-- An environment's **Tokens** tab drops the **Can** column, since every
-  runner token only reads. The intro now says so, and **New runner token**
-  still shows it.
-- The single sign-on docs explain who can sign in. The Users page is the
-  allow list, so Dopbase has no email domain setting. To turn away people
-  outside your organization, limit sign-in at the provider, for example with
-  Google's **Internal** audience.
-- The Status page's **Disk** card is now **Disk usage**. It shows how much
-  space the data directory takes, with no warning level. Free space on a
-  container or VM disk describes the host, not Dopbase.
-- **Breaking:** `health.disk` in `GET /api/v1/status` returns `usedBytes`
-  instead of `status`, `freeBytes` and `totalBytes`.
-- **Breaking:** `dopbase login` and `dopbase logout` stop with exit code 1
-  while `DOPBASE_TOKEN` is set, because the token takes priority over any
-  saved login. Before, logout printed "Logged out" and you stayed signed in
-  through the token, and login saved a session that was never used. Neither
-  command touches the saved login in that case. A CI job that runs
-  `dopbase logout` as cleanup with the token set now fails: drop that step, or
-  run `env -u DOPBASE_TOKEN dopbase logout` if the job also saved a login.
-- `dopbase admin reset-password` works with the server running or stopped,
-  and prints the data directory it changed.
+- New Dopbase logo and icon set in the console, docs and README.
 
 ### Deprecated
 
@@ -347,66 +197,21 @@ All notable changes to Dopbase are documented in this file.
 
 - **Breaking:** `/api/v1/service-accounts`. Use `POST /api/v1/agents` and
   `/api/v1/agents/{id}/tokens`.
-- **Breaking:** `principalAgent` on grants (use `principalType` `agent`),
-  and `ownerId` and `ownerEmail` on users, which moved to AI agents.
 - **Breaking:** `databaseHealth` and `keyAvailability` from
   `GET /api/v1/status`. They were always `healthy` and `available`.
 - The project rail. Use the Projects tree instead.
 - The `/instance` page. It redirects to `/status`.
-- The `disk.space`, `config.docs` and `people.managers` status checks ("Disk
-  has room", "API docs are on/off" and "Only root can manage this
-  instance").
 
 ### Fixed
 
-- Protecting an environment with Manage inherited from the project committed
-  the change and then answered 404. It's now refused with `409`
-  `ENVIRONMENT_PROTECT_LOCKOUT` and nothing changes.
-- Changing someone's role records the all-projects grant it adds or removes as
-  `grant.set` or `grant.removed`.
-- The Status page's backup-age check counts `dopbase init` and project and
-  environment deletes as changes since the last backup.
-- The factory reset preview counts AI agents and their tokens the way the
-  Status page does.
-- Restoring a backup keeps the restoring account's last sign-in time.
-
-- `dopbase client connect local` works again while `dopbase server start`
-  runs in the foreground. Any foreground server used to block every switch,
-  including a switch to that server. Now Ctrl+C is only needed when you leave
-  the local foreground server for another one. See
-  [client connect](docs/cli/client-connect.md).
+- `dopbase client connect local` works while `dopbase server start` runs in
+  the foreground. See [client connect](docs/cli/client-connect.md).
 - `dopbase admin reset-password` and `dopbase admin factory-reset` refuse
   while the CLI is connected to a different server, instead of changing the
-  local instance. That includes another server on this instance's own port,
-  such as a container published on it, while this instance is stopped. See [server administration](docs/cli/commands.md#server-administration).
+  local instance.
 - `dopbase admin reset-password` no longer creates a data directory, database
   or master key where there is no instance, and no longer upgrades the database.
-- The sign-in artwork no longer shows up blank. Three of the five pictures
-  were inlined as `data:` images, which the Content Security Policy blocks;
-  the UI build now ships every asset as a file.
-- Release builds on macOS 27 no longer fail with `mis-aligned LINKEDIT string pool`
-  while loading `sqlx-macros`.
-- Right after first-run setup, root's role name and session details now show
-  without a reload, and the Users page no longer says root never signed in.
-- **Transfer owner** no longer hands an AI agent to someone who can't run it.
-  The new owner must be root or an active person whose role has `agents.view`;
-  anyone else gets `OWNER_INVALID`.
-- Moving quickly between users, agents or environments no longer shows the
-  previous one's tokens, and **Load more** on **Activity** no longer adds
-  events from the filters you just left.
-- The breadcrumb on **Give access** now starts at the list you came from, as in
-  **Projects** / payment / Give access, and each part links back.
-- `dopbase access` on an AI agent names its owner. Where the owner has less
-  access than a grant gives, it shows the level the agent really gets, with the
-  granted level in brackets. `GET /api/v1/agents/{id}/access` adds `ownerEmail`
-  and, on each such grant, `ownerLevel`.
-- `dopbase status` calls an AI agent's token an AI agent token, not a personal
-  token, and shows the agent's name and owner.
-- `dopbase access --user` help says which capabilities it takes, and an agent
-  with no grants points to its owner instead of a project manager.
-- `dopbase token personal create` prints `Up to:` instead of `Reaches:`. The
-  token never reaches more than you do, so a write token on a project where
-  you have read still only reads.
+- Restoring a backup keeps the restoring account's last sign-in time.
 
 ### Security
 
@@ -414,10 +219,7 @@ All notable changes to Dopbase are documented in this file.
   holds for password confirmation, factory reset, CLI login codes, single
   sign-on callbacks and the setup token.
 - Wrong setup tokens count per client address, 5 in 15 minutes, with 50
-  shared by everyone, so one caller can no longer keep setup closed.
-- Personal tokens follow their role's token rules on every request, so taking
-  `tokens.personal` away or lowering the token level applies at once. An AI
-  agent's tokens stop when its owner is turned off or loses `agents.view`.
+  shared by everyone, so one caller can't keep setup closed.
 - Runner tokens stop while the person who made them is turned off, and go
   when they're deleted. Creating one needs a recent sign-in.
 - A new password, set by the account or by an admin, revokes the account's
@@ -425,10 +227,6 @@ All notable changes to Dopbase are documented in this file.
 - Downloading the master key and restoring a backup need a recent sign-in from
   CLI sessions as well as browser ones.
 - Linking a single sign-on identity needs a recent sign-in.
-- Adding someone to a group follows the rules for granting them access
-  directly, and nobody can add themselves.
-- Audit readers no longer see events of environments they can't reach, such
-  as a protected one inside a project they can read.
 - `PUT` on a secret and a merge import respect the 1,000-key and 2 MiB limits
   per environment.
 - Restoring a backup keeps tokens revoked since the backup was made revoked.
@@ -437,22 +235,17 @@ All notable changes to Dopbase are documented in this file.
   [names that load code](docs/guide/run-an-application.md#names-that-load-code).
 - Creating, downloading, uploading or deleting a backup, and downloading the
   master key, fail when the audit record can't be written.
-
-- Transferring an AI agent revokes its tokens, so a copy the old owner kept
-  stops working instead of reaching through the new owner's access.
 - A runner token gets the same 403 for an environment that doesn't exist as
-  for one it can't reach, so its output can't be used to find environments.
+  for one it can't reach.
 - `dopbase run` with a runner token prints only the key count and source, and
   leaves out the project, environment and ID.
 - A runner token's 403 repeats the reference only when it has no control
-  characters, so a crafted reference can't add fake error lines to a CI log.
-- A failed backup re-key returns `The backup could not be re-keyed with this master key.`
-  The cause, which could name environment IDs and secret keys, goes to the server log.
+  characters, so a crafted reference can't fake lines in a CI log.
+- A failed backup re-key returns a generic message; the cause, which could
+  name environment IDs and secret keys, goes to the server log.
 - The CLI no longer prints the password of a server address it rejects.
-- `dopbase logout` ends the CLI session on the server before it deletes the
-  saved login, so a copied session token stops working. Before, the session
-  stayed valid until it expired. `--json` reports the result in
-  `server_session`.
+- `dopbase logout` ends the CLI session on the server before deleting the
+  saved login, so a copied session token stops working.
 
 ## 0.1.10 - 2026-10-26
 
