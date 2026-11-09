@@ -8,4 +8,5 @@ app/target
 docs/.vitepress/cache
 docs/.vitepress/dist
 **/coverage
+!e2e/coverage
 .e2e

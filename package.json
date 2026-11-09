@@ -31,6 +31,7 @@
     "test:e2e:journeys": "bun ./e2e/run.ts --project journeys",
     "test:e2e:coverage": "bun ./e2e/coverage/check.ts",
     "test:e2e:report": "bun ./e2e/run.ts --open-report",
+    "test:e2e:docker": "bun ./scripts/e2e-docker.ts",
     "test:github": "node --test scripts/github-templates.test.mjs scripts/release.test.mjs",
     "clean:docs": "rm -rf ./docs/.vitepress/dist/",
     "clean:ui": "rm -rf ./ui/dist",
