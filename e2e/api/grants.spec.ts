@@ -211,6 +211,56 @@ test(
 );
 
 test(
+  "an Admin made by root starts as project manager on all projects",
+  {
+    tag: "@access",
+    annotation: about(
+      "Root's new Admins get an all-projects project manager grant, so they reach every environment at manage; a Member starts with nothing, and moving the Admin to Member drops it.",
+    ),
+  },
+  async () => {
+    const env = await app.make.environment();
+    const admin = await app.make.user({ role: "Admin" });
+    const member = await app.make.user();
+    await step(
+      "GET /users/{id}/access shows the all-projects grant",
+      async () => {
+        const access = expectOk(await app.api.get(`/users/${admin.id}/access`));
+        expect(access.grants).toEqual([
+          expect.objectContaining({
+            scopeType: "all",
+            level: "project_manager",
+          }),
+        ]);
+        const memberAccess = expectOk(
+          await app.api.get(`/users/${member.id}/access`),
+        );
+        expect(memberAccess.grants).toEqual([]);
+      },
+    );
+    await step(
+      "The Admin reaches an existing environment at manage",
+      async () => {
+        expect(await levelOn(await app.apiAs(admin), env.id)).toBe("manage");
+      },
+    );
+    await step(
+      "Changing the Admin to Member removes the starting grant",
+      async () => {
+        await app.api.must(
+          "PATCH",
+          `/users/${admin.id}`,
+          { roleId: "rol_member" },
+          QUIET,
+        );
+        const access = expectOk(await app.api.get(`/users/${admin.id}/access`));
+        expect(access.grants).toEqual([]);
+      },
+    );
+  },
+);
+
+test(
   "revoke a grant",
   {
     tag: "@access",
