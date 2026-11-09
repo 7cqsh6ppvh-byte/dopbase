@@ -141,16 +141,18 @@ async function runGrid(
         problems.push(
           `${row.label} × ${columns[i]}: expected ${expected}, got ${outcome} (HTTP ${status})`,
         );
-      } else if (
-        outcome === "deny" &&
-        !columns[i]!.startsWith("read audit") &&
-        ![401, 403, 404, 0].includes(status)
-      ) {
+      } else if (outcome === "deny") {
         // A deny must be a refusal, not a crash or a validation error. The
-        // audit log answers 200 and leaves out what the reader can't see.
-        problems.push(
-          `${row.label} × ${columns[i]}: denied with HTTP ${status}, expected 401, 403 or 404`,
-        );
+        // audit log may also answer 200 and leave out what the reader
+        // can't see.
+        const refusals = columns[i]!.startsWith("read audit")
+          ? [200, 401, 403, 404, 0]
+          : [401, 403, 404, 0];
+        if (!refusals.includes(status)) {
+          problems.push(
+            `${row.label} × ${columns[i]}: denied with HTTP ${status}, expected ${refusals.filter(Boolean).join(", ")}`,
+          );
+        }
       }
     });
   }
