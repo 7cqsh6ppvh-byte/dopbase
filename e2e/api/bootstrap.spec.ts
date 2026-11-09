@@ -82,7 +82,9 @@ test.describe.serial("first-run claim", () => {
       ),
     },
     async () => {
-      const api = await app.anonymousApi();
+      // Its own context: the claim sets a session cookie, which must not
+      // stick to the shared anonymous client.
+      const api = await ApiClient.create(app.url, "claim", []);
       await step(
         "POST /bootstrap/admin with a weak password is 422",
         async () => {
@@ -117,6 +119,7 @@ test.describe.serial("first-run claim", () => {
         const session = expectOk(await app.api.get("/auth/session"));
         expect(session).toMatchObject({ email: ROOT_EMAIL, role: "root" });
       });
+      await api.dispose();
     },
   );
 
