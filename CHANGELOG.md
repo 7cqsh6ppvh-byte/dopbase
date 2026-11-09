@@ -212,6 +212,8 @@ error messages and the backup format change; see the **Breaking** entries.
 - `dopbase admin reset-password` no longer creates a data directory, database
   or master key where there is no instance, and no longer upgrades the database.
 - Restoring a backup keeps the restoring account's last sign-in time.
+- `dopbase server logs --watch` exits 0 on Ctrl+C even when you press it
+  right as the command starts. Before, an early Ctrl+C ended it with exit 130.
 
 ### Security
 
