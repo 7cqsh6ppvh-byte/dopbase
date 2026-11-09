@@ -5,8 +5,7 @@
 </p>
 
 <p align="center">
-    Dopbase: keep .env secrets away from AI coding agent<br />
-    Self-hosted, open-source secrets manager for Claude Code, Cursor, and Codex users. Delete the .env, run with secrets, and give agents access to only the secrets they need.
+    <b>Dopbase</b>: keep .env secrets away from AI coding agent - Self-hosted, open-source secrets manager for Claude Code, Cursor, and Codex users. Delete the .env, run with secrets, and give agents access to only the secrets they need.
 </p>
 
 <p align="center">
