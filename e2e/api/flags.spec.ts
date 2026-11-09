@@ -138,10 +138,17 @@ test(
       );
     });
     await step(
-      "POST /groups and adding a member are 403 FEATURE_DISABLED",
+      "POST /groups and adding or removing a member are 403 FEATURE_DISABLED",
       async () => {
         expectError(
           await app.api.post("/groups", { name: app.uniq("Team") }),
+          403,
+          "FEATURE_DISABLED",
+        );
+        // Root isn't in the group, so this would add a second member.
+        const { adminId } = expectOk(await app.api.get("/auth/session"));
+        expectError(
+          await app.api.put(`/groups/${seeded.groupId}/members/${adminId}`),
           403,
           "FEATURE_DISABLED",
         );
