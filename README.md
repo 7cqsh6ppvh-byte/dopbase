@@ -45,6 +45,13 @@
 
 Delete the .env, run with secrets, and give agents access to only the secrets they need. Dopbase keeps application secrets organized by project and environment on infrastructure you control. Runtime data stays separate from the executable: its SQLite database, configuration, and master key live under `~/.dopbase` by default.
 
+> [!IMPORTANT]
+> **Running 0.1.10 or earlier?** There is no automatic upgrade to 0.2.0.
+> Reinstalling or replacing the binary isn't enough: 0.2.0 won't start on a
+> 0.1.x data directory. Back up on 0.1.x, install 0.2.0 on an empty data
+> directory, and restore the backup there. Follow the
+> [upgrade guide](./docs/self-hosting/upgrade-to-0-2.md) step by step.
+
 ## Quick start
 
 Install the latest release on macOS or Linux and start it:
@@ -178,16 +185,17 @@ SQLite database, lock files, configuration, and local master key live under
 
 Read the [public documentation](./docs/) for the product model, CLI, self-hosting guidance, security design, and roadmap.
 
-Dopbase 0.1.10 adds single sign-on for the Admin UI through OpenID Connect,
-browser approval for `dopbase login`, and secret version history with rollback.
-The audit log is a hash chain that `dopbase audit verify` checks, and it can be
-listed, exported, and pruned on a schedule. It also includes guided server
-setup, an optional web UI, environment cloning, four roles, user management,
-read-only AI accounts, encrypted backups, and crash-safe factory reset.
+Dopbase 0.2.0 adds roles, grants and groups, so you can give people access per
+project or per environment. Personal tokens let scripts and AI agents act as
+their account, AI agents are accounts with an owner, and protected environments
+stay closed to project-wide grants. Single sign-on and people management are
+optional features, off by default. The audit log is a hash chain that
+`dopbase audit verify` checks, and backups are encrypted.
 
 See [users and AI agents](./docs/ui/users.md) and [role permissions](./docs/reference/identity.md) for how access works.
-Version 0.1.0 starts with a fresh data directory. Databases and backups from
-earlier releases are not supported.
+To move a 0.1.x instance to 0.2.0, follow
+[Upgrade to 0.2.0](./docs/self-hosting/upgrade-to-0-2.md). Databases and backups
+from before 0.1.0 are not supported.
 
 ## How it works
 
