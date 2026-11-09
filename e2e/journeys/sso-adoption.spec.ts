@@ -242,12 +242,14 @@ test(
             ).toHaveText(member.email);
             await memberPage.getByTestId("cli-approve").click();
             await expect(memberPage.getByTestId("cli-done")).toBeVisible();
+            let timer: ReturnType<typeof setTimeout> | undefined;
             const exitCode = await Promise.race([
               exited,
-              new Promise<"timeout">((done) =>
-                setTimeout(() => done("timeout"), 30_000),
-              ),
+              new Promise<"timeout">((done) => {
+                timer = setTimeout(() => done("timeout"), 30_000);
+              }),
             ]);
+            clearTimeout(timer);
             expect(exitCode, stderr).toBe(0);
           } finally {
             login.kill();
