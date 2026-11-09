@@ -164,8 +164,13 @@ test(
           const open = memberPage.getByRole("link", {
             name: /^Open secrets in /,
           });
-          if ((await open.count()) === 0)
-            await tree.getByText(project, { exact: true }).click();
+          // The first project opens as soon as projects load, before its
+          // environments arrive, so go by the row's state, not the links.
+          const row = tree.locator("button[aria-expanded]", {
+            has: memberPage.getByText(project, { exact: true }),
+          });
+          if ((await row.getAttribute("aria-expanded")) !== "true")
+            await row.click();
           await expect(open).toHaveCount(1);
           await expect(open).toHaveAccessibleName(/development/);
           await expect(tree).not.toContainText("staging");
