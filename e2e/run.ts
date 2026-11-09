@@ -123,13 +123,17 @@ function ensureBinary(agent: boolean): void {
 }
 
 function clean(): void {
-  for (const name of [
+  const names = [
     "results",
     "playwright",
     "report",
     "last-run.json",
     "coverage.json",
-  ]) {
+  ];
+  // test:all writes unit.json right before it starts this run. In any other
+  // run it is left over from an earlier test:all and would show old results.
+  if (!process.env.E2E_FROM_TEST_ALL) names.push("unit.json");
+  for (const name of names) {
     rmSync(join(OUT, name), { recursive: true, force: true });
   }
 }
