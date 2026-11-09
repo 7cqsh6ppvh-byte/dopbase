@@ -14,6 +14,7 @@ import {
   reader,
   reviewBot,
   root,
+  signInAs,
 } from "~/tests/people";
 
 vi.mock("~/services/access.api", async (original) => ({
@@ -29,6 +30,10 @@ const backend: MembersTarget = {
 
 beforeEach(() => {
   freshPinia();
+  // A group manager who isn't in the people list and may add any agent.
+  signInAs(["users.view", "groups.manage", "agents.manage"], {
+    adminId: "usr_groups",
+  });
   vi.clearAllMocks();
   vi.mocked(accessApi.addGroupMember).mockResolvedValue(groupDetailFixture());
 });
@@ -50,6 +55,32 @@ describe("useAddMembersDialog", () => {
       "usr_reader",
       "usr_bot",
     ]);
+  });
+
+  it("doesn't offer you to yourself", () => {
+    signInAs(["users.view", "groups.manage", "agents.manage"]);
+    const dialog = open();
+    expect(dialog.candidates.value.map((person) => person.id)).toEqual([
+      "usr_reader",
+      "usr_bot",
+    ]);
+  });
+
+  it("offers only the AI agents the server lets you add", () => {
+    // Seeing every agent isn't enough to add one you don't own.
+    signInAs(["users.view", "groups.manage", "agents.view_all"], {
+      adminId: "usr_groups",
+    });
+    expect(open().candidates.value.map((person) => person.id)).not.toContain(
+      "usr_bot",
+    );
+    // Your own agent is fine with agents.view.
+    signInAs(["users.view", "groups.manage", "agents.view"], {
+      adminId: "usr_maya",
+    });
+    expect(open().candidates.value.map((person) => person.id)).toContain(
+      "usr_bot",
+    );
   });
 
   it("filters the list by email or name", () => {
