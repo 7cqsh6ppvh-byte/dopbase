@@ -487,4 +487,23 @@ const config = defineConfig({
   },
 });
 
-export default withMermaid(config);
+// withMermaid() asks Vite to pre-bundle some of mermaid's own dependencies by
+// bare name. Bun gives docs/ only the packages it declares, so Vite can't find
+// them from here. "mermaid > dayjs" tells Vite to look them up from mermaid's
+// folder, where Bun installs them.
+const mermaidDependencies = new Set([
+  "@braintree/sanitize-url",
+  "dayjs",
+  "cytoscape-cose-bilkent",
+  "cytoscape",
+]);
+
+const docsConfig = withMermaid(config);
+const optimizeDeps = docsConfig.vite?.optimizeDeps;
+if (optimizeDeps?.include) {
+  optimizeDeps.include = optimizeDeps.include.map((name) =>
+    mermaidDependencies.has(name) ? `mermaid > ${name}` : name,
+  );
+}
+
+export default docsConfig;
