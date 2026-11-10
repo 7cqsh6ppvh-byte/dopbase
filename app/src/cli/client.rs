@@ -1,6 +1,6 @@
 use super::{
   local_config::{ResolvedServer, normalize},
-  prompt, session,
+  prompt, session, version_check,
 };
 use crate::constants::{api, client::USER_AGENT, config::ENV_TOKEN};
 use anyhow::{Context, Result, bail};
@@ -279,6 +279,7 @@ impl ApiClient {
       .send()
       .await
       .map_err(|error| transport_error(error, &self.base_url, classify_availability))?;
+    version_check::note(response.headers());
     let status = response.status();
     if classify_availability && status.is_server_error() {
       return Err(

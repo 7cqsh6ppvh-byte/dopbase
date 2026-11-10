@@ -38,6 +38,7 @@ pub const ENV_DATA_DIR: &str = "DOPBASE_DATA_DIR";
 pub const ENV_DOCS: &str = "DOPBASE_DOCS";
 pub const ENV_WEB_UI: &str = "DOPBASE_WEB_UI";
 pub const ENV_UPDATE_CHECK: &str = "DOPBASE_UPDATE_CHECK";
+pub const ENV_VERSION_WARNING: &str = "DOPBASE_VERSION_WARNING";
 pub const ENV_SSO: &str = "DOPBASE_SSO";
 pub const ENV_RBAC: &str = "DOPBASE_RBAC";
 pub const ENV_RBAC_ROLES: &str = "DOPBASE_RBAC_ROLES";
