@@ -2,7 +2,7 @@ use super::{
   local_config::{ResolvedServer, normalize},
   prompt, session,
 };
-use crate::constants::{api, config::ENV_TOKEN};
+use crate::constants::{api, client::USER_AGENT, config::ENV_TOKEN};
 use anyhow::{Context, Result, bail};
 use reqwest::Method;
 use serde::Serialize;
@@ -198,6 +198,7 @@ impl ApiClient {
       // HTTP server never needs root certificates. Loading them from the
       // macOS keychain costs about 100 ms per command.
       client: reqwest::Client::builder()
+        .user_agent(USER_AGENT)
         .timeout(std::time::Duration::from_secs(30))
         .redirect(reqwest::redirect::Policy::none())
         .https_only(https_only)

@@ -183,6 +183,24 @@ async fn json_requests_preserve_their_body_and_content_length() {
 }
 
 #[tokio::test]
+async fn requests_name_the_cli_version() {
+  let (result, request) = api_response(
+    Method::GET,
+    None,
+    "200 OK",
+    r#"{"data":null}"#,
+    "application/json",
+  )
+  .await;
+  let expected = format!("\r\nuser-agent: dopbase/{}\r\n", env!("CARGO_PKG_VERSION"));
+  assert!(
+    request.to_ascii_lowercase().contains(&expected),
+    "{request}"
+  );
+  assert!(result.unwrap().is_null());
+}
+
+#[tokio::test]
 async fn bodyless_get_and_delete_requests_keep_their_existing_framing() {
   for method in [Method::GET, Method::DELETE] {
     let (result, request) = api_response(
