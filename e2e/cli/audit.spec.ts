@@ -393,6 +393,7 @@ test(
       expect(events.length).toBeGreaterThan(0);
       for (const event of events) {
         expect(event.actorId).not.toBe(member.id);
+        expect(event.actorLabel).toBe(ROOT_EMAIL);
         expect(event.environmentId).toBe(env.id);
       }
     });
