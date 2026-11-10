@@ -1,8 +1,14 @@
 // Helpers shared by the CLI specs: a CLI login in a fresh client dir,
 // throwaway instances for the server lifecycle and offline admin commands,
-// and a TCP proxy that can be cut to make the server look down.
+// a TCP proxy that can be cut to make the server look down, and an HTTP
+// proxy that records User-Agents and changes the server's version header.
 import { once } from "node:events";
 import { chmod, writeFile } from "node:fs/promises";
+import {
+  createServer as createHttpServer,
+  request as httpRequest,
+  type Server as HttpServer,
+} from "node:http";
 import {
   createServer,
   connect,
@@ -249,6 +255,66 @@ export class Proxy {
   /** Closes the listener and every open connection. */
   async cut(): Promise<void> {
     for (const socket of this.sockets) socket.destroy();
+    await new Promise<void>((done) => this.server.close(() => done()));
+  }
+}
+
+/**
+ * An HTTP proxy in front of the server. It records the User-Agent of every
+ * request and sets `x-dopbase-version` on each response to `serverVersion`:
+ * a version to pretend the server runs, `null` to drop the header the way an
+ * older server answers, or `undefined` to pass it through.
+ */
+export class VersionProxy {
+  readonly userAgents: (string | undefined)[] = [];
+  serverVersion: string | null | undefined = undefined;
+  private readonly server: HttpServer;
+  readonly port: number;
+
+  private constructor(server: HttpServer, port: number) {
+    this.server = server;
+    this.port = port;
+  }
+
+  static async start(target: string): Promise<VersionProxy> {
+    const upstream = new URL(target);
+    let proxy: VersionProxy | undefined;
+    const server = createHttpServer((incoming, outgoing) => {
+      proxy!.userAgents.push(incoming.headers["user-agent"]);
+      const forwarded = httpRequest(
+        {
+          host: upstream.hostname,
+          port: upstream.port,
+          method: incoming.method,
+          path: incoming.url,
+          headers: { ...incoming.headers, host: upstream.host },
+        },
+        (response) => {
+          const headers = { ...response.headers };
+          const version = proxy!.serverVersion;
+          if (version === null) delete headers["x-dopbase-version"];
+          else if (version !== undefined) headers["x-dopbase-version"] = version;
+          outgoing.writeHead(response.statusCode ?? 502, headers);
+          response.pipe(outgoing);
+        },
+      );
+      forwarded.on("error", () => outgoing.destroy());
+      incoming.pipe(forwarded);
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+    const port = typeof address === "object" && address ? address.port : 0;
+    proxy = new VersionProxy(server, port);
+    return proxy;
+  }
+
+  get url(): string {
+    return `http://127.0.0.1:${this.port}`;
+  }
+
+  async close(): Promise<void> {
+    this.server.closeAllConnections();
     await new Promise<void>((done) => this.server.close(() => done()));
   }
 }
