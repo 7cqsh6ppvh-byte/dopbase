@@ -193,7 +193,7 @@ error messages and the backup format change; see the **Breaking** entries.
 ### Deprecated
 
 - Restoring 0.1.x backups is planned to go away in 0.3.0. Upgrade 0.1.x
-  instances to 0.2.x first, there will be no direct path from 0.1.x to 0.3.0.
+  instances to 0.2.x first; there will be no direct path from 0.1.x to 0.3.0.
 
 ### Removed
 
