@@ -48,6 +48,10 @@ async fn a_cli_below_the_floor_is_told_to_update_before_auth_runs() {
       "This server needs Dopbase CLI 0.2.0 or newer, and this one is 0.1.9. Update it with: curl -fsSL https://dopbase.com/install.sh | sh"
     );
     assert_eq!(headers.get("x-dopbase-version").unwrap(), version);
+    // The refusal gets the same headers as any other API error.
+    assert_eq!(headers.get("cache-control").unwrap(), "no-store");
+    assert_eq!(headers.get("x-content-type-options").unwrap(), "nosniff");
+    assert!(headers.get("x-request-id").is_some());
   }
   // Health always answers, so an old CLI can still connect.
   let (status, body, headers) =
