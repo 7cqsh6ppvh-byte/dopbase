@@ -809,25 +809,51 @@ test(
         );
       });
 
+      const existing = `e2e-before-${instance.port}`;
       const marker = `e2e-watch-${instance.port}`;
+      await appendFile(started.log_file, `${existing}\n`);
       const watched = await step(
         "dopbase server logs --watch, while a line is added to the log",
         async () => {
           const abort = new AbortController();
+          // Seeing the tail means the watch has read the file, so a line
+          // appended after that can only come from the follow loop.
+          let tailed!: () => void;
+          let followed!: () => void;
+          const tail = new Promise<void>((done) => (tailed = done));
+          const follow = new Promise<void>((done) => (followed = done));
           const run = app.cliRaw(
             ["--data-dir", instance.dataDir, "server", "logs", "--watch"],
-            { env: instance.env, signal: abort.signal, timeoutMs: 30_000 },
+            {
+              env: instance.env,
+              signal: abort.signal,
+              timeoutMs: 30_000,
+              onStdout: (text) => {
+                if (text.includes(existing)) tailed();
+                if (text.includes(marker)) followed();
+              },
+            },
           );
-          // --watch reads the file every 250 ms.
-          await new Promise((wait) => setTimeout(wait, 1_000));
-          await appendFile(started.log_file, `${marker}\n`);
-          await new Promise((wait) => setTimeout(wait, 1_500));
-          abort.abort();
+          const exited = Promise.resolve(run).then((result): never => {
+            throw new Error(
+              `logs --watch exited ${result.code} early:\n${result.stderr}`,
+            );
+          });
+          try {
+            await Promise.race([tail, exited]);
+            await appendFile(started.log_file, `${marker}\n`);
+            await Promise.race([follow, exited]);
+          } finally {
+            abort.abort();
+          }
           return run;
         },
       );
-      await step("It printed the new line", async () => {
-        expect(watched.stdout).toContain(marker);
+      await step("It printed the old tail, then the new line", async () => {
+        expect(watched.stdout.indexOf(existing)).toBeGreaterThanOrEqual(0);
+        expect(watched.stdout.indexOf(marker)).toBeGreaterThan(
+          watched.stdout.indexOf(existing),
+        );
       });
 
       const interrupted = await step(
