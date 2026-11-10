@@ -161,6 +161,7 @@ pub fn router(state: AppState) -> Router {
       maintenance_gate,
     ))
     .layer(axum::middleware::from_fn(middlewares::security::headers))
+    .layer(middleware::from_fn(middlewares::cli_version::check))
     .layer(middleware::from_fn_with_state(
       state.clone(),
       middlewares::client_ip::capture,

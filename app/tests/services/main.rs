@@ -2,6 +2,7 @@ mod audit_chain;
 mod authx;
 mod cache;
 mod client_ip;
+mod client_version;
 mod crypto;
 mod db;
 mod migrations;
