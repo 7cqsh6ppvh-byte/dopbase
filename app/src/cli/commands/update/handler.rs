@@ -128,26 +128,7 @@ pub fn parse_release(payload: &Value) -> Result<ReleaseInfo> {
 }
 
 pub fn parse_version(value: &str) -> Option<(u64, u64, u64)> {
-  let value = value.trim().strip_prefix('v').unwrap_or(value.trim());
-  let mut components = value.split('.');
-  let major = components.next()?;
-  let minor = components.next()?;
-  let patch = components.next()?;
-  if components.next().is_some()
-    || major.is_empty()
-    || minor.is_empty()
-    || patch.is_empty()
-    || major.bytes().any(|byte| !byte.is_ascii_digit())
-    || minor.bytes().any(|byte| !byte.is_ascii_digit())
-    || patch.bytes().any(|byte| !byte.is_ascii_digit())
-  {
-    return None;
-  }
-  Some((
-    major.parse().ok()?,
-    minor.parse().ok()?,
-    patch.parse().ok()?,
-  ))
+  crate::utils::version::parse(value)
 }
 
 pub fn is_newer(

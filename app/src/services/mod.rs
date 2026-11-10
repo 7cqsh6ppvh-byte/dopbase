@@ -4,6 +4,7 @@ pub mod authx;
 pub mod cache;
 pub mod change;
 pub mod client_ip;
+pub mod client_version;
 pub mod credentials;
 pub mod crypto;
 pub mod db;

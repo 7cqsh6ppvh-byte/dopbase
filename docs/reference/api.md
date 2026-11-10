@@ -427,5 +427,19 @@ user's link with `DELETE /api/v1/users/{id}/sso`.
 
 `GET /api/v1/health` identifies the product, binary version, and API version.
 `dopbase client connect` validates this response before changing local client
-configuration. Version {{version}} does not promise compatibility with future major
-API versions or implement idempotency keys.
+configuration.
+
+Every API response also carries `X-Dopbase-Version` with the server's version.
+The CLI sends `User-Agent: dopbase/<version>` and warns once per command when
+the server is a minor or major release ahead. Set `DOPBASE_VERSION_WARNING=false`
+to hide the warning.
+
+A request whose User-Agent names a Dopbase CLI older than 0.2.0, such as
+`dopbase/0.1.9`, gets `400` `CLI_UPGRADE_REQUIRED` with the command to update,
+before authentication runs. The check reads only a User-Agent of the form
+`dopbase/X.Y.Z`. Browsers, scripts, and 0.1.x CLIs, which send no User-Agent,
+are never refused, and `GET /api/v1/health` answers every client. Anyone can
+set a User-Agent, so this is not an access control.
+
+Version {{version}} does not promise compatibility with future major API
+versions or implement idempotency keys.

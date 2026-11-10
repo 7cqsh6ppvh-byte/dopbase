@@ -101,6 +101,14 @@ error messages and the backup format change; see the **Breaking** entries.
 - `GET /api/v1/runtime/secrets` gives a runner token the secrets of its own
   environment, so an SDK needs only the server URL and the token. It supports
   `ETag` and `If-None-Match`.
+- The CLI sends `User-Agent: dopbase/<version>`, and every API response
+  carries `X-Dopbase-Version`. When the server is a minor or major release
+  ahead, the CLI prints one warning per command. Set
+  `DOPBASE_VERSION_WARNING=false` to hide it.
+- A request whose `User-Agent` names a Dopbase CLI older than 0.2.0 gets `400`
+  `CLI_UPGRADE_REQUIRED` with the command to update. No released CLI sends
+  one: 0.1.x CLIs send no `User-Agent`, so they aren't refused, and
+  `GET /api/v1/health` answers every client.
 
 ### Changed
 
