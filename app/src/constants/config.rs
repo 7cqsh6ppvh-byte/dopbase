@@ -125,7 +125,7 @@ pub const RUN_SENSITIVE_NAMES: [&str; 5] = [
 ];
 
 /// Every environment variable read by the Dopbase executable.
-pub const fn executable_environment_names() -> [&'static str; 20] {
+pub const fn executable_environment_names() -> [&'static str; 21] {
   [
     ENV_TOKEN,
     ENV_SERVER_URL,
@@ -138,6 +138,7 @@ pub const fn executable_environment_names() -> [&'static str; 20] {
     ENV_DOCS,
     ENV_WEB_UI,
     ENV_UPDATE_CHECK,
+    ENV_VERSION_WARNING,
     ENV_MASTER_KEY_PATH,
     ENV_SHUTDOWN_GRACE_SECONDS,
     ENV_AUDIT_RETENTION_DAYS,
