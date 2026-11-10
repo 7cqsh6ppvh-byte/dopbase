@@ -353,3 +353,172 @@ test(
     });
   },
 );
+
+test(
+  "token create --role takes only the runner role",
+  {
+    tag: "@tokens",
+    annotation: about(
+      "`token create --role runner` is the default spelled out and makes a working dbs_ token; any other role is refused with TOKEN_SCOPE_INVALID.",
+    ),
+  },
+  async () => {
+    const env = await app.make.environment();
+    const created = await step(
+      `dopbase --json token create ${env.ref} --name deploy --role runner`,
+      async () =>
+        app
+          .cli([
+            "--json",
+            "token",
+            "create",
+            env.ref,
+            "--name",
+            "deploy",
+            "--role",
+            "runner",
+          ])
+          .json(),
+    );
+    await step("It returns a dbs_ token for the environment", async () => {
+      expect(created.plaintextToken).toMatch(/^dbs_/);
+      expect(created.token.environmentId).toBe(env.id);
+    });
+    const refused = await step(
+      `dopbase token create ${env.ref} --name admin --role admin`,
+      async () =>
+        app
+          .cli([
+            "token",
+            "create",
+            env.ref,
+            "--name",
+            "admin",
+            "--role",
+            "admin",
+          ])
+          .fails(1),
+    );
+    await step("Another role is refused and no token is made", async () => {
+      expect(refused.stderr).toContain("TOKEN_SCOPE_INVALID");
+      expect(refused.stderr).toContain("Only the runner role is supported");
+      const list = await app
+        .cli(["--json", "token", "list", env.ref], { record: false })
+        .json<any[]>();
+      expect(list.map((t) => t.name)).toEqual(["deploy"]);
+    });
+  },
+);
+
+test(
+  "an Auditor's --audit token reads the audit log and no project data",
+  {
+    tag: ["@tokens", "@audit"],
+    annotation: about(
+      "An Auditor's `token personal create --audit` makes a token scoped to the audit log: it lists audit events but reaches no project. Auditors can't make data tokens, and Members can't make audit tokens.",
+    ),
+  },
+  async () => {
+    const auditor = await app.make.user({ role: "Auditor" });
+    const member = await app.make.user({ role: "Member" });
+    const target = await app.make.environment();
+    await app.make.secret(target, "API_KEY");
+
+    const created = await step(
+      "dopbase --json token personal create --name siem --audit, as an Auditor",
+      async () =>
+        app
+          .cli(
+            [
+              "--json",
+              "token",
+              "personal",
+              "create",
+              "--name",
+              "siem",
+              "--audit",
+            ],
+            { as: auditor },
+          )
+          .json(),
+    );
+    await step("It returns a dpp_ token scoped to the audit log", async () => {
+      expect(created.plaintextToken).toMatch(/^dpp_/);
+      expect(created.token.scopeType).toBe("audit");
+    });
+    const human = await step(
+      "dopbase token personal create --name siem-2 --audit, as an Auditor",
+      async () =>
+        app
+          .cli(["token", "personal", "create", "--name", "siem-2", "--audit"], {
+            as: auditor,
+          })
+          .stdout(),
+    );
+    await step("It says the token reaches the audit log", async () => {
+      expect(human).toContain("Created personal token siem-2.");
+      expect(human).toMatch(/Up to:\s+\S+ on the audit log/);
+    });
+
+    const env = tokenEnv(
+      app,
+      created.plaintextToken,
+      await tempDir(app, "audit"),
+    );
+    const page = await step(
+      "DOPBASE_TOKEN=dpp_… dopbase --json audit list",
+      async () => app.cliRaw(["--json", "audit", "list"], { env }).json(),
+    );
+    await step("The audit token reads audit events", async () => {
+      expect(page.items.length).toBeGreaterThan(0);
+    });
+    // With a metadata grant the Auditor's own session sees the project, so an
+    // empty list through the token comes from the token's audit scope.
+    await grant(app, auditor, "metadata", { project: target.projectName });
+    const own = await step(
+      "dopbase --json project list, as the Auditor with a metadata grant",
+      async () =>
+        app.cli(["--json", "project", "list"], { as: auditor }).json<any[]>(),
+    );
+    await step("The Auditor's session sees the project", async () => {
+      expect(own.map((p) => p.name)).toContain(target.projectName);
+    });
+    const projects = await step(
+      "DOPBASE_TOKEN=dpp_… dopbase --json project list",
+      async () =>
+        app.cliRaw(["--json", "project", "list"], { env }).json<any[]>(),
+    );
+    await step("The audit token still sees no projects", async () => {
+      expect(projects).toEqual([]);
+    });
+
+    const dataToken = await step(
+      "dopbase token personal create --name data, as an Auditor",
+      async () =>
+        app
+          .cli(["token", "personal", "create", "--name", "data"], {
+            as: auditor,
+          })
+          .fails(1),
+    );
+    await step("An Auditor's tokens must use the audit scope", async () => {
+      expect(dataToken.stderr).toContain(
+        "This account's tokens read the audit log only.",
+      );
+    });
+    const memberAudit = await step(
+      "dopbase token personal create --name siem --audit, as a Member",
+      async () =>
+        app
+          .cli(["token", "personal", "create", "--name", "siem", "--audit"], {
+            as: member,
+          })
+          .fails(1),
+    );
+    await step("A Member can't make an audit token", async () => {
+      expect(memberAudit.stderr).toContain(
+        "This account's tokens read project data, not the audit log.",
+      );
+    });
+  },
+);

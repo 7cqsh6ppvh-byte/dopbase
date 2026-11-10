@@ -835,3 +835,45 @@ async fn logs_command_tails_cleans_and_watches_until_interrupted() {
       .success()
   );
 }
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn logs_watch_exits_cleanly_on_an_immediate_interrupt() {
+  use std::process::Stdio;
+  // SIGINT goes out as soon as the waiting line shows, the moment someone
+  // pressing Ctrl+C would hit. A watch that registers its handler later is
+  // killed by the default action instead of exiting 0.
+  for attempt in 0..5 {
+    let directory = TempDir::new().unwrap();
+    let capture = directory.path().join("watch.out");
+    let mut watch = tokio::process::Command::from(command(directory.path()));
+    watch
+      .args(["server", "logs", "--clean", "--watch"])
+      .kill_on_drop(true)
+      .stdin(Stdio::null())
+      .stdout(Stdio::from(fs::File::create(&capture).unwrap()))
+      .stderr(Stdio::null());
+    let mut child = watch.spawn().unwrap();
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !fs::read_to_string(&capture)
+      .unwrap()
+      .contains("Waiting for new output.")
+    {
+      assert!(
+        tokio::time::Instant::now() < deadline,
+        "logs watch did not start (attempt {attempt})"
+      );
+      tokio::task::yield_now().await;
+    }
+    nix::sys::signal::kill(
+      nix::unistd::Pid::from_raw(child.id().unwrap() as i32),
+      nix::sys::signal::Signal::SIGINT,
+    )
+    .unwrap();
+    let status = tokio::time::timeout(std::time::Duration::from_secs(5), child.wait())
+      .await
+      .unwrap()
+      .unwrap();
+    assert!(status.success(), "attempt {attempt}: {status:?}");
+  }
+}

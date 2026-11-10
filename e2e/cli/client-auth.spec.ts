@@ -1,7 +1,10 @@
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { tempDir } from "../harness/helpers.ts";
+import { printVar, tempDir } from "../harness/helpers.ts";
 import {
+  ROOT,
   ROOT_EMAIL,
+  answerBrowserLogin,
   about,
   expect,
   step,
@@ -10,7 +13,7 @@ import {
 } from "../harness/index.ts";
 import { freePort } from "../harness/server.ts";
 import { pty } from "../harness/terminal.ts";
-import { browserLogin, freshClientEnv } from "./support.ts";
+import { browserLogin, freshClientEnv, script } from "./support.ts";
 
 const app = useServer({ env: { DOPBASE_RBAC: "true" } });
 
@@ -246,6 +249,133 @@ test(
         .cliRaw(["--json", "client", "status"], { env })
         .json();
       expect(status.authentication).toBe("none");
+    });
+  },
+);
+
+test(
+  "login --token saves a runner token from standard input",
+  {
+    tag: "@auth",
+    annotation: about(
+      "`dopbase login --token` reads a dbs_ token from piped input and saves it, so `run` works with no DOPBASE_TOKEN; an empty or malformed token is refused, and so is any login while DOPBASE_TOKEN is set.",
+    ),
+  },
+  async () => {
+    const target = await app.make.environment();
+    const value = await app.make.secret(target, "API_KEY");
+    const created = await app
+      .cli(["--json", "token", "create", target.ref, "--name", "ci"], {
+        record: false,
+      })
+      .json();
+    const env = await freshClientEnv(app, "runner-login");
+
+    const saved = await step("printf dbs_… | dopbase login --token", async () =>
+      app
+        .cliRaw(["login", "--token"], { env, stdin: created.plaintextToken })
+        .stdout(),
+    );
+    await step("It says the runner token was saved", async () => {
+      expect(saved).toBe(`Saved a runner token for ${app.url}.`);
+    });
+    await step(
+      "dopbase run -- … reads the secret with the saved token",
+      async () => {
+        const result = await app
+          .cliRaw(["run", target.ref, "--", ...printVar("API_KEY")], { env })
+          .stdout();
+        expect(result).toBe(value);
+      },
+    );
+
+    const empty = await step(
+      "dopbase login --token with empty input",
+      async () =>
+        app
+          .cliRaw(["login", "--token"], {
+            env: await freshClientEnv(app, "empty"),
+            stdin: "",
+          })
+          .fails(1),
+    );
+    await step("It says the token can't be empty", async () => {
+      expect(empty.stderr).toContain("Runner token cannot be empty.");
+    });
+    const malformed = await step(
+      "printf not-a-token | dopbase login --token",
+      async () =>
+        app
+          .cliRaw(["login", "--token"], {
+            env: await freshClientEnv(app, "malformed"),
+            stdin: "not-a-token",
+          })
+          .fails(1),
+    );
+    await step("It asks for a token beginning with dbs_", async () => {
+      expect(malformed.stderr).toContain(
+        "Enter a Dopbase runner token beginning with dbs_.",
+      );
+    });
+    const shadowed = await step(
+      "dopbase login --token while DOPBASE_TOKEN is set",
+      async () =>
+        app
+          .cliRaw(["login", "--token"], {
+            env: { ...env, DOPBASE_TOKEN: created.plaintextToken },
+            stdin: created.plaintextToken,
+          })
+          .fails(1),
+    );
+    await step("It says to unset DOPBASE_TOKEN first", async () => {
+      expect(shadowed.stderr).toContain("DOPBASE_TOKEN is set");
+    });
+  },
+);
+
+test(
+  "login --browser-open hands the approval link to the browser",
+  {
+    tag: "@auth",
+    annotation: about(
+      "`dopbase login --browser-open` opens the approval link with the system browser (here a $BROWSER script that records it) and signs in once the code is approved. Linux only: on macOS it would open a real browser.",
+    ),
+  },
+  async () => {
+    test.skip(
+      process.platform === "darwin",
+      "macOS opens links through LaunchServices and ignores $BROWSER",
+    );
+    const opened = join(await tempDir(app, "browser"), "opened.txt");
+    const browser = await script(
+      app,
+      "browser",
+      `printf '%s' "$1" > '${opened}'`,
+    );
+    const env = { ...(await freshClientEnv(app, "open")), BROWSER: browser };
+    const result = await step(
+      "BROWSER=<recorder> dopbase login --browser-open, approved in the Admin UI",
+      async () =>
+        answerBrowserLogin(
+          (run) =>
+            app.cliRaw(["login", "--browser-open"], {
+              ...run,
+              env,
+              timeoutMs: 45_000,
+            }),
+          await app.apiAs(ROOT),
+        ),
+    );
+    await step("It says it opened the link and logged in", async () => {
+      expect(result.code).toBe(0);
+      expect(result.stderr).toContain("Opened the link in your browser.");
+      expect(result.stdout).toContain(`Logged in to ${app.url}.`);
+    });
+    await step("The browser got the approval link it printed", async () => {
+      const link = result.stderr.match(/(http\S+\/cli\/approve\S*)\s/)?.[1];
+      await expect
+        .poll(() => readFile(opened, "utf8").catch(() => ""))
+        .toBe(link);
     });
   },
 );

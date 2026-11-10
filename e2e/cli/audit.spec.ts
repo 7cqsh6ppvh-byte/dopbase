@@ -1,7 +1,14 @@
 import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
-import { tempDir } from "../harness/helpers.ts";
-import { about, expect, step, test, useServer } from "../harness/index.ts";
+import { grant, tempDir } from "../harness/helpers.ts";
+import {
+  ROOT_EMAIL,
+  about,
+  expect,
+  step,
+  test,
+  useServer,
+} from "../harness/index.ts";
 import { query, sql } from "./support.ts";
 
 // The non-admin test needs a Member, so people management is on.
@@ -314,6 +321,92 @@ test(
     await step("With the row put back, the chain is intact again", async () => {
       const report = await app.cli(["--json", "audit", "verify"]).json();
       expect(report.ok).toBe(true);
+    });
+  },
+);
+
+test(
+  "--actor narrows audit list and export to one person",
+  {
+    tag: "@audit",
+    annotation: about(
+      "`audit list --actor` and `audit export --actor` take an email or an actor ID and return only that person's events; an actor with no events gets an empty page.",
+    ),
+  },
+  async () => {
+    const member = await app.make.user({ role: "Member" });
+    const env = await app.make.environment();
+    await grant(app, member, "write", { project: env.projectName });
+    await app
+      .cli(["secret", "set", env.ref, "MEMBER_KEY", "--stdin"], {
+        as: member,
+        stdin: app.value(),
+        record: false,
+      })
+      .ok();
+    await app
+      .cli(["secret", "set", env.ref, "ROOT_KEY", "--stdin"], {
+        stdin: app.value(),
+        record: false,
+      })
+      .ok();
+
+    const byEmail = await step(
+      `dopbase --json audit list --actor ${member.email}`,
+      async () =>
+        app.cli(["--json", "audit", "list", "--actor", member.email]).json(),
+    );
+    await step("Every event is the member's", async () => {
+      expect(byEmail.items.length).toBeGreaterThan(0);
+      for (const event of byEmail.items) expect(event.actorId).toBe(member.id);
+      expect(byEmail.items.map((e: any) => e.action)).toContain(
+        "secret.created",
+      );
+    });
+    const byId = await step(
+      `dopbase --json audit list --actor ${member.id}`,
+      async () =>
+        app.cli(["--json", "audit", "list", "--actor", member.id]).json(),
+    );
+    await step("The actor ID gives the same events", async () => {
+      expect(byId.items.map((e: any) => e.seq)).toEqual(
+        byEmail.items.map((e: any) => e.seq),
+      );
+    });
+
+    const exported = await step(
+      `dopbase audit export --actor ${ROOT_EMAIL} --environment ${env.ref}`,
+      async () =>
+        app
+          .cli([
+            "audit",
+            "export",
+            "--actor",
+            ROOT_EMAIL,
+            "--environment",
+            env.ref,
+          ])
+          .stdout(),
+    );
+    await step("The export holds root's events, not the member's", async () => {
+      const events = exported.split("\n").map((line) => JSON.parse(line));
+      expect(events.length).toBeGreaterThan(0);
+      for (const event of events) {
+        expect(event.actorId).not.toBe(member.id);
+        expect(event.actorLabel).toBe(ROOT_EMAIL);
+        expect(event.environmentId).toBe(env.id);
+      }
+    });
+
+    const nobody = await step(
+      "dopbase --json audit list --actor nobody@dopbase.com",
+      async () =>
+        app
+          .cli(["--json", "audit", "list", "--actor", "nobody@dopbase.com"])
+          .json(),
+    );
+    await step("An actor with no events gets an empty page", async () => {
+      expect(nobody.items).toEqual([]);
     });
   },
 );

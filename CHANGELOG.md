@@ -2,9 +2,7 @@
 
 All notable changes to Dopbase are documented in this file.
 
-## Unreleased
-
-## 0.2.0 - 2026-11-10
+## 0.2.0 - 2026-11-15
 
 [Dopbase](https://dopbase.com) 0.2.0 adds roles, grants and groups, so you can
 give people access per project or per environment. It also adds personal
@@ -187,6 +185,10 @@ error messages and the backup format change; see the **Breaking** entries.
 - The Admin UI caches what it has read, so going back to a screen is instant.
 - The project page works on phones.
 - New Dopbase logo and icon set in the console, docs and README.
+- The security policy now lists supported versions: 0.2.x gets security
+  fixes, and 0.1.x and earlier don't.
+- The README explains how secrets are encrypted and stored, and what Dopbase
+  can't protect against.
 
 ### Deprecated
 
@@ -212,6 +214,8 @@ error messages and the backup format change; see the **Breaking** entries.
 - `dopbase admin reset-password` no longer creates a data directory, database
   or master key where there is no instance, and no longer upgrades the database.
 - Restoring a backup keeps the restoring account's last sign-in time.
+- `dopbase server logs --watch` exits 0 on Ctrl+C even when you press it
+  right as the command starts. Before, an early Ctrl+C ended it with exit 130.
 
 ### Security
 

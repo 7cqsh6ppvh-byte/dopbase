@@ -209,6 +209,50 @@ process without writing a shared `.env` file to the runtime.
 
 See [server and client](./docs/guide/server-client.md) for the full walkthrough.
 
+## How secrets are protected
+
+- Each secret value gets its own random 256-bit data key. XChaCha20-Poly1305
+  encrypts the value with that key and wraps the key with the master key. The
+  environment ID, secret name, and version are authenticated with the
+  ciphertext, so a value moved to another row fails to decrypt.
+- The 256-bit master key lives in a file outside the database. On Unix, a key
+  that Dopbase generates is readable by its owner only. Dopbase doesn't check
+  the permissions of a key file you supply, so restrict that file yourself. A
+  copy of the database alone doesn't reveal any values.
+- `dopbase run` passes one environment to your process as environment
+  variables and writes no `.env` file. `--only` narrows that to the keys you
+  name. The offline cache it keeps is encrypted, and opening it needs the same
+  credential that fetched it.
+- An AI agent token can start at names only. It can list secret names and
+  compare environments, but it is refused when it reads a value or runs a
+  command with secrets. Grants go per project or per environment.
+- Application logs and audit events record what happened, never the values.
+  The audit log is a hash chain. `dopbase audit verify` stops at the first
+  record that was edited, removed, or put out of order and reports where the
+  chain breaks. Deleting the newest records leaves no break; see below.
+
+Some things are outside what Dopbase can protect:
+
+- Once a value is injected, the process holds it in plain text. Anything that
+  can read that process's environment can read the value, including an agent
+  running inside it. Scope what reaches the process with `--only` and
+  per-environment grants.
+- Anyone who has both the database and the master key file can decrypt every
+  value. Guard the master key file as closely as the secrets themselves.
+- Someone who can write the database file can rewrite the whole audit chain or
+  delete its newest records, and the chain still verifies. To catch that, save
+  the head sequence and hash that `dopbase audit verify` prints somewhere off
+  the server and check against them later with `--anchor SEQ:HASH`, or stream
+  `dopbase audit export` to storage you control. Records written after the
+  saved head aren't covered.
+- If the server is down, `dopbase run` can fall back to the cache and inject
+  values that were revoked in the meantime.
+- You run TLS, network access, backups, and master-key storage yourself.
+
+Read the [security model](./docs/reference/security.md) for the full design.
+The [September 2026 review](./docs/security/audits/2026-09.md) was done
+internally; Dopbase has not had an independent security audit yet.
+
 ## Demo
 
 <p align="center">
