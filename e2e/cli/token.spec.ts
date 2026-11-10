@@ -472,12 +472,23 @@ test(
     await step("The audit token reads audit events", async () => {
       expect(page.items.length).toBeGreaterThan(0);
     });
+    // With a metadata grant the Auditor's own session sees the project, so an
+    // empty list through the token comes from the token's audit scope.
+    await grant(app, auditor, "metadata", { project: target.projectName });
+    const own = await step(
+      "dopbase --json project list, as the Auditor with a metadata grant",
+      async () =>
+        app.cli(["--json", "project", "list"], { as: auditor }).json<any[]>(),
+    );
+    await step("The Auditor's session sees the project", async () => {
+      expect(own.map((p) => p.name)).toContain(target.projectName);
+    });
     const projects = await step(
       "DOPBASE_TOKEN=dpp_… dopbase --json project list",
       async () =>
         app.cliRaw(["--json", "project", "list"], { env }).json<any[]>(),
     );
-    await step("It sees no projects", async () => {
+    await step("The audit token still sees no projects", async () => {
       expect(projects).toEqual([]);
     });
 
