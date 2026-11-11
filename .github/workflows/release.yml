@@ -132,7 +132,9 @@ jobs:
             target: aarch64-unknown-linux-musl
             asset_os: linux
             asset_arch: arm64
-          - runner: macos-15-intel
+          # Cross-compiled on Apple Silicon, which builds about three times
+          # faster than the Intel runner. The binary then runs under Rosetta.
+          - runner: macos-15
             target: x86_64-apple-darwin
             asset_os: darwin
             asset_arch: amd64
@@ -178,7 +180,8 @@ jobs:
         run: bash scripts/release/build-binary.sh "$RELEASE_TARGET"
 
       # Only linux amd64 runs the e2e suites, so check that every binary at
-      # least starts on its own platform and reports the release version.
+      # least starts and reports the release version. darwin amd64 runs under
+      # Rosetta here; the others run on their own platform.
       - name: Check the binary runs
         shell: bash
         run: |

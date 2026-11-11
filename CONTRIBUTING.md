@@ -77,8 +77,8 @@ when you need only one part of the repository.
 Keep each pull request focused on one problem. Match the surrounding code, add tests where behavior changes, and update public documentation when a user-facing interface changes.
 
 GitHub fills new pull requests with the repository template. Complete every
-section and check each checklist item. The template check must pass before the
-pull request can merge.
+section and check each checklist item. The template check runs on every pull
+request once it leaves draft, and must pass before the pull request can merge.
 
 Do not commit generated output from `ui/dist/`, `docs/.vitepress/dist/`, `.e2e/`, coverage reports, editor settings, local databases, credentials, or `.env` files.
 
@@ -305,12 +305,16 @@ bun run test:e2e:docker   # the same, inside a clean Docker image
 `e2e/docker/Dockerfile` and keeps Cargo's cache in Docker volumes, so only the
 first run builds everything.
 
-On GitHub, the `CI` workflow runs on every pull request into `main` or a
-release branch. Prettier runs every time. The Rust, Admin UI and documentation
+On GitHub, the `CI` workflow runs on every pull request, including one stacked
+on another feature branch. Prettier runs every time. The Rust, Admin UI and documentation
 checks run when their files changed, and a change under `ui/` also runs the
 Rust checks because the binary embeds the Admin UI. A release pull request
 into `main` then runs the e2e suites, and a release tag runs them again
 against the linux amd64 release binary before publishing.
+
+When the branch under a stacked pull request merges and GitHub moves the pull
+request onto the release branch, `CI` doesn't run again by itself. Push a
+commit or close and reopen the pull request to get a fresh `CI passed` result.
 
 Documentation:
 
