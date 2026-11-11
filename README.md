@@ -93,7 +93,7 @@ Commands:
   server   Set up, start, stop, inspect, and read logs from a local Dopbase server
   client   Connect the CLI to a Dopbase server (`client connect <url>`)
   login    Authenticate with the active server
-  logout   End the saved login for the active server and remove it
+  logout   End the saved login on the server that issued it and remove it
   status   Alias for `dopbase client status`
   init     Create a project, its first environment, and import secrets
   project  Manage projects (create, list, show, rename, delete)
@@ -188,9 +188,9 @@ Read the [public documentation](./docs/) for the product model, CLI, self-hostin
 Dopbase 0.2.0 adds roles, grants and groups, so you can give people access per
 project or per environment. Personal tokens let scripts and AI agents act as
 their account, AI agents are accounts with an owner, and protected environments
-stay closed to project-wide grants. Single sign-on and people management are
-optional features, off by default. The audit log is a hash chain that
-`dopbase audit verify` checks, and backups are encrypted.
+stay closed to project-wide grants below project manager. Single sign-on and
+people management are optional features, off by default. The audit log is a
+hash chain that `dopbase audit verify` checks, and backups are encrypted.
 
 See [users and AI agents](./docs/ui/users.md) and [role permissions](./docs/reference/identity.md) for how access works.
 To move a 0.1.x instance to 0.2.0, follow
@@ -236,15 +236,20 @@ Some things are outside what Dopbase can protect:
 - Once a value is injected, the process holds it in plain text. Anything that
   can read that process's environment can read the value, including an agent
   running inside it. Scope what reaches the process with `--only` and
-  per-environment grants.
+  per-environment grants. `--only` isn't a security boundary, though: anything
+  that can use your saved login or `DOPBASE_TOKEN` can run `dopbase run` again
+  without it. Keep an untrusted agent away from your Dopbase credentials and
+  data directory.
 - Anyone who has both the database and the master key file can decrypt every
   value. Guard the master key file as closely as the secrets themselves.
 - Someone who can write the database file can rewrite the whole audit chain or
   delete its newest records, and the chain still verifies. To catch that, save
   the head sequence and hash that `dopbase audit verify` prints somewhere off
   the server and check against them later with `--anchor SEQ:HASH`, or stream
-  `dopbase audit export` to storage you control. Records written after the
-  saved head aren't covered.
+  `dopbase audit export` to storage the database writer can't change. Export
+  with no filters or limit, as an account with `audit.read_all`, or the copy
+  leaves out events you can't see. Records written after the saved head aren't
+  covered.
 - If the server is down, `dopbase run` can fall back to the cache and inject
   values that were revoked in the meantime.
 - You run TLS, network access, backups, and master-key storage yourself.
