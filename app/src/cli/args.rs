@@ -142,7 +142,7 @@ pub enum Command {
   /// Authenticate with the active server.
   #[command(after_help = auth::LOGIN_HELP)]
   Login(LoginArgs),
-  /// End the saved login for the active server and remove it.
+  /// End the saved login on the server that issued it and remove it.
   #[command(after_help = auth::LOGOUT_HELP)]
   Logout,
   /// Alias for `dopbase client status`.
