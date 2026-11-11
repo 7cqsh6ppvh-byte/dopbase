@@ -34,6 +34,22 @@ For local development, the default is `http://localhost:8840` when no endpoint
 is configured or overridden. If a configured remote endpoint is unavailable,
 Dopbase does not fall back to that local default.
 
+## The CLI and server versions differ
+
+If a command prints `Warning: The server runs Dopbase 0.3.0 and this CLI is
+0.2.0`, the server is a minor or major release ahead. The command still runs,
+but anything the newer server changed may fail. Run `dopbase update` and
+install the release it names. To hide the warning, set
+`DOPBASE_VERSION_WARNING=false`.
+
+If a command fails with `CLI_UPGRADE_REQUIRED`, the server no longer answers
+this CLI's version. The message names the version it needs. Install a newer CLI
+with:
+
+```bash
+curl -fsSL https://dopbase.com/install.sh | sh
+```
+
 ## Authentication fails
 
 Connecting and logging in are separate. Run `dopbase client status` to verify the

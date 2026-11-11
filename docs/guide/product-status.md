@@ -44,8 +44,10 @@ documentation, and SQLite storage in one executable.
 
 The server migrates an existing database when it starts. From 0.1.10,
 migrations use timestamp versions, and a database that 0.1.10 has opened
-cannot go back to 0.1.9. Back up the database and master key before you
-upgrade. Databases and `.dop` backups from releases before 0.1.0 are not
+cannot go back to 0.1.9. 0.2.0 doesn't migrate a 0.1.x database at all: move
+it with a backup and restore, as described in
+[Upgrade to 0.2.0](/self-hosting/upgrade-to-0-2). Back up the database and
+master key before you upgrade. Databases and `.dop` backups from releases before 0.1.0 are not
 supported. Keep the matching master key with every backup, and test restores
 before relying on them for recovery.
 

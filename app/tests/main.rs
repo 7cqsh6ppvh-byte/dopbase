@@ -1533,6 +1533,8 @@ mod grants_access;
 mod groups_members;
 #[path = "modules/instance/status.rs"]
 mod instance_status;
+#[path = "middlewares/cli_version.rs"]
+mod middlewares_cli_version;
 #[path = "modules/roles/custom.rs"]
 mod roles_custom;
 #[path = "modules/runtime/secrets.rs"]

@@ -220,9 +220,9 @@ details.out > summary:hover { color: var(--ink-strong); }
 details.out[open] > summary { margin-bottom: 6px; }
 
 .media { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
-.media figure { margin: 0; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.media figure, .videos figure { margin: 0; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .media img { display: block; width: 100%; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--canvas); }
-.media figcaption { font-size: 14px; line-height: 20px; color: var(--ink-muted); overflow-wrap: anywhere; }
+.media figcaption, .videos figcaption { font-size: 14px; line-height: 20px; color: var(--ink-muted); overflow-wrap: anywhere; }
 .media figcaption b { font-family: var(--mono); font-weight: 500; color: var(--ink-faint); margin-right: 4px; }
 .videos { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 480px), 1fr)); gap: 12px; }
 .videos video { display: block; width: 100%; border: 1px solid var(--line); border-radius: var(--radius-card); background: #000; }
@@ -529,7 +529,7 @@ button.chip { border: 0; cursor: pointer; font: inherit; font-family: var(--mono
     var videos = att.filter(function (a) { return a.path && a.contentType && a.contentType.indexOf("video/") === 0; });
     if (videos.length) {
       out += '<div><p class="label">Video</p><div class="videos">' + videos.map(function (a, i) {
-        return '<figure class="media" style="display:flex"><video controls preload="none" src="' + link(a.path) + '"></video><figcaption>' + esc(videoLabel(a.name, i, videos.length)) + "</figcaption></figure>";
+        return '<figure><video controls preload="none" src="' + link(a.path) + '"></video><figcaption>' + esc(videoLabel(a.name, i, videos.length)) + "</figcaption></figure>";
       }).join("") + "</div></div>";
     }
 

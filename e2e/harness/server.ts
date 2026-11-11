@@ -315,6 +315,8 @@ export type RunOptions = {
   stdin?: string;
   /** Called with each chunk of stderr, e.g. to read a login code. */
   onStderr?: (text: string) => void;
+  /** Called with all stdout so far after each chunk, e.g. to see a watch start. */
+  onStdout?: (text: string) => void;
   timeoutMs?: number;
   /** Aborting it kills the CLI, e.g. a login nobody will approve. */
   signal?: AbortSignal;
@@ -330,7 +332,10 @@ export async function runCli(
   const child = spawn(binaryPath(), args, { env: cleanEnv(opts.env ?? {}) });
   let stdout = "";
   let stderr = "";
-  child.stdout.on("data", (chunk) => (stdout += chunk));
+  child.stdout.on("data", (chunk) => {
+    stdout += chunk;
+    opts.onStdout?.(stdout);
+  });
   child.stderr.on("data", (chunk) => {
     stderr += chunk;
     opts.onStderr?.(stderr);

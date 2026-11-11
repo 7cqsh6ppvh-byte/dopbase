@@ -1,8 +1,8 @@
 use super::{
   local_config::{ResolvedServer, normalize},
-  prompt, session,
+  prompt, session, version_check,
 };
-use crate::constants::{api, config::ENV_TOKEN};
+use crate::constants::{api, client::USER_AGENT, config::ENV_TOKEN};
 use anyhow::{Context, Result, bail};
 use reqwest::Method;
 use serde::Serialize;
@@ -198,6 +198,7 @@ impl ApiClient {
       // HTTP server never needs root certificates. Loading them from the
       // macOS keychain costs about 100 ms per command.
       client: reqwest::Client::builder()
+        .user_agent(USER_AGENT)
         .timeout(std::time::Duration::from_secs(30))
         .redirect(reqwest::redirect::Policy::none())
         .https_only(https_only)
@@ -269,15 +270,27 @@ impl ApiClient {
     }
   }
 
+  /// Send one request. Every response goes through here so the CLI always
+  /// sees the server's version header.
+  async fn send(
+    &self,
+    request: reqwest::RequestBuilder,
+    classify_availability: bool,
+  ) -> Result<reqwest::Response> {
+    let response = request
+      .send()
+      .await
+      .map_err(|error| transport_error(error, &self.base_url, classify_availability))?;
+    version_check::note(response.headers());
+    Ok(response)
+  }
+
   async fn send_request(
     &self,
     request: reqwest::RequestBuilder,
     classify_availability: bool,
   ) -> Result<Value> {
-    let response = request
-      .send()
-      .await
-      .map_err(|error| transport_error(error, &self.base_url, classify_availability))?;
+    let response = self.send(request, classify_availability).await?;
     let status = response.status();
     if classify_availability && status.is_server_error() {
       return Err(
@@ -350,10 +363,7 @@ impl ApiClient {
     if let Some(token) = &self.token {
       request = request.bearer_auth(token);
     }
-    let response = request
-      .send()
-      .await
-      .map_err(|error| transport_error(error, &self.base_url, false))?;
+    let response = self.send(request, false).await?;
     let status = response.status();
     if !status.is_success() {
       let value: Value = response.json().await.unwrap_or(Value::Null);
@@ -452,10 +462,7 @@ impl ApiClient {
     if let Some(token) = &self.token {
       request = request.bearer_auth(token);
     }
-    let response = request
-      .send()
-      .await
-      .map_err(|error| transport_error(error, &self.base_url, false))?;
+    let response = self.send(request, false).await?;
     let status = response.status();
     let value: Value = response
       .json()

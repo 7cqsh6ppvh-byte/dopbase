@@ -38,6 +38,7 @@ pub const ENV_DATA_DIR: &str = "DOPBASE_DATA_DIR";
 pub const ENV_DOCS: &str = "DOPBASE_DOCS";
 pub const ENV_WEB_UI: &str = "DOPBASE_WEB_UI";
 pub const ENV_UPDATE_CHECK: &str = "DOPBASE_UPDATE_CHECK";
+pub const ENV_VERSION_WARNING: &str = "DOPBASE_VERSION_WARNING";
 pub const ENV_SSO: &str = "DOPBASE_SSO";
 pub const ENV_RBAC: &str = "DOPBASE_RBAC";
 pub const ENV_RBAC_ROLES: &str = "DOPBASE_RBAC_ROLES";
@@ -124,7 +125,7 @@ pub const RUN_SENSITIVE_NAMES: [&str; 5] = [
 ];
 
 /// Every environment variable read by the Dopbase executable.
-pub const fn executable_environment_names() -> [&'static str; 20] {
+pub const fn executable_environment_names() -> [&'static str; 21] {
   [
     ENV_TOKEN,
     ENV_SERVER_URL,
@@ -137,6 +138,7 @@ pub const fn executable_environment_names() -> [&'static str; 20] {
     ENV_DOCS,
     ENV_WEB_UI,
     ENV_UPDATE_CHECK,
+    ENV_VERSION_WARNING,
     ENV_MASTER_KEY_PATH,
     ENV_SHUTDOWN_GRACE_SECONDS,
     ENV_AUDIT_RETENTION_DAYS,

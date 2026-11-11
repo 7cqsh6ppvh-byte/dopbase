@@ -47,10 +47,13 @@ export async function pty(
   // when its input closes, so script's exit code comes back as a marker
   // line, and seeing it closes the input.
   const inner = [binaryPath(), ...args].map(shellQuote).join(" ");
+  // Linux script(1) runs the command through sh -c. exec replaces that
+  // shell, so Ctrl+C reaches dopbase alone and its exit code comes back;
+  // otherwise dash takes the SIGINT too and reports 130 whatever dopbase did.
   const scriptCommand =
     process.platform === "darwin"
       ? `script -q /dev/null ${inner}`
-      : `script -qfec ${shellQuote(inner)} /dev/null`;
+      : `script -qfec ${shellQuote(`exec ${inner}`)} /dev/null`;
   const run = `cat | { ${scriptCommand}; printf '\\n${EXIT_MARKER}%s\\n' "$?"; }`;
   // Its own process group, so a kill reaches cat and script too. Killing
   // only sh would leave them holding the pipes, and "close" would never come.

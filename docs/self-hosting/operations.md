@@ -106,6 +106,10 @@ Application logs may include timestamps, operation names, request identifiers, s
 
 Back up the database and master key before an upgrade. Review the [release notes](https://github.com/dopbase/dopbase/releases) for migration and compatibility information before replacing the executable.
 
+Replacing the executable doesn't upgrade 0.1.x to 0.2.0: 0.2.0 won't start on a
+0.1.x data directory. Back up on 0.1.x and restore into a fresh 0.2.0 instance,
+as described in [Upgrade to 0.2.0](/self-hosting/upgrade-to-0-2).
+
 Since 0.2.0, single sign-on and people management are off by default. If an
 older server used them, set `DOPBASE_SSO=true` and `DOPBASE_RBAC=true` (or
 `sso = true` and `rbac = true` in `server.toml`) before you upgrade, or people

@@ -152,6 +152,7 @@ pub fn router(state: AppState) -> Router {
     .fallback(static_fallback)
     .layer(DefaultBodyLimit::max(3 * 1024 * 1024))
     .layer(middleware::from_fn(request_timeout))
+    .layer(middleware::from_fn(middlewares::cli_version::check))
     .layer(TraceLayer::new_for_http())
     .layer(PropagateRequestIdLayer::new(request_id.clone()))
     .layer(SetRequestIdLayer::new(request_id, MakeRequestUuid))
@@ -161,6 +162,9 @@ pub fn router(state: AppState) -> Router {
       maintenance_gate,
     ))
     .layer(axum::middleware::from_fn(middlewares::security::headers))
+    .layer(middleware::from_fn(
+      middlewares::cli_version::version_header,
+    ))
     .layer(middleware::from_fn_with_state(
       state.clone(),
       middlewares::client_ip::capture,

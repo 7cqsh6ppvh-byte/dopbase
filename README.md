@@ -45,6 +45,13 @@
 
 Delete the .env, run with secrets, and give agents access to only the secrets they need. Dopbase keeps application secrets organized by project and environment on infrastructure you control. Runtime data stays separate from the executable: its SQLite database, configuration, and master key live under `~/.dopbase` by default.
 
+> [!IMPORTANT]
+> **Running 0.1.10 or earlier?** There is no automatic upgrade to 0.2.0.
+> Reinstalling or replacing the binary isn't enough: 0.2.0 won't start on a
+> 0.1.x data directory. Back up on 0.1.x, install 0.2.0 on an empty data
+> directory, and restore the backup there. Follow the
+> [upgrade guide](./docs/self-hosting/upgrade-to-0-2.md) step by step.
+
 ## Quick start
 
 Install the latest release on macOS or Linux and start it:
@@ -86,7 +93,7 @@ Commands:
   server   Set up, start, stop, inspect, and read logs from a local Dopbase server
   client   Connect the CLI to a Dopbase server (`client connect <url>`)
   login    Authenticate with the active server
-  logout   Remove the saved credential for the active server
+  logout   End the saved login on the server that issued it and remove it
   status   Alias for `dopbase client status`
   init     Create a project, its first environment, and import secrets
   project  Manage projects (create, list, show, rename, delete)
@@ -94,7 +101,8 @@ Commands:
   secret   Manage secrets in an environment (list, set, get, delete, history, rollback)
   import   Bulk-import secrets into an environment from a dotenv, JSON, YAML, or TOML source
   export   Export secrets as dotenv, JSON, YAML, TOML, or a Docker env file
-  token    Manage CI/runner access tokens for an environment
+  token    Manage runner tokens for an environment, and your personal tokens
+  access   Show what you, or the personal token in DOPBASE_TOKEN, can reach
   audit    Verify the integrity of the audit log (administrator only)
   run      Run a command with an environment's secrets injected as env vars
   cache    Inspect and clean the encrypted runtime cache for the active server
@@ -124,12 +132,10 @@ Options:
 
 Quickstart:
   dopbase server setup                     # initialize the local instance once
-  dopbase server start                     # start on http://localhost:8840; fresh instances enter setup
-  dopbase server start --background        # run the server in the background (also -b)
+  dopbase server start                     # start on http://localhost:8840
   dopbase server stop                      # stop the background server
   dopbase server restart                   # restart with saved launch settings
   dopbase login                            # authenticate with the active server
-  dopbase init                             # create a project + environment from ./.env
   dopbase init myapp/dev --from .env       # create a project + environment from a secrets file
   dopbase secret set myapp/dev API_KEY     # prompts for the value, the web UI works too
   dopbase run myapp/dev -- node server.js  # run with secrets injected as env vars
@@ -179,16 +185,17 @@ SQLite database, lock files, configuration, and local master key live under
 
 Read the [public documentation](./docs/) for the product model, CLI, self-hosting guidance, security design, and roadmap.
 
-Dopbase 0.1.10 adds single sign-on for the Admin UI through OpenID Connect,
-browser approval for `dopbase login`, and secret version history with rollback.
-The audit log is a hash chain that `dopbase audit verify` checks, and it can be
-listed, exported, and pruned on a schedule. It also includes guided server
-setup, an optional web UI, environment cloning, four roles, user management,
-read-only AI accounts, encrypted backups, and crash-safe factory reset.
+Dopbase 0.2.0 adds roles, grants and groups, so you can give people access per
+project or per environment. Personal tokens let scripts and AI agents act as
+their account, AI agents are accounts with an owner, and protected environments
+stay closed to project-wide grants below project manager. Single sign-on and
+people management are optional features, off by default. The audit log is a
+hash chain that `dopbase audit verify` checks, and backups are encrypted.
 
 See [users and AI agents](./docs/ui/users.md) and [role permissions](./docs/reference/identity.md) for how access works.
-Version 0.1.0 starts with a fresh data directory. Databases and backups from
-earlier releases are not supported.
+To move a 0.1.x instance to 0.2.0, follow
+[Upgrade to 0.2.0](./docs/self-hosting/upgrade-to-0-2.md). Databases and backups
+from before 0.1.0 are not supported.
 
 ## How it works
 
@@ -201,6 +208,55 @@ process without writing a shared `.env` file to the runtime.
 </p>
 
 See [server and client](./docs/guide/server-client.md) for the full walkthrough.
+
+## How secrets are protected
+
+- Each secret value gets its own random 256-bit data key. XChaCha20-Poly1305
+  encrypts the value with that key and wraps the key with the master key. The
+  environment ID, secret name, and version are authenticated with the
+  ciphertext, so a value moved to another row fails to decrypt.
+- The 256-bit master key lives in a file outside the database. On Unix, a key
+  that Dopbase generates is readable by its owner only. Dopbase doesn't check
+  the permissions of a key file you supply, so restrict that file yourself. A
+  copy of the database alone doesn't reveal any values.
+- `dopbase run` passes one environment to your process as environment
+  variables and writes no `.env` file. `--only` narrows that to the keys you
+  name. The offline cache it keeps is encrypted, and opening it needs the same
+  credential that fetched it.
+- An AI agent token can start at names only. It can list secret names and
+  compare environments, but it is refused when it reads a value or runs a
+  command with secrets. Grants go per project or per environment.
+- Application logs and audit events record what happened, never the values.
+  The audit log is a hash chain. `dopbase audit verify` stops at the first
+  record that was edited, removed, or put out of order and reports where the
+  chain breaks. Deleting the newest records leaves no break; see below.
+
+Some things are outside what Dopbase can protect:
+
+- Once a value is injected, the process holds it in plain text. Anything that
+  can read that process's environment can read the value, including an agent
+  running inside it. Scope what reaches the process with `--only` and
+  per-environment grants. `--only` isn't a security boundary, though: anything
+  that can use your saved login or `DOPBASE_TOKEN` can run `dopbase run` again
+  without it. Keep an untrusted agent away from your Dopbase credentials and
+  data directory.
+- Anyone who has both the database and the master key file can decrypt every
+  value. Guard the master key file as closely as the secrets themselves.
+- Someone who can write the database file can rewrite the whole audit chain or
+  delete its newest records, and the chain still verifies. To catch that, save
+  the head sequence and hash that `dopbase audit verify` prints somewhere off
+  the server and check against them later with `--anchor SEQ:HASH`, or stream
+  `dopbase audit export` to storage the database writer can't change. Export
+  with no filters or limit, as an account with `audit.read_all`, or the copy
+  leaves out events you can't see. Records written after the saved head aren't
+  covered.
+- If the server is down, `dopbase run` can fall back to the cache and inject
+  values that were revoked in the meantime.
+- You run TLS, network access, backups, and master-key storage yourself.
+
+Read the [security model](./docs/reference/security.md) for the full design.
+The [September 2026 review](./docs/security/audits/2026-09.md) was done
+internally; Dopbase has not had an independent security audit yet.
 
 ## Demo
 
