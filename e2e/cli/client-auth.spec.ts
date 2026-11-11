@@ -373,6 +373,7 @@ test(
     });
     await step("The browser got the approval link it printed", async () => {
       const link = result.stderr.match(/(http\S+\/cli\/approve\S*)\s/)?.[1];
+      expect(link, "approval link printed on stderr").toBeTruthy();
       await expect
         .poll(() => readFile(opened, "utf8").catch(() => ""))
         .toBe(link);

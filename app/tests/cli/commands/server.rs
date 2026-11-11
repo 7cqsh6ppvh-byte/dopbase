@@ -863,7 +863,7 @@ async fn logs_watch_exits_cleanly_on_an_immediate_interrupt() {
         tokio::time::Instant::now() < deadline,
         "logs watch did not start (attempt {attempt})"
       );
-      tokio::task::yield_now().await;
+      tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     }
     nix::sys::signal::kill(
       nix::unistd::Pid::from_raw(child.id().unwrap() as i32),
