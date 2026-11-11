@@ -4,17 +4,13 @@ All notable changes to Dopbase are documented in this file.
 
 ## 0.2.0 - 2026-11-15
 
-[Dopbase](https://dopbase.com) 0.2.0 adds roles, grants and groups, so you can
-give people access per project or per environment. It also adds personal
-tokens, AI agent accounts with an owner, protected environments, and a Compare
-tab for environments.
-
-The Admin UI is reorganized around a Projects tree. Single
-sign-on and people management are off by default, and runner tokens always
-expire. 0.2.0 won't start on a 0.1.x data directory, so reinstalling over 0.1.10
-doesn't upgrade it: back up on 0.1.x and restore into a fresh 0.2.0 as described
-in [Upgrade to 0.2.0](docs/self-hosting/upgrade-to-0-2.md). Several API fields,
-error messages and the backup format change; see the **Breaking** entries.
+[Dopbase](https://dopbase.com) 0.2.0 adds roles, grants and groups for access
+per project or environment, plus personal tokens, AI agents with an owner,
+protected environments and a Compare tab. Single sign-on and people management
+are off by default, and runner tokens always expire. 0.2.0 won't start on a
+0.1.x data directory: back up and restore as described in
+[Upgrade to 0.2.0](docs/self-hosting/upgrade-to-0-2.md). The breaking changes
+are listed under **Note**.
 
 ### Added
 
@@ -24,7 +20,8 @@ error messages and the backup format change; see the **Breaking** entries.
 - `dopbase admin passcode <email>`, run on the server machine, prints a
   one-time passcode and a `/launch` link that signs that account in to the
   Admin UI. It lasts 60 seconds (`--ttl`) and works once. API:
-  `POST /api/v1/auth/launch`, which answers `401` `PASSCODE_INVALID` on failure.
+  `POST /api/v1/auth/launch`, which answers `401` `PASSCODE_INVALID` for a
+  wrong or expired passcode and `429` `RATE_LIMITED` after too many tries.
 - `DOPBASE_SSO`, `DOPBASE_RBAC` and `DOPBASE_RBAC_ROLES` (`sso`, `rbac`,
   `rbac_roles` in `server.toml`) turn on single sign-on, people and group
   management, and custom roles. A feature that's off answers `403`
@@ -110,38 +107,8 @@ error messages and the backup format change; see the **Breaking** entries.
   one: 0.1.x CLIs send no `User-Agent`, so they aren't refused, and
   `GET /api/v1/health` answers every client.
 
-### Changed
+### Improvement
 
-- **Breaking:** 0.2.0 stores its data in a new schema and won't start on a
-  0.1.x data directory. Back up on 0.1.x, then run `dopbase restore` on a fresh
-  0.2.0. Everyone signs in again afterwards.
-- **Breaking:** Single sign-on and people management are off by default. If
-  you use them, set `DOPBASE_SSO=true` and `DOPBASE_RBAC=true` before
-  upgrading, or accounts that only sign in with single sign-on are locked out.
-- **Breaking:** Audit records are kept for 365 days by default. A
-  `server.toml` with no `audit_retention_days` line starts archiving older
-  records to `audit-archive/` after the upgrade; set it to `0` to keep all.
-- **Breaking:** Backups are written as `DOPBASE_BACKUP_V3`, which 0.1.x can't
-  restore.
-- **Breaking:** Restore during setup needs the setup token before the file and
-  master key, in `X-Dopbase-Setup-Token` or as the first form field. Otherwise
-  it answers `400` `SETUP_TOKEN_REQUIRED`; oversized fields answer
-  `MULTIPART_FIELD_TOO_LARGE`.
-- **Breaking:** Runner tokens always expire: 90 days by default, a year at
-  most, and new ones pick a lifetime. `--expires-in never` answers
-  `EXPIRY_INVALID`. Runner tokens restored from 0.1.x expire within 365 days.
-- **Breaking:** New runner token names must be lowercase letters, numbers and
-  single hyphens; others get `TOKEN_NAME_INVALID`. Existing tokens keep theirs.
-- **Breaking:** `/api/v1/users` lists and changes people only. AI agents live
-  under `/api/v1/agents`, have a `name` instead of an `email`, and new ones get
-  an `agt_` id. See [identity](docs/reference/identity.md).
-- **Breaking:** Refused admin requests say `Your role does not allow this operation.`
-  instead of `This operation requires an administrator.`
-- **Breaking:** `PATCH /api/v1/environments/{id}` returns
-  `ENVIRONMENT_UPDATED` instead of `ENVIRONMENT_RENAMED`.
-- **Breaking:** `dopbase login` and `dopbase logout` exit with code 1 while
-  `DOPBASE_TOKEN` is set, since the token wins over a saved login. Drop
-  `dopbase logout` from CI cleanup that runs with the token set.
 - Service accounts are now AI agents owned by root with the same reach, and
   their `dpa_` tokens keep working. The built-in AI agent role reaches up to
   Write, and new agent tokens start on Read.
@@ -197,33 +164,8 @@ error messages and the backup format change; see the **Breaking** entries.
   fixes, and 0.1.x and earlier don't.
 - The README explains how secrets are encrypted and stored, and what Dopbase
   can't protect against.
-
-### Deprecated
-
-- Restoring 0.1.x backups is planned to go away in 0.3.0. Upgrade 0.1.x
-  instances to 0.2.x first; there will be no direct path from 0.1.x to 0.3.0.
-
-### Removed
-
-- **Breaking:** `/api/v1/service-accounts`. Use `POST /api/v1/agents` and
-  `/api/v1/agents/{id}/tokens`.
-- **Breaking:** `databaseHealth` and `keyAvailability` from
-  `GET /api/v1/status`. They were always `healthy` and `available`.
-- The project rail. Use the Projects tree instead.
-- The `/instance` page. It redirects to `/status`.
-
-### Fixed
-
-- `dopbase client connect local` works while `dopbase server start` runs in
-  the foreground. See [client connect](docs/cli/client-connect.md).
-- `dopbase admin reset-password` and `dopbase admin factory-reset` refuse
-  while the CLI is connected to a different server, instead of changing the
-  local instance.
-- `dopbase admin reset-password` no longer creates a data directory, database
-  or master key where there is no instance, and no longer upgrades the database.
-- Restoring a backup keeps the restoring account's last sign-in time.
-- `dopbase server logs --watch` exits 0 on Ctrl+C even when you press it
-  right as the command starts. Before, an early Ctrl+C ended it with exit 130.
+- The project rail is gone. Use the Projects tree instead.
+- The `/instance` page redirects to `/status`.
 
 ### Security
 
@@ -258,6 +200,60 @@ error messages and the backup format change; see the **Breaking** entries.
 - The CLI no longer prints the password of a server address it rejects.
 - `dopbase logout` ends the CLI session on the server before deleting the
   saved login, so a copied session token stops working.
+
+### Note
+
+- **Breaking:** 0.2.0 stores its data in a new schema and won't start on a
+  0.1.x data directory. Back up on 0.1.x, then run `dopbase restore` on a fresh
+  0.2.0. Everyone signs in again afterwards.
+- **Breaking:** Single sign-on and people management are off by default. If
+  you use them, set `DOPBASE_SSO=true` and `DOPBASE_RBAC=true` before
+  upgrading, or accounts that only sign in with single sign-on are locked out.
+- **Breaking:** Audit records are kept for 365 days by default. A
+  `server.toml` with no `audit_retention_days` line starts archiving older
+  records to `audit-archive/` after the upgrade; set it to `0` to keep all.
+- **Breaking:** Backups are written as `DOPBASE_BACKUP_V3`, which 0.1.x can't
+  restore.
+- **Breaking:** Restore during setup needs the setup token before the file and
+  master key, in `X-Dopbase-Setup-Token` or as the first form field. Otherwise
+  it answers `400` `SETUP_TOKEN_REQUIRED`; oversized fields answer
+  `MULTIPART_FIELD_TOO_LARGE`.
+- **Breaking:** Runner tokens always expire: 90 days by default, a year at
+  most, and new ones pick a lifetime. `--expires-in never` answers
+  `EXPIRY_INVALID`. Runner tokens restored from 0.1.x expire within 365 days.
+- **Breaking:** New runner token names must start with a lowercase letter, use
+  only lowercase letters, numbers and single hyphens, and be at most 63
+  characters; others get `TOKEN_NAME_INVALID`. Existing tokens keep theirs.
+- **Breaking:** `/api/v1/users` lists and changes people only. AI agents live
+  under `/api/v1/agents`, have a `name` instead of an `email`, and new ones get
+  an `agt_` id. See [identity](docs/reference/identity.md).
+- **Breaking:** Refused admin requests say `Your role does not allow this operation.`
+  instead of `This operation requires an administrator.`
+- **Breaking:** `PATCH /api/v1/environments/{id}` returns
+  `ENVIRONMENT_UPDATED` instead of `ENVIRONMENT_RENAMED`.
+- **Breaking:** `dopbase login` and `dopbase logout` exit with code 1 while
+  `DOPBASE_TOKEN` is set, since the token wins over a saved login. Drop
+  `dopbase logout` from CI cleanup that runs with the token set.
+- **Breaking:** `/api/v1/service-accounts` is removed. Use
+  `POST /api/v1/agents` and `/api/v1/agents/{id}/tokens`.
+- **Breaking:** `GET /api/v1/status` no longer returns `databaseHealth` and
+  `keyAvailability`. They were always `healthy` and `available`.
+- Restoring 0.1.x backups is deprecated and planned to go away in 0.3.0.
+  Upgrade 0.1.x instances to 0.2.x first; there will be no direct path from
+  0.1.x to 0.3.0.
+
+### Fixed
+
+- `dopbase client connect local` works while `dopbase server start` runs in
+  the foreground. See [client connect](docs/cli/client-connect.md).
+- `dopbase admin reset-password` and `dopbase admin factory-reset` refuse
+  while the CLI is connected to a different server, instead of changing the
+  local instance.
+- `dopbase admin reset-password` no longer creates a data directory, database
+  or master key where there is no instance, and no longer upgrades the database.
+- Restoring a backup keeps the restoring account's last sign-in time.
+- `dopbase server logs --watch` exits 0 on Ctrl+C even when you press it
+  right as the command starts. Before, an early Ctrl+C ended it with exit 130.
 
 ## 0.1.10 - 2026-10-26
 
