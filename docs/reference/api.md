@@ -437,9 +437,9 @@ to hide the warning.
 A request whose User-Agent names a Dopbase CLI older than 0.2.0, such as
 `dopbase/0.1.9`, gets `400` `CLI_UPGRADE_REQUIRED` with the command to update,
 before authentication runs. The check reads only a User-Agent of the form
-`dopbase/X.Y.Z`. Browsers, scripts, and 0.1.x CLIs, which send no User-Agent,
-are never refused, and `GET /api/v1/health` answers every client. Anyone can
-set a User-Agent, so this is not an access control.
+`dopbase/X.Y.Z`, so browsers, scripts, and 0.1.x CLIs (which send no
+User-Agent) are never refused, and `GET /api/v1/health` answers every client.
+Anyone can set a User-Agent, so this is not an access control.
 
 Version {{version}} does not promise compatibility with future major API
 versions or implement idempotency keys.
