@@ -303,9 +303,14 @@ bun run test:e2e:docker   # the same, inside a clean Docker image
 
 `test` stops at the first failing layer. `test:e2e:docker` builds
 `e2e/docker/Dockerfile` and keeps Cargo's cache in Docker volumes, so only the
-first run builds everything. The `E2E` workflow runs it on release pull
-requests into `main`, and a release tag runs the e2e suites against the linux
-amd64 release binary before publishing.
+first run builds everything.
+
+On GitHub, the `CI` workflow runs on every pull request into `main` or a
+release branch. Prettier runs every time. The Rust, Admin UI and documentation
+checks run when their files changed, and a change under `ui/` also runs the
+Rust checks because the binary embeds the Admin UI. A release pull request
+into `main` then runs the e2e suites, and a release tag runs them again
+against the linux amd64 release binary before publishing.
 
 Documentation:
 
@@ -318,7 +323,7 @@ Repository utilities:
 
 ```bash
 bun run test:github
-actionlint .github/workflows/release.yml
+actionlint
 shellcheck scripts/release/*.sh
 ```
 
@@ -348,8 +353,11 @@ git push origin "$version"
 ```
 
 Pushing the tag starts the GitHub release workflow. It verifies that the tag
-matches both package versions, builds the Linux and macOS tar.gz archives, creates
-`checksums.txt`, and publishes the release only after all four targets succeed.
+is a commit on `main` and matches both package versions, builds the Linux and
+macOS tar.gz archives, runs the e2e suites against the linux amd64 binary,
+creates `checksums.txt`, and publishes the release only after all four targets
+succeed. It does not repeat the unit tests, which ran in `CI` on the release
+pull request.
 Release scripts live in `scripts/release/`.
 
 A manual Release workflow run executes all checks and builds without publishing.
