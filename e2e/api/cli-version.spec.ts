@@ -26,11 +26,14 @@ test(
       expectOk(projects);
       expect(projects.headers["x-dopbase-version"]).toBe(version);
     });
-    await step("GET /projects without a session: 401, same header", async () => {
-      const refused = await anonymous.get("/projects");
-      expectError(refused, 401);
-      expect(refused.headers["x-dopbase-version"]).toBe(version);
-    });
+    await step(
+      "GET /projects without a session: 401, same header",
+      async () => {
+        const refused = await anonymous.get("/projects");
+        expectError(refused, 401);
+        expect(refused.headers["x-dopbase-version"]).toBe(version);
+      },
+    );
   },
 );
 
@@ -53,9 +56,7 @@ test(
       expect(refused.headers["x-dopbase-version"]).toBeTruthy();
     });
     await step("GET /health as dopbase/0.1.9 still answers", async () => {
-      expectOk(
-        await app.api.send("GET", "/health", undefined, { headers }),
-      );
+      expectOk(await app.api.send("GET", "/health", undefined, { headers }));
     });
   },
 );

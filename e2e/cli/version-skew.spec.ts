@@ -146,7 +146,11 @@ test(
     const proxy = await VersionProxy.start(app.url);
     try {
       const cases: [string, string | null, Record<string, string>][] = [
-        [`a server reporting ${bump(version, "patch")}`, bump(version, "patch"), {}],
+        [
+          `a server reporting ${bump(version, "patch")}`,
+          bump(version, "patch"),
+          {},
+        ],
         ["a server with no version header", null, {}],
         [
           "DOPBASE_VERSION_WARNING=false and a minor release ahead",

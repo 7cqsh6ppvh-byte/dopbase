@@ -293,7 +293,8 @@ export class VersionProxy {
           const headers = { ...response.headers };
           const version = proxy!.serverVersion;
           if (version === null) delete headers["x-dopbase-version"];
-          else if (version !== undefined) headers["x-dopbase-version"] = version;
+          else if (version !== undefined)
+            headers["x-dopbase-version"] = version;
           outgoing.writeHead(response.statusCode ?? 502, headers);
           response.pipe(outgoing);
         },
