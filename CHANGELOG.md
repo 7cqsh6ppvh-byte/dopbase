@@ -206,6 +206,12 @@ are listed under **Note**.
 - The CLI no longer prints the password of a server address it rejects.
 - `dopbase logout` ends the CLI session on the server before deleting the
   saved login, so a copied session token stops working.
+- The CLI and single sign-on use rustls 0.23.46 and rustls-webpki 0.103.16.
+  They fix four TLS advisories (CVE-2026-123609, CVE-2026-123610,
+  CVE-2026-123611, CVE-2026-123613) and reject certificates issued through the
+  distrusted emSign intermediates (CVE-2026-111943).
+- Backups are read and written with zip 9.5, which fixes CVE-2026-115905,
+  CVE-2026-115906 and CVE-2026-115909. Dopbase never called the affected code.
 
 ### Note
 
