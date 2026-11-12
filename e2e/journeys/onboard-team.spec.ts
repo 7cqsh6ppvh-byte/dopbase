@@ -304,12 +304,12 @@ test(
   },
 );
 
-test.fixme(
+test(
   "a project made on Projects opens on its setup checklist",
   {
     tag: "@projects",
     annotation: about(
-      "Bug: creating a project from the Projects page doesn't refresh the cached project list (submitName in ui/src/pages/Projects/Projects.controller.ts returns before invalidate.projectTreeChanged()), so for about five seconds the new project's page shows 'No environments yet' instead of 'Set up <project>', and the project switcher leaves it out.",
+      "Creating a project from the Projects page refreshes the cached project list before the project opens, so its page shows 'Set up <project>' straight away, not 'No environments yet'.",
     ),
   },
   async ({ page }) => {

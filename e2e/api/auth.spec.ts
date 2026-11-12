@@ -449,3 +449,96 @@ test(
     await cli.dispose();
   },
 );
+
+test(
+  "wrong passwords count down, then sign-in pauses",
+  {
+    tag: "@auth",
+    annotation: about(
+      "Each wrong password for an email counts toward a limit of five. Once three or fewer tries are left the message says how many; after the fifth miss, even the right password gets 429 RATE_LIMITED with a wait in minutes.",
+    ),
+  },
+  async () => {
+    // The limit is counted per email, so a person of its own keeps root
+    // and the other tests here clear of it.
+    const person = await app.make.user();
+    const api = await newClient();
+    const login = (password: string) =>
+      api.post("/auth/login", {
+        email: person.email,
+        password,
+        sessionKind: "browser",
+      });
+    const messages: string[] = [];
+    await step("Five wrong passwords are each 401", async () => {
+      for (let i = 0; i < 5; i++) {
+        const result = await login("not-the-password-at-all");
+        expectError(result, 401, "AUTHENTICATION_INVALID");
+        messages.push(String(result.body?.error?.AUTHENTICATION_INVALID ?? ""));
+      }
+    });
+    await step("The messages count down the tries left", async () => {
+      expect(messages[0]).toBe("Email or password is wrong.");
+      expect(messages[1]).toMatch(/3 more tries, then a 15-minute pause/);
+      expect(messages[2]).toMatch(/2 more tries, then a 15-minute pause/);
+      expect(messages[3]).toMatch(/1 more try, then a 15-minute pause/);
+    });
+    await step("The right password is now 429 with a wait", async () => {
+      const result = await login(person.password);
+      expectError(result, 429, "RATE_LIMITED");
+      expect(String(result.body?.error?.RATE_LIMITED)).toMatch(
+        /Wait \d+ minutes?, then try again/,
+      );
+    });
+    await api.dispose();
+  },
+);
+
+test(
+  "wrong passwords sent at once can't get past the limit",
+  {
+    tag: "@auth",
+    annotation: about(
+      "Ten wrong passwords sent together for one email: at most five are checked (401) and the rest are refused with 429 RATE_LIMITED, so parallel guesses get no extra tries. The right password is refused afterwards.",
+    ),
+  },
+  async () => {
+    const person = await app.make.user();
+    const clients = await Promise.all(
+      Array.from({ length: 10 }, () => newClient()),
+    );
+    const results = await step(
+      "POST /auth/login ten times at once with wrong passwords",
+      async () =>
+        Promise.all(
+          clients.map((client, i) =>
+            client.post("/auth/login", {
+              email: person.email,
+              password: `wrong-password-number-${i}`,
+              sessionKind: "browser",
+            }),
+          ),
+        ),
+    );
+    await step("No more than five were checked", async () => {
+      const statuses = results.map((r) => r.status).sort();
+      expect(statuses.filter((s) => s === 401).length).toBeLessThanOrEqual(5);
+      expect(statuses.every((s) => s === 401 || s === 429)).toBe(true);
+      expect(statuses.filter((s) => s === 429).length).toBeGreaterThanOrEqual(
+        5,
+      );
+    });
+    await step("The right password is refused afterwards", async () => {
+      expectError(
+        await clients[0]!.post("/auth/login", {
+          email: person.email,
+          password: person.password,
+          sessionKind: "browser",
+        }),
+        429,
+        "RATE_LIMITED",
+      );
+    });
+    await Promise.all(clients.map((client) => client.dispose()));
+  },
+);

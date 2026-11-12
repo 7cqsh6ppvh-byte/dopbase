@@ -126,3 +126,57 @@ test(
     });
   },
 );
+
+test(
+  "an audit event opens in a side panel and Verify chain passes",
+  {
+    tag: "@audit",
+    annotation: about(
+      "Clicking an event in /audit opens it in a side panel that says the hash chain checks out up to it; Verify chain reports the whole log verified; an action filter is kept in the address, so it survives a reload.",
+    ),
+  },
+  async ({ page }) => {
+    const env = await app.make.environment({ name: "dev" });
+    await app.make.secret(env, "API_KEY");
+    await app.signIn(page);
+
+    await step("Open the audit log", async () => {
+      await openFromSidebar(page, "Audit log");
+      await expect(page).toHaveURL(/\/audit$/);
+    });
+    await step("Click the newest secret.created event", async () => {
+      await page
+        .getByTestId("audit-row")
+        .filter({ hasText: "secret.created" })
+        .first()
+        .click();
+    });
+    await step("The side panel says the chain vouches for it", async () => {
+      await expect(page.getByTestId("audit-event")).toBeVisible();
+      await expect(page.getByTestId("audit-chain")).toContainText(
+        /Chain verified up to #\d+/,
+      );
+      await page.keyboard.press("Escape");
+    });
+    await step("Click Verify chain", async () => {
+      await page.getByTestId("verify-chain").click();
+    });
+    await step("The whole log is verified", async () => {
+      await expect(page.getByTestId("chain-summary")).toContainText(
+        /Chain verified up to #\d+\. \d+ records? checked\./,
+      );
+    });
+    await step("Filter by action secret.created, then reload", async () => {
+      await page.getByRole("button", { name: "Filter by Action" }).click();
+      await page
+        .getByRole("menuitem", { name: "secret.created", exact: true })
+        .click();
+      await expect(page.getByText("Action: secret.created")).toBeVisible();
+      await page.reload();
+    });
+    await step("The filter is still applied", async () => {
+      await expect(page).toHaveURL(/action=secret\.created/);
+      await expect(page.getByText("Action: secret.created")).toBeVisible();
+    });
+  },
+);

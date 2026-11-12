@@ -13,6 +13,7 @@ import {
   typeToConfirm,
 } from "./support.ts";
 import type { Page } from "@playwright/test";
+import { auditEvents } from "../api/support.ts";
 
 const app = useServer();
 
@@ -95,6 +96,47 @@ test(
     await step("DATABASE_URL is gone, EXISTING_KEY stays", async () => {
       await expect(page.getByText("DATABASE_URL")).toHaveCount(0);
       await expect(page.getByText("EXISTING_KEY")).toBeVisible();
+    });
+  },
+);
+
+test(
+  "Copy value copies without showing the value",
+  {
+    tag: "@secrets",
+    annotation: about(
+      "Copy value in a secret's row menu puts the value on the clipboard after the password check, never shows it on the page, and is audited like a reveal.",
+    ),
+  },
+  async ({ page, context }) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    const env = await app.make.environment({ name: "dev" });
+    const value = await app.make.secret(env, "API_KEY");
+    await confirmPasswordWhenAsked(page);
+    await app.signIn(page);
+    await step("Open the environment's secrets", async () => {
+      await page.goto(secretsUrl(env));
+      await expect(
+        page.getByRole("button", { name: "Actions for API_KEY" }),
+      ).toBeVisible();
+    });
+    await step("Choose Copy value for API_KEY", async () => {
+      await chooseAction(page, "Actions for API_KEY", "Copy value");
+    });
+    await step("The clipboard holds the value", async () => {
+      await expect
+        .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+        .toBe(value);
+    });
+    await step("The value is nowhere on the page", async () => {
+      await expect(page.getByText(value)).toHaveCount(0);
+    });
+    await step("The copy is audited as a reveal", async () => {
+      const events = await auditEvents(app, {
+        action: "secret.revealed",
+        environment: env.id,
+      });
+      expect(events.length).toBeGreaterThan(0);
     });
   },
 );

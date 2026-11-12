@@ -287,16 +287,28 @@ describe("useProjectsController", () => {
 });
 
 describe("useProjectsController dialogs", () => {
-  it("creates a project and opens it", async () => {
-    vi.mocked(projectsApi.createProject).mockResolvedValue(
-      project("prj_3", "billing"),
-    );
+  it("creates a project, reloads the tree, then opens it", async () => {
+    const billing = project("prj_3", "billing", { level: "project_manager" });
+    vi.mocked(projectsApi.createProject).mockResolvedValue(billing);
     const c = await loaded();
     c.nameDialog.value = { kind: "new-project" };
+    // The project page finds the project in the cached list, so the list
+    // must have it before the page opens.
+    vi.mocked(projectsApi.listProjects).mockResolvedValue([
+      payments,
+      search,
+      billing,
+    ]);
+    let listedBeforeOpening = 0;
+    routerPush.mockImplementation(() => {
+      listedBeforeOpening = vi.mocked(projectsApi.listProjects).mock.calls
+        .length;
+    });
 
     await c.submitName("billing");
 
     expect(projectsApi.createProject).toHaveBeenCalledWith("billing");
+    expect(listedBeforeOpening).toBe(2);
     expect(routerPush).toHaveBeenCalledWith({
       name: "project",
       params: { projectRef: "billing" },
@@ -317,6 +329,7 @@ describe("useProjectsController dialogs", () => {
       "search",
       "qa",
     );
+    expect(environmentsApi.listEnvironments).toHaveBeenCalledTimes(2);
     expect(routerPush).toHaveBeenCalledWith({
       name: "environment",
       params: { projectRef: "search", environmentName: "qa" },

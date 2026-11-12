@@ -297,6 +297,11 @@ export function useCliApproveController() {
     formError.value = null;
   }
 
+  /** Leave for the dashboard; the request stays as it is. */
+  async function goBack(): Promise<void> {
+    await router.push({ path: "/" });
+  }
+
   onMounted(() => void start());
   onBeforeUnmount(() => {
     stopClosing();
@@ -325,5 +330,6 @@ export function useCliApproveController() {
     deny: () => decide(false),
     switchAccount,
     startOver,
+    goBack,
   };
 }

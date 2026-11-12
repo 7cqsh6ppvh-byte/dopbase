@@ -35,12 +35,12 @@ test(
   },
 );
 
-test.fixme(
+test(
   "a new project opens on its setup steps",
   {
     tag: "@projects",
     annotation: about(
-      "Product bug: after New project on Projects, the project page shows 'No environments yet' instead of 'Set up <name>', because the create path in Projects.controller.ts returns before it refreshes the cached project list, so the page doesn't know the project yet.",
+      "New project on Projects opens the project on 'Set up <name>' at once: the project list is refreshed before the page opens, so the page already knows the project.",
     ),
   },
   async ({ page }) => {
@@ -112,12 +112,12 @@ test(
   },
 );
 
-test.fixme(
+test(
   "rename a project in settings",
   {
     tag: "@projects",
     annotation: about(
-      "Product bug: after Save in Settings > General, the tab goes blank. SettingsPanel.controller.ts changes the address to the new name first, which unmounts the panel, so its later 'changed' event never reaches the page and the project list keeps the old name.",
+      "Save in Settings > General moves the page to the new name and the Settings tab comes back under it, with the project list and the switcher showing the new name.",
     ),
   },
   async ({ page }) => {
@@ -138,6 +138,60 @@ test.fixme(
         renamed,
       );
     });
+    await step("Projects lists it under the new name", async () => {
+      await page.getByRole("link", { name: "Projects", exact: true }).click();
+      await expect(
+        page.getByRole("button", { name: `${renamed} 1 environment` }),
+      ).toBeVisible();
+    });
+  },
+);
+
+test(
+  "the project page works at phone width",
+  {
+    tag: "@projects",
+    annotation: about(
+      "At 375 by 812 the project page's Secrets, Compare and Activity tabs open and the page never scrolls sideways.",
+    ),
+  },
+  async ({ page }) => {
+    const project = await app.make.project();
+    const env = await app.make.environment({ project, name: "development" });
+    await app.make.environment({ project, name: "staging" });
+    await app.make.secret(env, "API_KEY");
+    await page.setViewportSize({ width: 375, height: 812 });
+    await app.signIn(page);
+    const fitsTheScreen = async () => {
+      const overflow = await page.evaluate(
+        () =>
+          document.scrollingElement!.scrollWidth -
+          document.scrollingElement!.clientWidth,
+      );
+      expect(overflow, "pixels the page scrolls sideways").toBeLessThanOrEqual(
+        0,
+      );
+    };
+
+    await step("Open development's secrets", async () => {
+      await page.goto(`/projects/${env.projectName}/development/secrets`);
+      await expect(
+        page.getByRole("button", { name: "Actions for API_KEY" }),
+      ).toBeVisible();
+      await fitsTheScreen();
+    });
+    for (const tab of ["Compare", "Activity", "Secrets"]) {
+      await step(`Open the ${tab} tab`, async () => {
+        await page
+          .getByRole("navigation", { name: "Project sections" })
+          .getByRole("link", { name: tab, exact: true })
+          .click();
+        await expect(page).toHaveURL(
+          new RegExp(`/development/${tab.toLowerCase()}$`),
+        );
+        await fitsTheScreen();
+      });
+    }
   },
 );
 

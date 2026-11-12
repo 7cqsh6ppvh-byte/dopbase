@@ -232,6 +232,9 @@ describe("useLoginController", () => {
     expect(login().ssoError.value).toContain(
       "No Dopbase account uses that email",
     );
+    // A disabled account is told so, not that it has no account.
+    routeQuery.sso_error = "account_disabled";
+    expect(login().ssoError.value).toContain("account is disabled");
     routeQuery.sso_error = "something-new";
     expect(login().ssoError.value).toContain("didn't work");
   });
@@ -251,7 +254,7 @@ describe("useLoginController", () => {
     c.email.value = "dev@dopbase.com";
     c.password.value = "correct-horse-789";
     await c.submit();
-    expect(c.formError.value).toContain("Sign in with Keycloak");
+    expect(c.formError.value).toContain('Use "Continue with Keycloak" above.');
   });
 
   it("hides the password form when root chose so, except at /login?password", async () => {

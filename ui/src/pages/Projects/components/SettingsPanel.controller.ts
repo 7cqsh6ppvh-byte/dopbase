@@ -42,6 +42,7 @@ export function useSettingsPanelController(
 ) {
   const router = useRouter();
   const cache = useQueryCache();
+  const invalidate = useInvalidate();
   // Deleting the project leaves the page, so nothing on it refetches.
   const markStale = useInvalidate({ refetch: false });
 
@@ -107,7 +108,9 @@ export function useSettingsPanelController(
         name: "project-settings",
         params: { projectRef: renamed.name },
       });
-      await changed();
+      // The new address unmounts this panel until the project list has the
+      // new name, so a `changed` event would never reach the page.
+      await invalidate.projectTreeChanged();
     } catch (cause) {
       nameError.value = errorMessage(cause, "Could not rename the project.");
     } finally {

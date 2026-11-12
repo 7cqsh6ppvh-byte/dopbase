@@ -8,7 +8,6 @@ import { CheckIcon, DopbaseIcon } from "~/assets/icons";
  * corner. Presentation-only.
  */
 const props = defineProps<{
-  host: string;
   /** 1 while creating root, 2 on the recovery kit. */
   current: 1 | 2;
 }>();
@@ -46,9 +45,8 @@ function state(index: number): "done" | "current" | "next" {
     <DopbaseIcon
       class="pointer-events-none absolute -bottom-[259px] -right-[171px] w-[521px] opacity-90"
       data-testid="setup-brand-mark" />
-    <p class="relative text-[13px] text-ink-muted">Setting up</p>
-    <p class="relative mt-1 font-mono text-[17px] text-ink-strong">
-      {{ host }}
+    <p class="relative text-[17px] font-medium text-ink-strong">
+      Setting up admin console
     </p>
     <ol
       class="relative mt-7 flex max-w-[420px] flex-col"

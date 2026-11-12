@@ -13,6 +13,8 @@ const messages: Record<string, string> = {
   rate_limited: "Too many failed sign-ins. Wait a few minutes and try again.",
   account_not_found:
     "No Dopbase account uses that email. Ask an administrator to create one.",
+  account_disabled:
+    "Your Dopbase account is disabled. Ask an administrator to enable it.",
   email_unverified:
     "Your identity provider hasn't verified that email, so Dopbase can't match it to an account. Sign in with your password, then link single sign-on from the Account page.",
   root_not_linked:

@@ -28,7 +28,8 @@ A successful login records `login.succeeded` with the session kind and, for
 single sign-on and browser CLI logins, a `method` of `sso` or `browser`.
 `sso_identity.linked` records whether the link came from a verified email
 (`auto`) or from a signed-in user (`manual`). `sso_login.failed` records a
-reason such as `account_not_found` or `email_unverified`, never provider output.
+reason such as `account_not_found`, `account_disabled` or `email_unverified`,
+never provider output.
 `admin.reauthenticated` records a `method` of `sso` or `browser` when the
 confirmation came from the provider or from a CLI approval in the Admin UI.
 `login.failed` records `password_login_disabled` when a right password was

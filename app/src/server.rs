@@ -256,9 +256,8 @@ pub fn startup_banner(
   let public_url = public_url.trim_end_matches('/');
   let heading = Style::new().effects(Effects::BOLD);
   let mut rows = vec![
-    format!("{heading}Dopbase{heading:#}"),
-    "Secure, Simple and Private".to_string(),
-    format!("Version {}", env!("CARGO_PKG_VERSION")),
+    format!("{heading}Dopbase {}{heading:#}", env!("CARGO_PKG_VERSION")),
+    "Keep control of what they can access.".to_string(),
     String::new(),
     format!("Public URL: {public_url}"),
     format!("Bind:       {bind_address}"),

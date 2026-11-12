@@ -1,7 +1,16 @@
 import { existsSync } from "node:fs";
 import { appendFile, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { about, expect, step, test, useServer } from "../harness/index.ts";
+import { ApiClient } from "../harness/api.ts";
+import {
+  about,
+  expect,
+  ROOT,
+  step,
+  test,
+  useServer,
+} from "../harness/index.ts";
+import { startServer } from "../harness/server.ts";
 import { pty } from "../harness/terminal.ts";
 import { Instance, passwordLogin, writeTemp } from "./support.ts";
 
@@ -881,6 +890,52 @@ test(
       });
     } finally {
       await instance.stop();
+    }
+  },
+);
+
+test(
+  "settings that need RBAC warn at start when it is off",
+  {
+    tag: "@server",
+    annotation: about(
+      "DOPBASE_RBAC_ROLES and DOPBASE_RBAC_MAX_USERS do nothing without DOPBASE_RBAC, so the server says so when it starts and keeps custom roles off (403 FEATURE_DISABLED).",
+    ),
+  },
+  async () => {
+    const server = await step(
+      "Start with DOPBASE_RBAC_ROLES=true and DOPBASE_RBAC_MAX_USERS=2, without DOPBASE_RBAC",
+      async () =>
+        startServer({
+          env: { DOPBASE_RBAC_ROLES: "true", DOPBASE_RBAC_MAX_USERS: "2" },
+        }),
+    );
+    try {
+      await step("The start output warns about both settings", async () => {
+        const log = await server.log();
+        expect(log).toContain(
+          "DOPBASE_RBAC_ROLES is on but DOPBASE_RBAC is off, so custom roles stay off.",
+        );
+        expect(log).toContain(
+          "DOPBASE_RBAC_MAX_USERS is set but DOPBASE_RBAC is off, so it does nothing.",
+        );
+      });
+      await step("POST /roles is 403 FEATURE_DISABLED", async () => {
+        const api = await ApiClient.signIn(server.url, ROOT);
+        const result = await api.post("/roles", {
+          name: "Releaser",
+          description: "Ships releases.",
+          maxLevel: "write",
+          capabilities: ["audit.read", "tokens.personal"],
+        });
+        expect(result.status).toBe(403);
+        expect(Object.keys(result.body?.error ?? {})).toContain(
+          "FEATURE_DISABLED",
+        );
+        await api.dispose();
+      });
+    } finally {
+      await server.stop();
     }
   },
 );

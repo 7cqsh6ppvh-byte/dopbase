@@ -22,14 +22,15 @@ import { useReauthentication } from "~/composable/reauthentication";
 import { mountController } from "~/tests/mount-controller";
 import { browserSessionInfo } from "~/tests/browser-session";
 
-const { query, routerReplace } = vi.hoisted(() => ({
+const { query, routerReplace, routerPush } = vi.hoisted(() => ({
   query: { value: {} as Record<string, string> },
   routerReplace: vi.fn(),
+  routerPush: vi.fn(),
 }));
 
 vi.mock("vue-router", () => ({
   useRoute: () => ({ query: query.value }),
-  useRouter: () => ({ replace: routerReplace }),
+  useRouter: () => ({ replace: routerReplace, push: routerPush }),
 }));
 
 vi.mock("~/services/auth.api");
@@ -283,6 +284,15 @@ describe("useCliApproveController", () => {
     expect(c.step.value).toBe("enter");
     expect(c.code.value).toBe("");
     expect(c.request.value).toBeNull();
+  });
+
+  it("goes back to the dashboard without deciding anything", async () => {
+    const { controller: c } = mountController(useCliApproveController);
+    await settle();
+    await c.goBack();
+    expect(routerPush).toHaveBeenCalledWith({ path: "/" });
+    expect(authApi.denyCliLogin).not.toHaveBeenCalled();
+    expect(authApi.logout).not.toHaveBeenCalled();
   });
 
   it("keeps the review open when the code expired meanwhile", async () => {

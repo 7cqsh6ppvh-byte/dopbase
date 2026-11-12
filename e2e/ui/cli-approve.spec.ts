@@ -38,7 +38,7 @@ test(
   {
     tag: "@auth",
     annotation: about(
-      "dopbase login --browser shows a code; the approval page shows the same code and the account, and Approve signs the terminal in.",
+      "dopbase login --browser shows a code; the approval page shows the same code, the account, the machine, client and address that asked and when the request expires, and Approve signs the terminal in.",
     ),
   },
   async ({ page }) => {
@@ -56,6 +56,20 @@ test(
       );
       await expect(page.getByText(`Signs in as ${ROOT_EMAIL}`)).toBeVisible();
     });
+    await step(
+      "It says which machine, client and address asked, and when it expires",
+      async () => {
+        const row = (label: string) =>
+          page
+            .locator("dt", { hasText: label })
+            .locator("xpath=following-sibling::dd");
+        await expect(row("Machine")).not.toHaveText("Not reported");
+        await expect(row("Machine")).not.toHaveText("");
+        await expect(page.getByTestId("cli-client")).toContainText(/dopbase/i);
+        await expect(row("From")).toHaveText("127.0.0.1");
+        await expect(row("Requested")).toContainText(/Expires in /);
+      },
+    );
     await step("Click Approve", async () => {
       await page.getByRole("button", { name: /^Approve/ }).click();
     });
@@ -75,7 +89,7 @@ test(
   {
     tag: "@auth",
     annotation: about(
-      "Deny on the approval page refuses the request, and dopbase login --browser fails without signing in.",
+      "Deny on the approval page refuses the request, and dopbase login --browser fails without signing in. The denied page offers another code or Go back, which opens Projects.",
     ),
   },
   async ({ page }) => {
@@ -97,6 +111,13 @@ test(
     await step("dopbase login --browser fails", async () => {
       const result = await login.run;
       expect(result.code).not.toBe(0);
+    });
+    await step("The page offers another code or a way back", async () => {
+      await expect(
+        page.getByRole("button", { name: "Enter another code" }),
+      ).toBeVisible();
+      await page.getByRole("button", { name: "Go back" }).click();
+      await expect(page).toHaveURL(/\/projects$/);
     });
   },
 );

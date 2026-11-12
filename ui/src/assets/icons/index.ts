@@ -2,6 +2,7 @@ export { default as ActivityIcon } from "./Activity.icon.vue";
 export { default as AlertTriangleIcon } from "./AlertTriangle.icon.vue";
 export { default as ArchiveIcon } from "./Archive.icon.vue";
 export { default as ArrowLeftIcon } from "./ArrowLeft.icon.vue";
+export { default as BanIcon } from "./Ban.icon.vue";
 export { default as BotIcon } from "./Bot.icon.vue";
 export { default as BoxIcon } from "./Box.icon.vue";
 export { default as CheckIcon } from "./Check.icon.vue";

@@ -754,6 +754,69 @@ async fn unverified_unknown_and_root_emails_are_refused() {
 }
 
 #[tokio::test]
+async fn a_disabled_account_is_told_it_is_disabled() {
+  let fixture = sso_fixture().await;
+  let router = &fixture.router;
+  // The member signs in once, which links their subject.
+  let started = start_login(router).await;
+  fixture.idp.grant(
+    "d1",
+    Grant {
+      subject: "member-subject",
+      email: "member@dopbase.com",
+      email_verified: Some(true),
+      nonce: started.nonce.clone(),
+      auth_age: None,
+    },
+  );
+  let handoff = callback(router, &started, "d1").await;
+  let (status, body, _) = exchange(router, &started.binding, &handoff).await;
+  assert_eq!(status, 200, "{body}");
+
+  let member: String = sqlx::query_scalar("SELECT id FROM users WHERE email = $1")
+    .bind("member@dopbase.com")
+    .fetch_one(fixture.state.db.pool())
+    .await
+    .unwrap();
+  let (status, body, _) = send(
+    router,
+    "POST",
+    &format!("/api/v1/users/{member}/disable"),
+    &[&fixture.root_cookie],
+    Some(&fixture.root_csrf),
+    None,
+  )
+  .await;
+  assert_eq!(status, 200, "{body}");
+
+  // By the linked subject, then by a verified email under a new subject.
+  for (code, subject) in [("d2", "member-subject"), ("d3", "another-subject")] {
+    let started = start_login(router).await;
+    fixture.idp.grant(
+      code,
+      Grant {
+        subject,
+        email: "member@dopbase.com",
+        email_verified: Some(true),
+        nonce: started.nonce.clone(),
+        auth_age: None,
+      },
+    );
+    assert_eq!(
+      callback(router, &started, code).await,
+      "/login?sso_error=account_disabled"
+    );
+  }
+  let reasons: Vec<String> = sqlx::query_scalar(
+    "SELECT json_extract(metadata,'$.reason') FROM audit_events WHERE action='sso_login.failed' ORDER BY seq",
+  )
+  .fetch_all(fixture.state.db.pool())
+  .await
+  .unwrap();
+  assert_eq!(reasons, ["account_disabled", "account_disabled"]);
+}
+
+#[tokio::test]
 async fn a_callback_works_only_in_the_browser_that_started_it() {
   let fixture = sso_fixture().await;
   let router = &fixture.router;

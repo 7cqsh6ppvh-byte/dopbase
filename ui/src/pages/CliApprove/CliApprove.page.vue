@@ -17,12 +17,12 @@ import {
   DbSpinner,
 } from "~/components/ui";
 import {
+  BanIcon,
   CheckIcon,
   ClockIcon,
   ExternalLinkIcon,
   ServerIcon,
   TerminalIcon,
-  XIcon,
 } from "~/assets/icons";
 import { formatDateTime, formatRelativeTime } from "~/utils/format";
 
@@ -53,6 +53,7 @@ const {
   deny,
   switchAccount,
   startOver,
+  goBack,
 } = useCliApproveController();
 
 const host = window.location.host;
@@ -106,13 +107,16 @@ const approveLabel = computed(() =>
         :error="codeError"
         autofocus
         @complete="lookUp" />
-      <DbButton
-        variant="primary"
-        type="submit"
-        :loading="looking"
-        :disabled="code.length !== CODE_LENGTH">
-        Continue
-      </DbButton>
+      <div class="flex flex-col gap-2">
+        <DbButton
+          variant="primary"
+          type="submit"
+          :loading="looking"
+          :disabled="code.length !== CODE_LENGTH">
+          Continue
+        </DbButton>
+        <DbButton data-testid="cli-go-back" @click="goBack">Go back</DbButton>
+      </div>
       <p v-if="account" class="text-[13px] text-ink-muted">
         Signed in as <span class="text-ink">{{ account.email }}</span
         >. Not you?
@@ -272,9 +276,12 @@ const approveLabel = computed(() =>
         Nothing was signed in.
       </p>
       <DbCode>dopbase login --browser</DbCode>
-      <DbButton class="self-start" @click="startOver"
-        >Enter a new code</DbButton
-      >
+      <div class="grid grid-cols-2 gap-2">
+        <DbButton data-testid="cli-go-back" @click="goBack">Go back</DbButton>
+        <DbButton variant="primary" @click="startOver">
+          Enter a new code
+        </DbButton>
+      </div>
     </div>
 
     <!-- Approved or denied -->
@@ -285,7 +292,7 @@ const approveLabel = computed(() =>
           step === 'approved' ? 'bg-ok/15 text-ok' : 'bg-crit/15 text-crit'
         ">
         <CheckIcon v-if="step === 'approved'" class="h-5 w-5" />
-        <XIcon v-else class="h-5 w-5" />
+        <BanIcon v-else class="h-5 w-5" data-testid="cli-denied-icon" />
       </span>
       <h1 class="text-[28px] font-semibold leading-tight text-ink-strong">
         {{
@@ -345,9 +352,14 @@ const approveLabel = computed(() =>
             : "You can close this tab."
         }}
       </p>
-      <DbButton variant="ghost" class="self-start" @click="startOver">
-        Enter another code
-      </DbButton>
+      <div class="grid grid-cols-2 gap-2">
+        <DbButton data-testid="cli-go-back" @click="goBack">Go back</DbButton>
+        <DbButton
+          :variant="step === 'denied' ? 'primary' : 'ghost'"
+          @click="startOver">
+          Enter another code
+        </DbButton>
+      </div>
     </div>
 
     <template #footer>

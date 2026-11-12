@@ -77,9 +77,8 @@ web UI settings, background credential output, and interrupted-reset recovery.
 The default local server exposes:
 
 ```text
-Dopbase
-Secure, Simple and Private
-Version {{version}}
+Dopbase {{version}}
+Keep control of what they can access.
 
 Public URL: http://localhost:8840
 Bind:       127.0.0.1:8840
