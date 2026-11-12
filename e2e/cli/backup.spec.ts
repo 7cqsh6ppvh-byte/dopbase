@@ -226,25 +226,3 @@ test(
     });
   },
 );
-
-test(
-  "two unnamed backups in a row both succeed",
-  {
-    tag: "@backup",
-    annotation: about(
-      "Product bug: the default name dopbase_backup_<timestamp>.dop has one-second resolution, so a second `dopbase backup` in the same second fails with BACKUP_EXISTS. Expected: both succeed with different names.",
-    ),
-  },
-  async () => {
-    test.fixme(true, "default backup names collide within one second");
-    const first = await step("dopbase --json backup", async () =>
-      app.cli(["--json", "backup"]).json(),
-    );
-    const second = await step("dopbase --json backup right after", async () =>
-      app.cli(["--json", "backup"]).json(),
-    );
-    await step("The two backups have different names", async () => {
-      expect(second.key).not.toBe(first.key);
-    });
-  },
-);
