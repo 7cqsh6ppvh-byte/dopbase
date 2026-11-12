@@ -35,12 +35,12 @@ test(
   },
 );
 
-test.fixme(
+test(
   "a new project opens on its setup steps",
   {
     tag: "@projects",
     annotation: about(
-      "Product bug: after New project on Projects, the project page shows 'No environments yet' instead of 'Set up <name>', because the create path in Projects.controller.ts returns before it refreshes the cached project list, so the page doesn't know the project yet.",
+      "New project on Projects opens the project on 'Set up <name>' at once: the project list is refreshed before the page opens, so the page already knows the project.",
     ),
   },
   async ({ page }) => {

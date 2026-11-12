@@ -248,6 +248,9 @@ export function useProjectsController() {
     switch (dialog.kind) {
       case "new-project": {
         const created = await projectsApi.createProject(name);
+        // The project page looks the project up in the cached list, so the
+        // list has to know it before the page opens.
+        await invalidate.projectTreeChanged();
         void router.push({
           name: "project",
           params: { projectRef: created.name },
@@ -263,6 +266,7 @@ export function useProjectsController() {
           name,
         );
         expanded.value = new Set(expanded.value).add(dialog.project.id);
+        await invalidate.projectTreeChanged();
         void router.push({
           name: "environment",
           params: {
