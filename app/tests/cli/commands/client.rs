@@ -150,7 +150,7 @@ async fn status_reports_the_role_and_how_the_cli_signed_in() {
   // Agent tokens share the personal prefix; the owner gives them away.
   assert!(text.contains("AI agent token (DOPBASE_TOKEN)"), "{text}");
   assert!(
-    text.contains("AI agent (the token may reach less"),
+    text.contains("AI agent (the token may reach less, run dopbase access)"),
     "{text}"
   );
   assert!(text.contains("metadata-agent"), "{text}");

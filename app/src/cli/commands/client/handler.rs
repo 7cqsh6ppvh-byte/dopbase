@@ -492,7 +492,7 @@ fn human_role(
     ("none", _) => "none".into(),
     ("runner", _) => "none (runner tokens act for one environment, not a person)".into(),
     ("personal_token" | "ai_agent", Some(RoleLookup::Found { name, .. })) => {
-      format!("{name} (the token may reach less; run dopbase access)")
+      format!("{name} (the token may reach less, run dopbase access)")
     }
     (_, Some(RoleLookup::Found { name, .. })) => name.clone(),
     (_, Some(RoleLookup::SessionExpired)) => "unknown (run dopbase login again)".into(),
