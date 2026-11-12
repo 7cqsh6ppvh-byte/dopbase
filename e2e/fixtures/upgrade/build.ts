@@ -1,15 +1,16 @@
-// Builds the 0.1.9 upgrade fixture: downloads the 0.1.9 release binary for
-// this machine, boots it on an empty data dir, seeds people, an AI agent,
+// Builds a 0.1.x upgrade fixture: downloads that release's binary for this
+// machine, boots it on an empty data dir, seeds people, an AI agent,
 // projects, secrets that were changed several times, tokens and the audit
 // trail that comes with all that, takes a backup, and saves what a 0.2.0
-// restore needs into v0.1.9/:
+// restore needs into v<version>/:
 //
-//   backup.dop       the 0.1.9 backup
+//   backup.dop       the 0.1.x backup
 //   master.key       the key it was encrypted with (raw 32 bytes)
-//   data-dir.tar.gz  the stopped 0.1.9 data dir, for the start-refusal check
+//   data-dir.tar.gz  the stopped 0.1.x data dir, for the start-refusal check
 //   seed.json        what was seeded, so upgrade.spec.ts knows what to expect
 //
-// Run it with `bun run --cwd e2e fixture:upgrade`. It needs `gh` signed in
+// Run it with `bun run --cwd e2e fixture:upgrade [version]`, 0.1.10 by
+// default; upgrade.spec.ts runs once per fixture it lists. It needs `gh` signed in
 // with read access to dopbase/dopbase. Every value here is a throwaway test
 // value made for this fixture.
 import { spawn, spawnSync } from "node:child_process";
@@ -33,7 +34,10 @@ import {
   waitForHealth,
 } from "../../harness/server.ts";
 
-const VERSION = "0.1.9";
+const VERSION = process.argv[2] ?? "0.1.10";
+if (!/^0\.1\.\d+$/.test(VERSION)) {
+  throw new Error(`Expected a 0.1.x version, got ${VERSION}`);
+}
 const REPO = "dopbase/dopbase";
 const OUT = join(import.meta.dirname, `v${VERSION}`);
 
@@ -45,7 +49,7 @@ function run(command: string, args: string[], cwd?: string): string {
   return result.stdout;
 }
 
-/** The release asset for this machine, e.g. dopbase_0.1.9_darwin_arm64.tar.gz. */
+/** The release asset for this machine, e.g. dopbase_0.1.10_darwin_arm64.tar.gz. */
 function assetName(): string {
   const os = { darwin: "darwin", linux: "linux" }[process.platform as string];
   const arch = { arm64: "arm64", x64: "amd64" }[process.arch as string];
@@ -135,7 +139,7 @@ async function boot(binary: string, work: string): Promise<Old> {
   }
 }
 
-/** Claims root on a booted 0.1.9 server and signs in with a browser session. */
+/** Claims root on a booted 0.1.x server and signs in with a browser session. */
 async function claim(
   url: string,
   log: () => string,
