@@ -237,6 +237,46 @@ test(
 );
 
 test(
+  "names that load code are left out unless --only names them",
+  {
+    tag: "@run",
+    annotation: about(
+      "Secrets named PAGER, GIT_SSH_COMMAND or PYTHONPATH could make the child run code, so `dopbase run` doesn't inject them; naming one with `--only` passes it through.",
+    ),
+  },
+  async () => {
+    const env = await app.make.environment();
+    const apiKey = await app.make.secret(env, "API_KEY");
+    const pager = await app.make.secret(env, "PAGER");
+    const sshCommand = await app.make.secret(env, "GIT_SSH_COMMAND");
+    const pythonPath = await app.make.secret(env, "PYTHONPATH");
+    const show =
+      'printf "%s|%s|%s|%s" "$API_KEY" "$PAGER" "$GIT_SSH_COMMAND" "$PYTHONPATH"';
+
+    const all = await step(`dopbase run ${env.ref} -- …`, async () =>
+      app.cli(["run", env.ref, "--", "sh", "-c", show]).stdout(),
+    );
+    await step("Only API_KEY comes from Dopbase", async () => {
+      const [key, ...rest] = all.split("|");
+      expect(key).toBe(apiKey);
+      for (const value of [pager, sshCommand, pythonPath]) {
+        expect(rest).not.toContain(value);
+      }
+    });
+    const named = await step(
+      `dopbase run ${env.ref} --only PAGER -- …`,
+      async () =>
+        app
+          .cli(["run", env.ref, "--only", "PAGER", "--", ...printVar("PAGER")])
+          .stdout(),
+    );
+    await step("Naming PAGER with --only passes it", async () => {
+      expect(named).toBe(pager);
+    });
+  },
+);
+
+test(
   "key selection flags include or exclude the right keys",
   {
     tag: "@run",

@@ -170,3 +170,39 @@ test(
     );
   },
 );
+
+test(
+  "runner tokens always expire",
+  {
+    tag: "@tokens",
+    annotation: about(
+      "A runner token without expiresIn lasts 90 days; `never` and anything past a year are 400 EXPIRY_INVALID, so no runner token lives forever.",
+    ),
+  },
+  async () => {
+    const env = await app.make.environment();
+    const create = (expiresIn?: string) =>
+      app.api.post(`/environments/${env.id}/tokens`, {
+        name: app.uniq("ci"),
+        role: "runner",
+        ...(expiresIn ? { expiresIn } : {}),
+      });
+    await step("Without expiresIn the token lasts 90 days", async () => {
+      const before = Date.now();
+      const created = expectOk(await create(), 201);
+      const days =
+        (Date.parse(created.token.expiresAt) - before) / (24 * 60 * 60 * 1000);
+      expect(days).toBeGreaterThan(89.9);
+      expect(days).toBeLessThan(90.1);
+    });
+    await step('expiresIn "never" is 400 EXPIRY_INVALID', async () => {
+      expectError(await create("never"), 400, "EXPIRY_INVALID");
+    });
+    await step("More than a year is 400 EXPIRY_INVALID", async () => {
+      expectError(await create("400d"), 400, "EXPIRY_INVALID");
+    });
+    await step("Exactly a year is allowed", async () => {
+      expectOk(await create("365d"), 201);
+    });
+  },
+);

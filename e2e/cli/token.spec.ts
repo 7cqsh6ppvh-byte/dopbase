@@ -100,6 +100,24 @@ test(
     await step("A lifetime over 365 days is refused", async () => {
       expect(bad.stderr).toMatch(/365|expires/i);
     });
+    const never = await step(
+      `dopbase token create ${env.ref} --name forever --expires-in never`,
+      async () =>
+        app
+          .cli([
+            "token",
+            "create",
+            env.ref,
+            "--name",
+            "forever",
+            "--expires-in",
+            "never",
+          ])
+          .fails(),
+    );
+    await step("A token that never expires is refused", async () => {
+      expect(never.stderr).toContain("Runner tokens always expire.");
+    });
   },
 );
 

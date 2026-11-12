@@ -16,7 +16,7 @@ test(
   {
     tag: "@people",
     annotation: about(
-      "A Member creates an agent and owns it; root sees it, moves it to another person, and can't make another agent or an unknown id its owner.",
+      "A Member creates an agent and owns it; root sees it, moves it to another person, which revokes the tokens made under the old owner, and can't make another agent or an unknown id its owner.",
     ),
   },
   async () => {
@@ -64,6 +64,15 @@ test(
       );
     });
     const other = await app.make.user();
+    const beforeMove = await personalToken(
+      app,
+      { id: bot.id, kind: "agents" },
+      { as: api, level: "metadata" },
+    );
+    const botApi = await app.apiWithToken(beforeMove.token);
+    await step("The owner's token for the agent works", async () => {
+      expectOk(await botApi.get("/projects"));
+    });
     await step("PATCH /agents/{id} moves it to another person", async () => {
       expect(
         expectOk(
@@ -71,6 +80,10 @@ test(
         ),
       ).toMatchObject({ ownerId: other.id, ownerEmail: other.email });
     });
+    await step("Moving the owner revoked the agent's token (401)", async () => {
+      expectError(await botApi.get("/projects"), 401);
+    });
+    await botApi.dispose();
     const second = await agent(app);
     await step("Another agent can't own it (refused)", async () => {
       const result = await app.api.patch(`/agents/${bot.id}`, {
@@ -356,5 +369,66 @@ test(
       }
     });
     await api.dispose();
+  },
+);
+
+test(
+  "a new agent token can replace the old ones",
+  {
+    tag: "@people",
+    annotation: about(
+      "POST /agents/{id}/tokens with replaceExisting revokes the agent's other live tokens in the same step; a person's own tokens can't be replaced that way (TOKEN_REPLACE_INVALID).",
+    ),
+  },
+  async () => {
+    const bot = await agent(app);
+    const first = await personalToken(
+      app,
+      { id: bot.id, kind: "agents" },
+      { level: "metadata" },
+    );
+    const firstApi = await app.apiWithToken(first.token);
+    await step("The first token works", async () => {
+      expectOk(await firstApi.get("/projects"));
+    });
+    const second = await step(
+      "POST /agents/{id}/tokens with replaceExisting",
+      async () =>
+        expectOk(
+          await app.api.post(`/agents/${bot.id}/tokens`, {
+            name: app.uniq("tok"),
+            level: "metadata",
+            scopeType: "all",
+            expiresIn: "7d",
+            replaceExisting: true,
+          }),
+          201,
+        ),
+    );
+    await step("The new token works and the first is 401", async () => {
+      const secondApi = await app.apiWithToken(second.plaintextToken);
+      expectOk(await secondApi.get("/projects"));
+      await secondApi.dispose();
+      expectError(await firstApi.get("/projects"), 401);
+    });
+    await step(
+      "replaceExisting on a person's token is TOKEN_REPLACE_INVALID",
+      async () => {
+        const person = await app.make.user();
+        const own = await app.apiAs(person);
+        const result = await own.post(`/users/${person.id}/tokens`, {
+          name: app.uniq("tok"),
+          level: "metadata",
+          scopeType: "all",
+          expiresIn: "7d",
+          replaceExisting: true,
+        });
+        expect(result.status).toBeGreaterThanOrEqual(400);
+        expect(Object.keys(result.body?.error ?? {})).toContain(
+          "TOKEN_REPLACE_INVALID",
+        );
+      },
+    );
+    await firstApi.dispose();
   },
 );
