@@ -148,6 +148,54 @@ test(
 );
 
 test(
+  "the project page works at phone width",
+  {
+    tag: "@projects",
+    annotation: about(
+      "At 375 by 812 the project page's Secrets, Compare and Activity tabs open and the page never scrolls sideways.",
+    ),
+  },
+  async ({ page }) => {
+    const project = await app.make.project();
+    const env = await app.make.environment({ project, name: "development" });
+    await app.make.environment({ project, name: "staging" });
+    await app.make.secret(env, "API_KEY");
+    await page.setViewportSize({ width: 375, height: 812 });
+    await app.signIn(page);
+    const fitsTheScreen = async () => {
+      const overflow = await page.evaluate(
+        () =>
+          document.scrollingElement!.scrollWidth -
+          document.scrollingElement!.clientWidth,
+      );
+      expect(overflow, "pixels the page scrolls sideways").toBeLessThanOrEqual(
+        0,
+      );
+    };
+
+    await step("Open development's secrets", async () => {
+      await page.goto(`/projects/${env.projectName}/development/secrets`);
+      await expect(
+        page.getByRole("button", { name: "Actions for API_KEY" }),
+      ).toBeVisible();
+      await fitsTheScreen();
+    });
+    for (const tab of ["Compare", "Activity", "Secrets"]) {
+      await step(`Open the ${tab} tab`, async () => {
+        await page
+          .getByRole("navigation", { name: "Project sections" })
+          .getByRole("link", { name: tab, exact: true })
+          .click();
+        await expect(page).toHaveURL(
+          new RegExp(`/development/${tab.toLowerCase()}$`),
+        );
+        await fitsTheScreen();
+      });
+    }
+  },
+);
+
+test(
   "delete a project from settings",
   {
     tag: "@projects",

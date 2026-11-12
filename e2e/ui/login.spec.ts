@@ -62,6 +62,52 @@ test(
 );
 
 test(
+  "the sign-in form counts down tries and warns about Caps Lock",
+  {
+    tag: "@auth",
+    annotation: about(
+      "Wrong passwords for one email say how many tries are left before a 15-minute pause, and typing with Caps Lock on shows a warning that leaving the field hides.",
+    ),
+  },
+  async ({ page }) => {
+    // The limit is counted per email. An email nobody has keeps root clear
+    // of it, and the server answers it the same way as a real account.
+    const email = `${app.uniq("nobody")}@dopbase.com`;
+    await step("Open the login page", async () => {
+      await page.goto("/login");
+      await page.getByLabel("Email").fill(email);
+    });
+    const password = page.getByLabel("Password", { exact: true });
+    await step("Caps Lock on shows a warning", async () => {
+      await password.focus();
+      await password.dispatchEvent("keydown", {
+        key: "A",
+        modifierCapsLock: true,
+      });
+      await expect(page.getByTestId("caps-lock")).toHaveText("Caps Lock is on");
+    });
+    await step("Leaving the field hides it", async () => {
+      await page.getByLabel("Email").focus();
+      await expect(page.getByTestId("caps-lock")).toHaveCount(0);
+    });
+    await step("The first wrong password gives the plain message", async () => {
+      await password.fill("wrong-password-1");
+      await page.getByRole("button", { name: "Sign in" }).click();
+      await expect(page.getByTestId("login-error")).toHaveText(
+        "Email or password is wrong.",
+      );
+    });
+    await step("The second says 3 more tries, then a pause", async () => {
+      await password.fill("wrong-password-2");
+      await page.getByRole("button", { name: "Sign in" }).click();
+      await expect(page.getByTestId("login-error")).toContainText(
+        "3 more tries, then a 15-minute pause.",
+      );
+    });
+  },
+);
+
+test(
   "a signed-out visitor lands on the login page",
   {
     tag: "@auth",
