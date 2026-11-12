@@ -554,12 +554,14 @@ test(
   {
     tag: "@sso",
     annotation: about(
-      "The callback sends the browser back to the login page with a reason when the provider's email is unverified, belongs to nobody, or is root's unlinked address; a made-up handoff is 401.",
+      "The callback sends the browser back to the login page with a reason when the provider's email is unverified, belongs to nobody, belongs to a disabled account, or is root's unlinked address; a made-up handoff is 401.",
     ),
   },
   async () => {
     await ensureSso();
     const user = await app.make.user();
+    const disabled = await app.make.user();
+    await app.api.must("POST", `/users/${disabled.id}/disable`, {}, QUIET);
     const cases: [
       string,
       { email: string; emailVerified?: boolean },
@@ -575,6 +577,11 @@ test(
         "an email nobody has",
         { email: "stranger@dopbase.com", emailVerified: true },
         "account_not_found",
+      ],
+      [
+        "a disabled account's email",
+        { email: disabled.email, emailVerified: true },
+        "account_disabled",
       ],
     ];
     for (const [label, who, reason] of cases) {

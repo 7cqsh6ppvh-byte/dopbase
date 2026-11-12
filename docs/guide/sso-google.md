@@ -206,6 +206,9 @@ browser and try again.
 - **No Dopbase account uses that email.** Create the account on the Users page
   with the email the person uses at Google.
 
+- **Your Dopbase account is disabled.** The account exists but is turned off.
+  Enable it on the Users page.
+
 - **Your identity provider hasn't verified that email…** This is rare with
   Google. It can happen when a Google account uses a non-Gmail address the
   person never confirmed. They can sign in with their password and link Google

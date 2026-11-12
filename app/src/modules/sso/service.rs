@@ -933,18 +933,20 @@ fn audit_actor(role: &str) -> &'static str {
   AdminRole::parse(role).map_or("admin", AdminRole::audit_actor_type)
 }
 
-/// Whether an account may hold a session: it is active and its role signs
-/// in, unlike AI agents.
-async fn signs_in(
+/// Why an account the provider vouched for still gets no session, as an
+/// `sso_error` reason. `None` when it may sign in. The person has already
+/// proved who they are, so saying the account is turned off leaks nothing.
+/// Token-only accounts, as AI agents are, read as no account at all.
+async fn sign_in_refusal(
   conn: &mut sqlx::SqliteConnection,
   admin_id: &str,
   features: &crate::services::features::Features,
-) -> Result<bool, sqlx::Error> {
-  Ok(
-    authx::load_access(conn, admin_id, features)
-      .await?
-      .is_some_and(|access| access.sign_in == SignIn::Interactive),
-  )
+) -> Result<Option<&'static str>, sqlx::Error> {
+  Ok(match authx::load_access(conn, admin_id, features).await? {
+    None => Some("account_disabled"),
+    Some(access) if access.sign_in != SignIn::Interactive => Some("account_not_found"),
+    Some(_) => None,
+  })
 }
 
 fn is_unique_violation(error: &sqlx::Error) -> bool {
@@ -968,8 +970,8 @@ async fn login_identity(
     Some((admin_id, _)) => {
       // A disabled or token-only account has no session, even with a stale
       // link.
-      if !signs_in(&mut tx, &admin_id, &state.config.features).await? {
-        return Err(Failure::new(Target::Login, "account_not_found"));
+      if let Some(reason) = sign_in_refusal(&mut tx, &admin_id, &state.config.features).await? {
+        return Err(Failure::new(Target::Login, reason));
       }
       repository::touch_identity(&mut tx, &verified.issuer, &verified.subject, &now_text).await?;
       admin_id
@@ -998,8 +1000,8 @@ async fn login_identity(
       if access.as_ref().is_some_and(|access| access.is_root) {
         return Err(failure("root_not_linked"));
       }
-      if !signs_in(&mut tx, &admin_id, &state.config.features).await? {
-        return Err(failure("account_not_found"));
+      if let Some(reason) = sign_in_refusal(&mut tx, &admin_id, &state.config.features).await? {
+        return Err(failure(reason));
       }
       let inserted = repository::insert_identity(
         &mut tx,

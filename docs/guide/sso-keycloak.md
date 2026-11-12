@@ -296,6 +296,8 @@ docker rm -f keycloak
 - **"No Dopbase account uses that email."** The email on the Keycloak user
   doesn't match any Dopbase account. Create the account on the Users page, or
   fix the email in Keycloak.
+- **"Your Dopbase account is disabled."** The account exists but is turned
+  off. Enable it on the Users page.
 - **"Single sign-on didn't work."** This usually means a wrong client secret,
   or **Client authentication** is off in Keycloak. Copy the secret from the
   **Credentials** tab again, save, and run **Test sign-in**. The

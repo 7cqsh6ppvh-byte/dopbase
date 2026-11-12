@@ -232,6 +232,9 @@ describe("useLoginController", () => {
     expect(login().ssoError.value).toContain(
       "No Dopbase account uses that email",
     );
+    // A disabled account is told so, not that it has no account.
+    routeQuery.sso_error = "account_disabled";
+    expect(login().ssoError.value).toContain("account is disabled");
     routeQuery.sso_error = "something-new";
     expect(login().ssoError.value).toContain("didn't work");
   });
