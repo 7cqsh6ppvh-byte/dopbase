@@ -248,11 +248,13 @@ async fn unpack(decrypted: Vec<u8>) -> Result<Unpacked, HttpError> {
     // Audit records an earlier 0.1.x upgrade set aside. Only names the
     // upgrade writes are taken, so an entry can't point outside the
     // directory, and their total size counts against the backup limit.
-    let names: Vec<String> = archive
-      .file_names()
-      .filter_map(|name| name.strip_prefix(AUDIT_ARCHIVE_ENTRY))
-      .map(str::to_owned)
-      .collect();
+    let mut names = Vec::new();
+    for name in archive.file_names() {
+      let name = name.map_err(|_| invalid("BACKUP_CORRUPT", "Corrupted archive."))?;
+      if let Some(rest) = name.strip_prefix(AUDIT_ARCHIVE_ENTRY) {
+        names.push(rest.to_owned());
+      }
+    }
     if names.len() > MAX_AUDIT_ARCHIVE_FILES {
       return Err(invalid(
         "BACKUP_CORRUPT",

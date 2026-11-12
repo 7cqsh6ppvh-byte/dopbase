@@ -851,7 +851,7 @@ async fn a_backup_s_audit_archive_entries_cannot_name_other_paths() {
       let options = zip::write::SimpleFileOptions::default();
       for index in 0..source.len() {
         let mut file = source.by_index(index).unwrap();
-        let name = file.name().to_owned();
+        let name = file.name().unwrap().into_owned();
         let mut bytes = Vec::new();
         std::io::Read::read_to_end(&mut file, &mut bytes).unwrap();
         zip.start_file(name, options).unwrap();
