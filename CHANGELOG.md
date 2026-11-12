@@ -83,7 +83,8 @@ are listed under **Note**.
 - Setup has root save a recovery kit with the master key before the console
   opens.
 - The CLI approval page shows the machine, client, address and expiry before
-  you approve, and **It doesn't match** denies the request.
+  you approve, and **It doesn't match** denies the request. **Go back** on the
+  code, denied, expired and signed-in screens opens Projects.
 - A wrong password says how many tries are left before a 15-minute pause.
 - The audit log opens an event in a side panel that shows whether the hash
   chain checks out up to it. **Verify chain** checks the whole log.
@@ -129,6 +130,11 @@ are listed under **Note**.
   run.
 - `dopbase client status` shows the account's role and how the CLI signed in.
   The JSON output adds `role`.
+- `dopbase server start` opens with `Dopbase <version>` and one line under
+  it, instead of the name, tagline and version on three lines.
+- Single sign-on tells a disabled account that it is disabled. Before, it
+  said no account used that email. The login redirect and the
+  `sso_login.failed` audit event carry `account_disabled`.
 - `dopbase client connect local` no longer needs the local server running, and
   follows the instance's public URL. See
   [client connect](docs/cli/client-connect.md#return-to-the-local-server).
