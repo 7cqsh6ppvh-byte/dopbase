@@ -89,7 +89,7 @@ test(
   {
     tag: "@auth",
     annotation: about(
-      "Deny on the approval page refuses the request, and dopbase login --browser fails without signing in.",
+      "Deny on the approval page refuses the request, and dopbase login --browser fails without signing in. The denied page offers another code or Go back, which opens Projects.",
     ),
   },
   async ({ page }) => {
@@ -111,6 +111,13 @@ test(
     await step("dopbase login --browser fails", async () => {
       const result = await login.run;
       expect(result.code).not.toBe(0);
+    });
+    await step("The page offers another code or a way back", async () => {
+      await expect(
+        page.getByRole("button", { name: "Enter another code" }),
+      ).toBeVisible();
+      await page.getByRole("button", { name: "Go back" }).click();
+      await expect(page).toHaveURL(/\/projects$/);
     });
   },
 );
