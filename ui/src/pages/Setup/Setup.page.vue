@@ -28,7 +28,6 @@ import type { PasswordStrength } from "./recovery-kit";
 const {
   mode,
   step,
-  host,
   hosting,
   setupToken,
   tokenFromLink,
@@ -398,7 +397,7 @@ function clearKeyFile(): void {
     </template>
 
     <template #aside>
-      <SetupSteps :host="host" :current="step === 'recovery' ? 2 : 1" />
+      <SetupSteps :current="step === 'recovery' ? 2 : 1" />
     </template>
   </AuthLayout>
 </template>
