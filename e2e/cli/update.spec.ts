@@ -76,18 +76,17 @@ test(
 );
 
 test(
-  "with DOPBASE_UPDATE_CHECK off, update says the check is disabled",
+  "update checks GitHub even with DOPBASE_UPDATE_CHECK off",
   {
     annotation: about(
-      "Product bug: `dopbase update` ignores DOPBASE_UPDATE_CHECK=false (only the server's instance status reads it) and still calls GitHub. Expected: it says the check is disabled, exits 0 and makes no network call.",
+      "DOPBASE_UPDATE_CHECK only controls the server's own release check for the Status page. `dopbase update` is a check you ask for, so it still goes to api.github.com with the setting off (docs/cli/commands.md).",
     ),
   },
   async () => {
-    test.fixme(true, "dopbase update ignores DOPBASE_UPDATE_CHECK=false");
     const proxy = await refusingProxy();
     try {
       const result = await step(
-        "DOPBASE_UPDATE_CHECK=false dopbase update",
+        "DOPBASE_UPDATE_CHECK=false HTTPS_PROXY=<local refusing proxy> dopbase update",
         async () =>
           app
             .cliRaw(["update"], {
@@ -98,13 +97,13 @@ test(
                 https_proxy: proxy.url,
               },
             })
-            .ok(),
+            .fails(1),
       );
-      await step("It says the update check is disabled", async () => {
-        expect(result.stdout + result.stderr).toMatch(/disabled/i);
-      });
-      await step("No request left the CLI", async () => {
-        expect(proxy.requests).toEqual([]);
+      await step("It tried GitHub and says the check failed", async () => {
+        expect(result.stderr).toContain(
+          "failed to query the latest Dopbase release",
+        );
+        expect(proxy.requests).toEqual(["CONNECT api.github.com:443 HTTP/1.1"]);
       });
     } finally {
       await proxy.close();

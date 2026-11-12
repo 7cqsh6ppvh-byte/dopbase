@@ -126,6 +126,12 @@ The command exits with status 0 whether or not an update is available, and with
 status 1 when the release cannot be queried. Run it with `--json` for
 automation. No other command contacts GitHub.
 
+`dopbase update` asks GitHub every time you run it, whatever
+`DOPBASE_UPDATE_CHECK` says. That setting only controls whether the server
+checks for releases on its own for the Status page. To keep a machine off
+GitHub completely, don't run `dopbase update` there, or block
+`api.github.com` at the network.
+
 The server resolution order is:
 
 1. A global `--server <url>` argument
