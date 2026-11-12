@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ref } from "vue";
+import { useQuery } from "@pinia/colada";
 import { useSettingsPanelController } from "./SettingsPanel.controller";
+import { projectsQuery } from "~/queries/projects";
 import * as projectsApi from "~/services/projects.api";
 import * as environmentsApi from "~/services/environments.api";
 import * as secretsApi from "~/services/secrets.api";
@@ -119,13 +121,30 @@ describe("useSettingsPanelController", () => {
     expect(signal.aborted).toBe(true);
   });
 
-  it("renames the project and moves to its new address", async () => {
+  it("renames the project, moves to its new address and reloads the tree", async () => {
     vi.mocked(projectsApi.renameProject).mockResolvedValue({
       ...payments,
       name: "billing",
     });
-    const c = panel();
+    vi.mocked(projectsApi.listProjects).mockResolvedValue([payments]);
+    changed = vi.fn();
+    // The page's project list, which has to learn the new name.
+    const { controller } = mountController(() => ({
+      projects: useQuery(projectsQuery),
+      panel: useSettingsPanelController(
+        ref(payments),
+        ref([dev, prod]),
+        changed,
+      ),
+    }));
+    const c = controller.panel;
+    await vi.waitFor(() =>
+      expect(controller.projects.data.value).toEqual([payments]),
+    );
     expect(c.nameChanged.value).toBe(false);
+    vi.mocked(projectsApi.listProjects).mockResolvedValue([
+      { ...payments, name: "billing" },
+    ]);
 
     c.name.value = "billing";
     expect(c.nameChanged.value).toBe(true);
@@ -139,7 +158,11 @@ describe("useSettingsPanelController", () => {
       name: "project-settings",
       params: { projectRef: "billing" },
     });
-    expect(changed).toHaveBeenCalled();
+    // The new address unmounts the panel, whose `changed` event would then
+    // never reach the page, so the panel reloads the list itself.
+    expect(controller.projects.data.value).toEqual([
+      { ...payments, name: "billing" },
+    ]);
   });
 
   it("turns protection on and off", async () => {

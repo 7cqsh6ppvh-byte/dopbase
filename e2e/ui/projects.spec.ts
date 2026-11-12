@@ -112,12 +112,12 @@ test(
   },
 );
 
-test.fixme(
+test(
   "rename a project in settings",
   {
     tag: "@projects",
     annotation: about(
-      "Product bug: after Save in Settings > General, the tab goes blank. SettingsPanel.controller.ts changes the address to the new name first, which unmounts the panel, so its later 'changed' event never reaches the page and the project list keeps the old name.",
+      "Save in Settings > General moves the page to the new name and the Settings tab comes back under it, with the project list and the switcher showing the new name.",
     ),
   },
   async ({ page }) => {
@@ -137,6 +137,12 @@ test.fixme(
       await expect(page.getByLabel("Name", { exact: true })).toHaveValue(
         renamed,
       );
+    });
+    await step("Projects lists it under the new name", async () => {
+      await page.getByRole("link", { name: "Projects", exact: true }).click();
+      await expect(
+        page.getByRole("button", { name: `${renamed} 1 environment` }),
+      ).toBeVisible();
     });
   },
 );
