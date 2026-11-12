@@ -94,7 +94,7 @@ export function useLoginController() {
       // reveals nothing.
       if (error.hasCode("PASSWORD_LOGIN_DISABLED")) {
         formError.value = ssoName.value
-          ? `Password sign-in is turned off. Use "Sign in with ${ssoName.value}" above.`
+          ? `Password sign-in is turned off. Use "Continue with ${ssoName.value}" above.`
           : "Password sign-in is turned off. Use single sign-on.";
         return;
       }

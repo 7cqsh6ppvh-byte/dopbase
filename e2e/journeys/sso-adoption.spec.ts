@@ -233,12 +233,12 @@ test(
 );
 
 // Runs after the journey above, while SSO is still required.
-test.fixme(
+test(
   "the password-refused message names the button on the page",
   {
     tag: "@sso",
     annotation: about(
-      "Bug: once SSO is required, a refused password says 'Use \"Sign in with Acme SSO\" above' (ui/src/pages/Login/Login.controller.ts), but the button above reads 'Continue with Acme SSO'.",
+      "Once SSO is required, a refused password tells the person to use the button the page shows: 'Continue with Acme SSO'.",
     ),
   },
   async ({ page }) => {

@@ -251,7 +251,7 @@ describe("useLoginController", () => {
     c.email.value = "dev@dopbase.com";
     c.password.value = "correct-horse-789";
     await c.submit();
-    expect(c.formError.value).toContain("Sign in with Keycloak");
+    expect(c.formError.value).toContain('Use "Continue with Keycloak" above.');
   });
 
   it("hides the password form when root chose so, except at /login?password", async () => {

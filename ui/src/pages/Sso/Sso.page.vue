@@ -291,7 +291,7 @@ const rowClass =
                   name="clientId"
                   mono
                   autocomplete="off"
-                  placeholder="OICD Client ID"
+                  placeholder="OIDC client ID"
                   :disabled="blocked"
                   :error="fieldErrors.clientId" />
                 <DbInput
@@ -314,7 +314,7 @@ const rowClass =
               <div class="flex flex-col gap-1 text-sm">
                 <h3 class="font-semibold text-ink-strong">Sign-in button</h3>
                 <p class="text-ink-muted">
-                  Shown on the sign-in page, after “Sign in with”.
+                  Shown on the sign-in page, after “Continue with”.
                 </p>
               </div>
               <DbInput
