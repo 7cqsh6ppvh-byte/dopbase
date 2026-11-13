@@ -41,20 +41,21 @@ instance has to move to 0.2.x before it can move to 0.3.0.
    more, and CLI users run `dopbase login`.
 
 ## Install previous version
+
 Forgot backup previous secrets?, dont worry and dont delete your
 dopbase home folder, what you need is just install previous version, backup
 what you need, install new version and restore.
 
-   ```bash
-   # Set version before run installation
-   export DOPBASE_VERSION=0.1.10
+```bash
+# Set version before run installation
+export DOPBASE_VERSION=0.1.10
 
-   # Run installation, it will select previous version
-   curl -fsSL https://dopbase.com/install.sh | sh
+# Run installation, it will select previous version
+curl -fsSL https://dopbase.com/install.sh | sh
 
-   # Once finish with backup, unset and install normal version
-   unset DOPBASE_VERSION
-   ```
+# Once finish with backup, unset and install normal version
+unset DOPBASE_VERSION
+```
 
 ## What comes across
 
