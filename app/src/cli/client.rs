@@ -225,7 +225,7 @@ impl ApiClient {
   where
     T: Serialize + ?Sized,
   {
-    let request = self.request_builder(method, path).json(body);
+    let request = self.request_builder(method, path)?.json(body);
     self.send_request(request, false).await
   }
 
@@ -246,7 +246,7 @@ impl ApiClient {
     classify_availability: bool,
   ) -> Result<Value> {
     let empty_post = method == Method::POST && body.is_none();
-    let mut request = self.request_builder(method, path);
+    let mut request = self.request_builder(method, path)?;
     if let Some(body) = body {
       request = request.json(&body);
     } else if empty_post {
@@ -259,15 +259,35 @@ impl ApiClient {
     &self,
     method: Method,
     path: &str,
-  ) -> reqwest::RequestBuilder {
-    let request = self
-      .client
-      .request(method, format!("{}{}", self.base_url, path));
-    if let Some(token) = &self.token {
+  ) -> Result<reqwest::RequestBuilder> {
+    let request = self.client.request(method, self.url(path)?);
+    Ok(if let Some(token) = &self.token {
       request.bearer_auth(token)
     } else {
       request
+    })
+  }
+
+  /// The address for `path` on this server. Path values are encoded when the
+  /// path is built, but a URL parser still reads a segment of `.` or `..`
+  /// (encoded or not) as a step up, so a path that comes out different from
+  /// the one built is refused before anything is sent.
+  fn url(
+    &self,
+    path: &str,
+  ) -> Result<reqwest::Url> {
+    let url = reqwest::Url::parse(&format!("{}{}", self.base_url, path))
+      .with_context(|| format!("could not build a request address for {path}"))?;
+    let base_path = reqwest::Url::parse(&self.base_url)
+      .context("the server address is not a valid URL")?
+      .path()
+      .trim_end_matches('/')
+      .to_owned();
+    let built = path.split_once('?').map_or(path, |(path, _)| path);
+    if url.fragment().is_some() || url.path() != format!("{base_path}{built}") {
+      bail!("refusing to send a request for {path}: a name or id in it would change where it goes");
     }
+    Ok(url)
   }
 
   /// Send one request. Every response goes through here so the CLI always
@@ -357,12 +377,7 @@ impl ApiClient {
     &self,
     path: &str,
   ) -> Result<Vec<u8>> {
-    let mut request = self
-      .client
-      .request(Method::GET, format!("{}{}", self.base_url, path));
-    if let Some(token) = &self.token {
-      request = request.bearer_auth(token);
-    }
+    let request = self.request_builder(Method::GET, path)?;
     let response = self.send(request, false).await?;
     let status = response.status();
     if !status.is_success() {
@@ -454,7 +469,7 @@ impl ApiClient {
     }
     let mut request = self
       .client
-      .request(Method::POST, format!("{}{}", self.base_url, path))
+      .request(Method::POST, self.url(path)?)
       .multipart(form);
     if let Some(setup_token) = setup_token {
       request = request.header(api::bootstrap::SETUP_TOKEN_HEADER, setup_token);

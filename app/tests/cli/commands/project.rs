@@ -176,3 +176,17 @@ async fn agent_metadata_requests_skip_the_human_session_preflight() {
   assert_eq!(success(&result)[0]["name"], "fixture");
   assert_eq!(*requests.lock().unwrap(), ["projects"]);
 }
+
+// Production review, must fix 6: `project delete 'app#old'` sent
+// `/projects/app#old`, and the server deleted the project `app`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_name_with_url_syntax_reaches_no_other_project() {
+  let fixture = Fixture::new().await;
+  fixture.json(&["project", "create", "app"]).await;
+  for name in ["app#old", "app?force=1", "app/environments"] {
+    let result = fixture.run(&["project", "delete", name, "--yes"]).await;
+    failure(&result, "PROJECT_NOT_FOUND");
+  }
+  let listed = fixture.json(&["project", "list"]).await;
+  assert_eq!(listed[0]["name"], "app", "{listed}");
+}
