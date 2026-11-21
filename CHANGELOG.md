@@ -2,6 +2,45 @@
 
 All notable changes to Dopbase are documented in this file.
 
+## Unreleased
+
+### Added
+
+- Secrets can hold files such as `.pem` or `.jks`. Upload one in **Add secret**
+  or with `dopbase secret set --file`, and get it back with **Download file**
+  or `secret get --reveal --output`. Names are saved in lower case with `-`
+  for spaces. See [Files](docs/guide/projects-environments-secrets.md#files).
+- `dopbase run --mount <KEY>` gives a command a secret as a temporary file, as
+  in `dopbase run ops/prod --mount SSH_KEY -- ssh -i {SSH_KEY} host`.
+- API: a file secret returns `file` (name, encoding, size), and `PUT` takes
+  one. See [File secrets](docs/reference/api.md#file-secrets).
+
+### Changed
+
+- **Breaking:** this version migrates the database, and 0.2.0 won't start on
+  it afterwards. Take a backup before you upgrade.
+- The **Secrets** table shows a revealed value inside its own row, and
+  **Updated** reads like `v2 2m` with the full date on hover.
+- The **.env** view of the **Secrets** tab is now called **Editor**.
+- The **Editor** view and `dopbase env edit` leave file secrets out and keep
+  them when you save.
+- The **Editor** view and `dopbase env edit` show a value with line breaks
+  over several lines inside quotes, and JSON in single quotes. Imports read
+  both.
+- Five wrong tries pause sign-in for 5 minutes, down from 15. Password
+  confirmation, setup tokens and the other rate limits follow.
+
+### Fixed
+
+- Switching environment while the **Editor** view was open left the
+  **Secrets** tab blank. It goes back to **Table**.
+- The **Editor** view changed a value holding a backslash before `n`, `r` or
+  `t`, such as a Google service account key or `C:\new`, when you saved.
+- The **Editor** view and the import dialog report a quote that is never
+  closed. Before, the quote was saved as part of the value.
+- Dropping a file that isn't a `.env` file on an empty environment says so.
+  Before, nothing was shown.
+
 ## 0.2.0 - 2026-11-15
 
 [Dopbase](https://dopbase.com) 0.2.0 adds roles, grants and groups for access
