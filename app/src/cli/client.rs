@@ -147,6 +147,16 @@ pub(crate) fn response_status(error: &anyhow::Error) -> Option<reqwest::StatusCo
   Some(error.downcast_ref::<ResponseError>()?.status)
 }
 
+/// The server refused the credential itself: 401 for one it doesn't know or
+/// that expired, 403 for one that can't be used here, such as a runner token
+/// on a person's command. Any other failure says nothing about the
+/// credential.
+fn is_refused_credential(error: &anyhow::Error) -> bool {
+  response_status(error).is_some_and(|status| {
+    status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN
+  })
+}
+
 #[doc(hidden)]
 pub fn is_conflict_error(error: &anyhow::Error) -> bool {
   error
@@ -703,23 +713,25 @@ pub async fn interactive_login(
   if !io::stdin().is_terminal() {
     bail!("interactive login requires a terminal. Set DOPBASE_TOKEN for automation");
   }
-  if prefers_browser_login(server).await {
+  if prefers_browser_login(server).await? {
     browser_login(server, false, save).await
   } else {
     login(server, save).await
   }
 }
 
-async fn prefers_browser_login(server: &ResolvedServer) -> bool {
-  let Ok(client) = ApiClient::new(server, None) else {
-    return false;
-  };
+/// A server that answers without the methods route predates it, so it gets
+/// the password prompt. A server that doesn't answer at all is an error:
+/// asking for a password would hide that it is down.
+async fn prefers_browser_login(server: &ResolvedServer) -> Result<bool> {
+  let client = ApiClient::new(server, None)?;
   match client.request(Method::GET, api::auth::METHODS, None).await {
-    Ok(methods) => {
+    Ok(methods) => Ok(
       methods.get("password").and_then(Value::as_bool) == Some(false)
-        || methods.get("sso").is_some_and(|sso| !sso.is_null())
-    }
-    Err(_) => false,
+        || methods.get("sso").is_some_and(|sso| !sso.is_null()),
+    ),
+    Err(error) if response_status(&error).is_some() => Ok(false),
+    Err(error) => Err(error),
   }
 }
 
@@ -954,12 +966,12 @@ async fn acquire_human_client_with_credential(
       )?));
     }
     let client = ApiClient::new(server, Some(token))?;
-    if client
-      .request(Method::GET, api::auth::SESSION, None)
-      .await
-      .is_ok()
-    {
-      return Ok(HumanClient::Existing(client));
+    match client.request(Method::GET, api::auth::SESSION, None).await {
+      Ok(_) => return Ok(HumanClient::Existing(client)),
+      // Only a refused credential leads to signing in again. A server that
+      // is down or failing is reported as that.
+      Err(error) if is_refused_credential(&error) => {}
+      Err(error) => return Err(error),
     }
     if credential.source == CredentialSource::Environment || !io::stdin().is_terminal() {
       bail!("the configured Dopbase credential is invalid or expired");

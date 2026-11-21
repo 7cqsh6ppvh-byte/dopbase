@@ -505,3 +505,58 @@ test(
     );
   },
 );
+
+test(
+  "a server that is down is reported as down",
+  {
+    tag: "@auth",
+    annotation: about(
+      "With nothing listening, `dopbase login` says it could not connect instead of asking for an email and password, and a command with a saved session token says the same instead of calling the credential invalid.",
+    ),
+  },
+  async () => {
+    const dir = await tempDir(app, "down");
+    const down = `http://127.0.0.1:${await freePort()}`;
+    const env = { HOME: dir, DOPBASE_DATA_DIR: join(dir, "client") };
+    const login = await step(`dopbase --server ${down} login`, async () =>
+      pty(["--server", down, "login"], { env }),
+    );
+    await step("It says it could not connect and asks nothing", async () => {
+      expect(login.code).not.toBe(0);
+      expect(login.output).toContain(`Could not connect to Dopbase at ${down}`);
+      expect(login.output).not.toContain("Email:");
+    });
+    const listed = await step(
+      `DOPBASE_TOKEN=dbc_… dopbase --server ${down} project list`,
+      async () =>
+        app
+          .cliRaw(["--server", down, "project", "list"], {
+            env: { ...env, DOPBASE_TOKEN: "dbc_saved_session" },
+          })
+          .fails(),
+    );
+    await step("It names the connection, not the credential", async () => {
+      expect(listed.stderr).toContain(
+        `Could not connect to Dopbase at ${down}`,
+      );
+      expect(listed.stderr).not.toContain("invalid or expired");
+    });
+    const refused = await step(
+      "DOPBASE_TOKEN=dbc_… dopbase project list against the running server",
+      async () =>
+        app
+          .cliRaw(["--server", app.url, "project", "list"], {
+            env: { ...env, DOPBASE_TOKEN: "dbc_saved_session" },
+          })
+          .fails(),
+    );
+    await step(
+      "A token the server refuses still reads as invalid or expired",
+      async () => {
+        expect(refused.stderr).toContain(
+          "the configured Dopbase credential is invalid or expired",
+        );
+      },
+    );
+  },
+);

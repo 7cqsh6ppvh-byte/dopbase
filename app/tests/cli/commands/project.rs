@@ -190,3 +190,60 @@ async fn a_name_with_url_syntax_reaches_no_other_project() {
   let listed = fixture.json(&["project", "list"]).await;
   assert_eq!(listed[0]["name"], "app", "{listed}");
 }
+
+/// A server whose session route answers `status`, for the credential check
+/// every person's command makes first.
+async fn session_answers(status: axum::http::StatusCode) -> (String, tokio::task::JoinHandle<()>) {
+  use super::support::serve;
+  use axum::{Json, Router, routing::get};
+  let router = Router::new().route(
+    "/api/v1/auth/session",
+    get(move || async move {
+      (
+        status,
+        Json(serde_json::json!({"error":{"SERVER_FAILED":"The server failed."}})),
+      )
+    }),
+  );
+  serve(router).await
+}
+
+// Production review, must fix 7: any failed session check meant "not
+// signed in", so an outage read as a bad credential or a password prompt.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failing_server_is_reported_as_that_and_not_as_a_bad_credential() {
+  use super::support::{command, output};
+  use axum::http::StatusCode;
+  let directory = tempfile::TempDir::new().unwrap();
+  let run = |url: String| {
+    let mut cmd = command(directory.path());
+    cmd
+      .env("DOPBASE_TOKEN", "dbc_fixture_session")
+      .args(["--server", &url, "project", "list"]);
+    output(cmd, None)
+  };
+
+  let (url, server) = session_answers(StatusCode::INTERNAL_SERVER_ERROR).await;
+  let result = run(url).await;
+  server.abort();
+  failure(&result, "SERVER_FAILED: The server failed.");
+  assert!(!String::from_utf8_lossy(&result.stderr).contains("invalid or expired"));
+
+  let result = run("http://127.0.0.1:1".into()).await;
+  failure(
+    &result,
+    "Could not connect to Dopbase at http://127.0.0.1:1",
+  );
+  assert!(!String::from_utf8_lossy(&result.stderr).contains("invalid or expired"));
+
+  // A credential the server refuses still reads as one.
+  for status in [StatusCode::UNAUTHORIZED, StatusCode::FORBIDDEN] {
+    let (url, server) = session_answers(status).await;
+    let result = run(url).await;
+    server.abort();
+    failure(
+      &result,
+      "the configured Dopbase credential is invalid or expired",
+    );
+  }
+}
