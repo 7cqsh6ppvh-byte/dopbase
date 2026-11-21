@@ -19,6 +19,7 @@
     "build:ui": "bun run --cwd ui build",
     "build:app": "cargo build --manifest-path app/Cargo.toml --release",
     "build:docs": "bun run --cwd docs build",
+    "build:docs:all": "bun run --cwd docs build:all",
     "test": "bun ./scripts/test-all.ts",
     "test:unit": "bun run test:ui && bun run test:app && bun run test:docs",
     "test:ui": "bun run --cwd ui test",
