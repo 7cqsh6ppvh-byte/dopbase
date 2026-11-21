@@ -1,13 +1,78 @@
 use super::{SecretCommand, args::HISTORY_LIMIT};
-use crate::cli::{commands::environment, output, prompt};
+use crate::cli::{commands::environment, output, prompt, secret_file};
 use crate::{
   cli::{client, local_config},
   constants::api as api_paths,
+  modules::secrets::model::{SecretFile, SecretFileInput},
 };
 use anyhow::{Context, Result, bail};
 use reqwest::Method;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::io::{self, IsTerminal};
+use std::{
+  io::{self, IsTerminal},
+  path::Path,
+};
+use zeroize::Zeroizing;
+
+/// The body of a secret write. `file` marks the value as a file.
+#[derive(Serialize)]
+struct SetSecret<'a> {
+  value: &'a str,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  file: Option<&'a SecretFileInput>,
+}
+
+/// What a secret write answers with.
+#[derive(Deserialize)]
+struct Saved {
+  version: i64,
+  #[serde(default)]
+  file: Option<SecretFile>,
+}
+
+/// A revealed value and, for a file secret, the file it came from.
+#[derive(Deserialize)]
+struct Revealed {
+  value: String,
+  #[serde(default)]
+  file: Option<SecretFile>,
+}
+
+/// The file tag of a secret or version in an API answer, if it has one.
+fn file_of(secret: &Value) -> Option<SecretFile> {
+  secret
+    .get("file")
+    .and_then(|file| SecretFile::deserialize(file).ok())
+}
+
+/// Prints a revealed value, or writes it to `output`: the original file for
+/// a file secret, the value as text for any other.
+fn show_revealed(
+  data: Value,
+  output: Option<&Path>,
+  force: bool,
+  json_output: bool,
+) -> Result<()> {
+  let Some(path) = output else {
+    return if json_output {
+      output::print_json(&data)
+    } else {
+      output::print_raw(&output::string(&data, "value"))
+    };
+  };
+  let revealed: Revealed =
+    serde_json::from_value(data).context("unexpected secret reveal response")?;
+  let value = Zeroizing::new(revealed.value);
+  let bytes = secret_file::contents(&value, revealed.file.as_ref())?;
+  output::write_private(path, &bytes, force)?;
+  output::print_success(&format!(
+    "Wrote {} ({})",
+    path.display(),
+    secret_file::format_size(u64::try_from(bytes.len()).unwrap_or(u64::MAX))
+  ));
+  Ok(())
+}
 
 pub(crate) async fn execute(
   command: SecretCommand,
@@ -39,10 +104,15 @@ pub(crate) async fn execute(
       if json_output {
         output::print_json(&data)?;
       } else {
-        let rows = output::array(&data)
+        let secrets = output::array(&data);
+        // The FILE column shows only when the environment holds a file.
+        let files: Vec<Option<SecretFile>> = secrets.iter().map(file_of).collect();
+        let any_file = files.iter().any(Option::is_some);
+        let rows = secrets
           .iter()
-          .map(|secret| {
-            vec![
+          .zip(&files)
+          .map(|(secret, file)| {
+            let mut row = vec![
               output::string(secret, "key"),
               secret
                 .get("version")
@@ -50,11 +120,22 @@ pub(crate) async fn execute(
                 .unwrap_or_default()
                 .to_string(),
               output::timestamp(secret, "updatedAt"),
-            ]
+            ];
+            if any_file {
+              row.push(file.as_ref().map_or_else(String::new, |file| {
+                output::printable(&secret_file::describe(file))
+              }));
+            }
+            row
           })
           .collect::<Vec<_>>();
+        let headers: &[&str] = if any_file {
+          &["KEY", "VERSION", "UPDATED", "FILE"]
+        } else {
+          &["KEY", "VERSION", "UPDATED"]
+        };
         output::print_table(
-          &["KEY", "VERSION", "UPDATED"],
+          headers,
           &rows,
           &format!("No secrets found in {environment}."),
           &format!("{} secret(s)", rows.len()),
@@ -65,43 +146,77 @@ pub(crate) async fn execute(
       environment,
       key,
       stdin,
+      file,
     } => {
-      let value = if stdin {
-        prompt::read_secret_stdin(&key)?
-      } else {
-        if !io::stdin().is_terminal() {
-          bail!("use --stdin when setting a secret non-interactively");
+      // A file is read before anything else, so a file that can't be
+      // stored stops the command without touching the server.
+      let local = file.as_deref().map(secret_file::read).transpose()?;
+      let typed = match &local {
+        Some(_) => None,
+        None if stdin => Some(Zeroizing::new(prompt::read_secret_stdin(&key)?)),
+        None => {
+          if !io::stdin().is_terminal() {
+            bail!("use --stdin or --file when setting a secret non-interactively");
+          }
+          Some(Zeroizing::new(prompt::password(
+            "Secret value:",
+            true,
+            client::CliCancelled::SecretInput,
+          )?))
         }
-        prompt::password("Secret value:", true, client::CliCancelled::SecretInput)?
+      };
+      let value: &str = match (&local, &typed) {
+        (Some(local), _) => &local.value,
+        (None, Some(typed)) => typed,
+        (None, None) => "",
       };
       let env = environment::resolve_environment(&api, &environment).await?;
       let data = api
-        .request(
+        .request_json(
           Method::PUT,
           &api_paths::secrets::item(environment::env_id(&env)?, &key),
-          Some(json!({"value":value})),
+          &SetSecret {
+            value,
+            file: local.as_ref().map(|local| &local.tag),
+          },
         )
         .await?;
       if json_output {
         output::print_json(&data)?;
       } else {
+        let saved: Saved = serde_json::from_value(data).context("unexpected secret response")?;
         output::print_success(&format!("Saved {key} in {environment}."));
-        output::print_fields(&[(
-          "Version:",
-          data
-            .get("version")
-            .and_then(Value::as_i64)
-            .unwrap_or_default()
-            .to_string(),
-        )]);
+        let mut fields = vec![("Version:", saved.version.to_string())];
+        if let Some(file) = &saved.file {
+          fields.push((
+            "File:",
+            format!(
+              "{} ({}, stored as {})",
+              output::printable(&file.name),
+              secret_file::format_size(u64::try_from(file.size).unwrap_or_default()),
+              file.encoding.as_str()
+            ),
+          ));
+        }
+        output::print_fields(&fields);
+        if local.is_some() && saved.file.is_none() {
+          output::print_warning(
+            "This server is too old to remember files. The value was stored as a plain secret.",
+          );
+        }
       }
     }
     SecretCommand::Get {
       environment,
       key,
       reveal,
+      output: output_path,
+      force,
       version: Some(version),
     } => {
+      if output_path.is_some() && json_output {
+        bail!("--output and --json cannot be combined");
+      }
       let env = environment::resolve_environment(&api, &environment).await?;
       let env_id = environment::env_id(&env)?;
       if reveal {
@@ -112,11 +227,7 @@ pub(crate) async fn execute(
             None,
           )
           .await?;
-        if json_output {
-          output::print_json(&data)?;
-        } else {
-          output::print_raw(&output::string(&data, "value"))?;
-        }
+        show_revealed(data, output_path.as_deref(), force, json_output)?;
       } else {
         let Some(item) = find_version(&api, env_id, &key, version).await? else {
           bail!("version {version} of {key} was not found in {environment}");
@@ -124,14 +235,18 @@ pub(crate) async fn execute(
         if json_output {
           output::print_json(&item)?;
         } else {
-          output::print_fields(&[
+          let mut fields = vec![
             ("Key:", output::printable(&key)),
             ("Version:", version.to_string()),
             ("Change:", change_label(&item)),
             ("By:", actor_label(&item)),
             ("Saved:", output::timestamp(&item, "createdAt")),
             ("Status:", status_label(&item).into()),
-          ]);
+          ];
+          if let Some(file) = file_of(&item) {
+            fields.push(("File:", output::printable(&secret_file::describe(&file))));
+          }
+          output::print_fields(&fields);
         }
       }
     }
@@ -139,8 +254,13 @@ pub(crate) async fn execute(
       environment,
       key,
       reveal,
+      output: output_path,
+      force,
       version: None,
     } => {
+      if output_path.is_some() && json_output {
+        bail!("--output and --json cannot be combined");
+      }
       let env = environment::resolve_environment(&api, &environment).await?;
       let action = if reveal {
         api_paths::secrets::reveal(environment::env_id(&env)?, &key)
@@ -154,12 +274,12 @@ pub(crate) async fn execute(
           None,
         )
         .await?;
-      if json_output {
+      if reveal {
+        show_revealed(data, output_path.as_deref(), force, json_output)?;
+      } else if json_output {
         output::print_json(&data)?;
-      } else if reveal {
-        output::print_raw(&output::string(&data, "value"))?;
       } else {
-        output::print_fields(&[
+        let mut fields = vec![
           ("Key:", output::string(&data, "key")),
           (
             "Version:",
@@ -169,9 +289,13 @@ pub(crate) async fn execute(
               .unwrap_or_default()
               .to_string(),
           ),
-          ("Created:", output::timestamp(&data, "createdAt")),
-          ("Updated:", output::timestamp(&data, "updatedAt")),
-        ]);
+        ];
+        if let Some(file) = file_of(&data) {
+          fields.push(("File:", output::printable(&secret_file::describe(&file))));
+        }
+        fields.push(("Created:", output::timestamp(&data, "createdAt")));
+        fields.push(("Updated:", output::timestamp(&data, "updatedAt")));
+        output::print_fields(&fields);
       }
     }
     SecretCommand::History {

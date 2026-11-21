@@ -57,6 +57,7 @@ fn cached_runtime(
       key: SECRET_KEY.into(),
       value: SECRET_VALUE.into(),
     }],
+    files: Default::default(),
   }
 }
 

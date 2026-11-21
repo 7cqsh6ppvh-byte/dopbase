@@ -17,6 +17,8 @@ pub mod output;
 pub mod prompt;
 #[doc(hidden)]
 pub mod secret_editor;
+#[doc(hidden)]
+pub mod secret_file;
 pub mod secret_format;
 #[doc(hidden)]
 pub mod session;

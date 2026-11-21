@@ -5,6 +5,7 @@ mod dotenv;
 mod local_config;
 mod output;
 mod secret_editor;
+mod secret_file;
 mod secret_format;
 mod session;
 mod version_check;

@@ -1,6 +1,6 @@
 use crate::{
   cli::local_config::ResolvedServer, config::ensure_data_dir, models::SecretInput,
-  utils::private_file,
+  modules::secrets::model::SecretFile, utils::private_file,
 };
 use anyhow::{Context, Result, bail};
 use chacha20poly1305::{
@@ -39,6 +39,8 @@ pub struct CachedRuntime {
   pub aliases: Vec<String>,
   pub fetched_at: DateTime<Utc>,
   pub entries: Vec<SecretInput>,
+  /// Which entries are files, by key.
+  pub files: BTreeMap<String, SecretFile>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -100,6 +102,9 @@ struct StoredRuntime {
   aliases: Vec<String>,
   fetched_at: DateTime<Utc>,
   entries: Vec<SecretInput>,
+  /// Absent in a cache written before file secrets, which had none.
+  #[serde(default)]
+  files: BTreeMap<String, SecretFile>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -171,6 +176,7 @@ pub fn save(
       aliases,
       fetched_at: runtime.fetched_at,
       entries: runtime.entries.clone(),
+      files: runtime.files.clone(),
     },
   );
   while document.environments.len() > MAX_CACHED_ENVIRONMENTS {
@@ -214,6 +220,7 @@ pub fn load(
     aliases: cached.aliases,
     fetched_at: cached.fetched_at,
     entries: cached.entries,
+    files: cached.files,
   })
 }
 

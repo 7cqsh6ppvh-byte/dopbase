@@ -10,13 +10,17 @@ use crate::{
     limits::{MAX_SECRET_COLLECTION_BYTES, MAX_SECRETS_PER_ENVIRONMENT},
   },
   models::SecretInput,
+  modules::secrets::model::SecretFile,
 };
 use anyhow::{Context, Result, bail};
 use chrono::{SecondsFormat, Utc};
 use reqwest::Method;
 use serde::Deserialize;
 use serde_json::Value;
-use std::{collections::HashSet, time::Duration};
+use std::{
+  collections::{BTreeMap, HashSet},
+  time::Duration,
+};
 
 const LIVE_TIMEOUT: Duration = Duration::from_secs(5);
 /// The cache alias a runner token's environment is stored under, so a run
@@ -50,6 +54,9 @@ pub struct RuntimeLoad {
   pub environment: String,
   pub environment_id: String,
   pub entries: Vec<SecretInput>,
+  /// Which entries are files, by key. `run --mount` reads it to decode a
+  /// binary file and to name the file it writes.
+  pub files: BTreeMap<String, SecretFile>,
   pub source: RuntimeSource,
 }
 
@@ -60,6 +67,9 @@ struct RuntimeResponse {
   environment: String,
   environment_id: String,
   entries: Vec<SecretInput>,
+  /// Absent from a server older than file secrets.
+  #[serde(default)]
+  files: BTreeMap<String, SecretFile>,
 }
 
 pub async fn load(
@@ -87,6 +97,7 @@ async fn load_aliased(
         aliases,
         fetched_at: Utc::now(),
         entries: runtime.entries.clone(),
+        files: runtime.files.clone(),
       };
       let cache_warning = store::save(server, api.credential_token()?, reference, &cached)
         .err()
@@ -98,6 +109,7 @@ async fn load_aliased(
         environment: runtime.environment,
         environment_id: runtime.environment_id,
         entries: runtime.entries,
+        files: runtime.files,
         source: RuntimeSource::Live { cache_warning },
       })
     }
@@ -154,6 +166,9 @@ struct RunnerResponse {
   environment: String,
   environment_id: String,
   entries: Vec<SecretInput>,
+  /// Absent from a server older than file secrets.
+  #[serde(default)]
+  files: BTreeMap<String, SecretFile>,
 }
 
 /// Loads the runner token's own environment. `expected` is the reference
@@ -193,6 +208,7 @@ async fn load_runner_live(
         aliases,
         fetched_at: Utc::now(),
         entries: runtime.entries.clone(),
+        files: runtime.files.clone(),
       };
       let cache_warning = store::save(server, api.credential_token()?, RUNNER_ALIAS, &cached)
         .err()
@@ -204,6 +220,7 @@ async fn load_runner_live(
         environment: runtime.environment,
         environment_id: runtime.environment_id,
         entries: runtime.entries,
+        files: runtime.files,
         source: RuntimeSource::Live { cache_warning },
       })
     }
@@ -350,6 +367,7 @@ fn cached_load(
     environment: cached.environment,
     environment_id: cached.environment_id,
     entries: cached.entries,
+    files: cached.files,
     source: RuntimeSource::Cache {
       fetched_at,
       age,

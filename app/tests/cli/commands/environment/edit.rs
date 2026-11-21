@@ -448,3 +448,103 @@ async fn existing_sessions_confirm_plaintext_access_but_a_fresh_login_does_not_p
   }
   fixture.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_editor_leaves_file_secrets_out_and_keeps_them() {
+  for case in ["apply", "typed-over"] {
+    let fixture = Fixture::new().await;
+    let id = fixture.environment().await;
+    let base = format!("/api/v1/environments/{id}/secrets");
+    fixture
+      .request(
+        Method::PUT,
+        &format!("{base}/OLD"),
+        Some(json!({"value":"original-private-marker"})),
+      )
+      .await;
+    fixture
+      .request(
+        Method::PUT,
+        &format!("{base}/TLS_CERT"),
+        Some(json!({"value":"-----BEGIN CERTIFICATE-----\nfile-private-marker\n","file":{"name":"server.pem","encoding":"text"}})),
+      )
+      .await;
+    let executable = fixture.directory.path().join("editor");
+    let opened = fixture.directory.path().join("opened-with");
+    let content = match case {
+      "typed-over" => "OLD=original-private-marker\nTLS_CERT=typed-private-marker\n",
+      _ => "NEW=edited-private-marker\n",
+    };
+    // The editor keeps a copy of what it was given, then writes its edit.
+    fs::write(
+      &executable,
+      format!(
+        "#!/bin/sh\numask 077\ncp \"$1\" '{}'\nprintf '%s' '{content}' > \"$1\"\nexit 0\n",
+        opened.display()
+      ),
+    )
+    .unwrap();
+    fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+    let mut command = fixture.command();
+    command
+      .args(["env", "edit", "fixture/local", "--editor"])
+      .arg(&executable);
+    let mut terminal = Terminal::new(command);
+    terminal.reply("Open secrets with this custom editor command?", "y\n");
+    terminal.reply("Password:", &format!("{PASSWORD}\n"));
+    match case {
+      "typed-over" => terminal.reply("Edit again?", "n\n"),
+      _ => terminal.reply("(a)Apply, (e)edit again, or (c)cancel?", "apply\n"),
+    }
+    let status = terminal.finish();
+    assert_eq!(
+      status.success(),
+      case == "apply",
+      "{case}: {}",
+      terminal.transcript
+    );
+    assert!(
+      terminal
+        .transcript
+        .contains("1 file secret isn't shown and won't change: TLS_CERT"),
+      "{case}: {}",
+      terminal.transcript
+    );
+    // The file never reached the editor.
+    let given = fs::read_to_string(&opened).unwrap();
+    assert!(given.contains("OLD="), "{given}");
+    assert!(!given.contains("TLS_CERT"), "{given}");
+    assert!(!given.contains("file-private-marker"), "{given}");
+    assert!(!terminal.transcript.contains("file-private-marker"));
+
+    let keys = fixture.json(&["secret", "list", &id]).await;
+    let file = keys
+      .as_array()
+      .unwrap()
+      .iter()
+      .find(|secret| secret["key"] == "TLS_CERT")
+      .unwrap_or_else(|| panic!("{case}: the file secret was deleted"));
+    assert_eq!(file["version"], 1, "{case}: the file was rewritten");
+    assert_eq!(file["file"]["name"], "server.pem");
+    match case {
+      "apply" => {
+        // The edit replaced what the editor showed, and only that.
+        let names: Vec<&str> = keys
+          .as_array()
+          .unwrap()
+          .iter()
+          .map(|secret| secret["key"].as_str().unwrap())
+          .collect();
+        assert_eq!(names, ["NEW", "TLS_CERT"]);
+      }
+      _ => {
+        assert!(
+          terminal.transcript.contains("TLS_CERT is a file secret"),
+          "{}",
+          terminal.transcript
+        );
+        assert_eq!(keys.as_array().unwrap().len(), 2, "nothing was saved");
+      }
+    }
+  }
+}
