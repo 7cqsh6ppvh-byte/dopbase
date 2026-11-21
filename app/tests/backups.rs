@@ -1290,6 +1290,17 @@ async fn partial_restore(
   extra_header: &str,
   head: &[u8],
 ) -> Option<String> {
+  partial_post(router, "/api/v1/bootstrap/restore", extra_header, head).await
+}
+
+/// Sends the start of a 200 MB multipart upload to `path` and returns the
+/// status line, or `None` when the server waits for the rest of the body.
+async fn partial_post(
+  router: axum::Router,
+  path: &str,
+  extra_header: &str,
+  head: &[u8],
+) -> Option<String> {
   use tokio::io::{AsyncReadExt, AsyncWriteExt};
   let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
   let address = listener.local_addr().unwrap();
@@ -1303,7 +1314,7 @@ async fn partial_restore(
   });
   let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
   let request = format!(
-    "POST /api/v1/bootstrap/restore HTTP/1.1\r\nHost: localhost\r\nContent-Type: multipart/form-data; boundary=XyZ\r\n{extra_header}Content-Length: 209715200\r\n\r\n"
+    "POST {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: multipart/form-data; boundary=XyZ\r\n{extra_header}Content-Length: 209715200\r\n\r\n"
   );
   stream.write_all(request.as_bytes()).await.unwrap();
   stream.write_all(head).await.unwrap();
@@ -1418,5 +1429,112 @@ async fn the_master_key_and_restore_need_a_recent_sign_in_from_the_cli_too() {
   assert_eq!(status, 200, "{body}");
   let (status, _, _) = call_raw(&router, "GET", "/api/v1/backups/master-key", Some(&token)).await;
   assert_eq!(status, 200);
+  state.db.close().await;
+}
+
+/// A member with no backup role, signed in from the CLI.
+async fn member_token(router: &Router) -> String {
+  // People are added from the Admin UI, so this takes a browser session.
+  let (status, login, headers) = call(
+    router,
+    "POST",
+    "/api/v1/auth/login",
+    None,
+    Some(
+      json!({"email":"admin@dopbase.com","password":"correct-horse-123","sessionKind":"browser"}),
+    ),
+  )
+  .await;
+  assert_eq!(status, 200, "{login}");
+  let cookie = headers
+    .get(header::SET_COOKIE)
+    .unwrap()
+    .to_str()
+    .unwrap()
+    .split(';')
+    .next()
+    .unwrap()
+    .to_owned();
+  let csrf = login["data"]["csrfToken"].as_str().unwrap();
+  let request = Request::builder()
+    .method("POST")
+    .uri("/api/v1/users")
+    .header(header::COOKIE, cookie)
+    .header("X-Dopbase-CSRF", csrf)
+    .header(header::CONTENT_TYPE, "application/json")
+    .body(Body::from(
+      json!({"email":"member@dopbase.com","password":"correct-horse-456","role":"member"})
+        .to_string(),
+    ))
+    .unwrap();
+  let response = router.clone().oneshot(request).await.unwrap();
+  assert_eq!(response.status().as_u16(), 201);
+  let (status, login, _) = call(
+    router,
+    "POST",
+    "/api/v1/auth/login",
+    None,
+    Some(json!({"email":"member@dopbase.com","password":"correct-horse-456","sessionKind":"cli"})),
+  )
+  .await;
+  assert_eq!(status, 200, "{login}");
+  login["data"]["token"].as_str().unwrap().to_owned()
+}
+
+// Production review, must fix 4: any signed-in account could make the
+// server read a 250 MB upload before it checked who may upload.
+#[tokio::test]
+async fn backup_upload_checks_the_role_before_reading_the_file() {
+  let (_dir, state, router, _) = admin_setup().await;
+  let member = member_token(&router).await;
+  let head =
+    b"--XyZ\r\nContent-Disposition: form-data; name=\"file\"; filename=\"big.dop\"\r\n\r\nPK";
+  let status = partial_post(
+    router.clone(),
+    "/api/v1/backups/upload",
+    &format!("Authorization: Bearer {member}\r\n"),
+    head,
+  )
+  .await;
+  assert_eq!(status.as_deref(), Some("HTTP/1.1 403 Forbidden"));
+  state.db.close().await;
+}
+
+// The 250 MB limit belongs to the upload alone. The other backup routes
+// take a name or a key and keep the server-wide 3 MB limit.
+#[tokio::test]
+async fn only_the_backup_upload_takes_a_large_body() {
+  let (_dir, state, router, token) = admin_setup().await;
+  let large_name = "a".repeat(4 * 1024 * 1024);
+  let (status, _, _) = call(
+    &router,
+    "POST",
+    "/api/v1/backups",
+    Some(&token),
+    Some(json!({"name": large_name})),
+  )
+  .await;
+  assert_eq!(status, 413);
+
+  // A 4 MB upload gets past the body limit and fails as a bad backup.
+  let boundary = "XyZ";
+  let mut body = Vec::new();
+  body.extend_from_slice(
+    format!("--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"junk.dop\"\r\nContent-Type: application/octet-stream\r\n\r\n").as_bytes(),
+  );
+  body.extend(std::iter::repeat_n(0x5a_u8, 4 * 1024 * 1024));
+  body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+  let request = Request::builder()
+    .method("POST")
+    .uri("/api/v1/backups/upload")
+    .header(header::AUTHORIZATION, format!("Bearer {token}"))
+    .header(
+      header::CONTENT_TYPE,
+      format!("multipart/form-data; boundary={boundary}"),
+    )
+    .body(Body::from(body))
+    .unwrap();
+  let response = router.clone().oneshot(request).await.unwrap();
+  assert_eq!(response.status().as_u16(), 400);
   state.db.close().await;
 }
