@@ -314,7 +314,7 @@ is refused with `422` `TOKEN_REPLACE_INVALID`.
 - `POST /api/v1/auth/login` answers a wrong email or password with `401`
   `AUTHENTICATION_INVALID`, worded the same either way. When 1 to 3 tries are
   left before a pause, the message says so, for example
-  `Email or password is wrong. 2 more tries, then a 15-minute pause.` During
+  `Email or password is wrong. 2 more tries, then a 5-minute pause.` During
   the pause it answers `429` `RATE_LIMITED` with how many minutes to wait.
 - A personal token acts for its account within its own scope and level. It
   never holds the account's capabilities, so it can't manage people, grants,
