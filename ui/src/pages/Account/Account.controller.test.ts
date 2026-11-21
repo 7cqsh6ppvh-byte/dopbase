@@ -6,7 +6,8 @@ import * as authApi from "~/services/auth.api";
 import * as accessApi from "~/services/access.api";
 import { ApiError } from "~/services/http.client";
 import { useAuthStore } from "~/stores/auth.store";
-import { browserSession } from "~/tests/browser-session";
+import { useReauthentication } from "~/composable/reauthentication";
+import { browserSession, browserSessionInfo } from "~/tests/browser-session";
 import { mountController } from "~/tests/mount-controller";
 import { accessFixture, settle, signInAs } from "~/tests/people";
 
@@ -39,7 +40,25 @@ beforeEach(() => {
   freshPinia();
   vi.clearAllMocks();
   route.name = "account";
+  // The confirmation dialog's state outlives a test.
+  useReauthentication().dismiss();
 });
+
+function challenge(): ApiError {
+  return new ApiError(403, {
+    RECENT_AUTHENTICATION_REQUIRED: "Confirm the password.",
+  });
+}
+
+/** A signed-in account with no password yet, filling in the form. */
+async function settingFirstPassword() {
+  await signIn(useAuthStore());
+  useAuthStore().session = { ...useAuthStore().session!, hasPassword: false };
+  const c = useAccountController();
+  c.newPassword.value = "brandnewpassword";
+  c.confirmPassword.value = "brandnewpassword";
+  return c;
+}
 
 describe("useAccountController", () => {
   it("validates lengths and confirmation", async () => {
@@ -79,6 +98,8 @@ describe("useAccountController", () => {
     vi.mocked(authApi.changePassword).mockRejectedValueOnce(
       new ApiError(401, { AUTHENTICATION_INVALID: "wrong" }),
     );
+    // The session is still there, so the password was wrong.
+    vi.mocked(authApi.fetchSession).mockResolvedValueOnce(browserSessionInfo());
     const c = useAccountController();
     c.currentPassword.value = "wrongpassword";
     c.newPassword.value = "brandnewpassword";
@@ -87,6 +108,112 @@ describe("useAccountController", () => {
     expect(c.fieldErrors.value.currentPassword).toBe(
       "The current password is incorrect.",
     );
+    expect(c.submitting.value).toBe(false);
+  });
+
+  it("leaves a 401 from an ended session to the session-expired dialog", async () => {
+    await signIn(useAuthStore());
+    const signedOut = new ApiError(401, { AUTHENTICATION_INVALID: "expired" });
+    vi.mocked(authApi.changePassword).mockRejectedValueOnce(signedOut);
+    vi.mocked(authApi.fetchSession).mockRejectedValueOnce(signedOut);
+    const c = useAccountController();
+    c.currentPassword.value = "oldpassword1";
+    c.newPassword.value = "brandnewpassword";
+    c.confirmPassword.value = "brandnewpassword";
+    await c.submit();
+    // Checked loudly, so the global "Session expired" handling runs.
+    expect(authApi.fetchSession).toHaveBeenLastCalledWith({});
+    expect(c.fieldErrors.value.currentPassword).toBeUndefined();
+    expect(c.formError.value).toBeNull();
+    expect(c.submitting.value).toBe(false);
+  });
+
+  it("says when there were too many tries", async () => {
+    await signIn(useAuthStore());
+    vi.mocked(authApi.changePassword).mockRejectedValueOnce(
+      new ApiError(429, { RATE_LIMITED: "Too many attempts." }),
+    );
+    const c = useAccountController();
+    c.currentPassword.value = "wrongpassword";
+    c.newPassword.value = "brandnewpassword";
+    c.confirmPassword.value = "brandnewpassword";
+    await c.submit();
+    expect(c.formError.value).toBe(
+      "Too many tries. Wait a few minutes, then try again.",
+    );
+  });
+
+  it("asks to confirm before setting a first password, then saves it", async () => {
+    const c = await settingFirstPassword();
+    vi.mocked(authApi.changePassword)
+      .mockRejectedValueOnce(challenge())
+      .mockResolvedValueOnce();
+    const reauth = useReauthentication();
+
+    const saved = c.submit();
+    // The request skips the global auth events, so the page opens the dialog.
+    await vi.waitFor(() => expect(reauth.isOpen.value).toBe(true));
+    expect(reauth.reason.value).toBe(
+      "Confirm it's you before setting a password.",
+    );
+    expect(c.submitting.value).toBe(true);
+
+    vi.mocked(authApi.reauthenticate).mockResolvedValueOnce();
+    await reauth.submit("fixture-password");
+    await saved;
+
+    expect(authApi.changePassword).toHaveBeenCalledTimes(2);
+    expect(routerPush).toHaveBeenCalledWith({
+      name: "login",
+      query: { notice: "password-changed" },
+    });
+    expect(c.submitting.value).toBe(false);
+  });
+
+  it("shows why a first password was not saved after confirming", async () => {
+    const c = await settingFirstPassword();
+    vi.mocked(authApi.changePassword)
+      .mockRejectedValueOnce(challenge())
+      .mockRejectedValueOnce(new ApiError(500, { INTERNAL_ERROR: "down" }));
+    const reauth = useReauthentication();
+
+    const saved = c.submit();
+    await vi.waitFor(() => expect(reauth.isOpen.value).toBe(true));
+    vi.mocked(authApi.reauthenticate).mockResolvedValueOnce();
+    await reauth.submit("fixture-password");
+    await saved;
+
+    expect(c.formError.value).toBe("The password could not be set. Try again.");
+    expect(c.submitting.value).toBe(false);
+    expect(routerPush).not.toHaveBeenCalled();
+  });
+
+  it("stops waiting when the confirmation is cancelled", async () => {
+    const c = await settingFirstPassword();
+    vi.mocked(authApi.changePassword).mockRejectedValueOnce(challenge());
+    const reauth = useReauthentication();
+
+    const saved = c.submit();
+    await vi.waitFor(() => expect(reauth.isOpen.value).toBe(true));
+    reauth.dismiss();
+    await saved;
+
+    expect(c.submitting.value).toBe(false);
+    expect(c.formError.value).toBeNull();
+  });
+
+  it("puts a 401 on the form when no current-password field is shown", async () => {
+    const c = await settingFirstPassword();
+    vi.mocked(authApi.changePassword).mockRejectedValueOnce(
+      new ApiError(401, { AUTHENTICATION_INVALID: "wrong" }),
+    );
+    vi.mocked(authApi.fetchSession).mockResolvedValueOnce({
+      ...browserSessionInfo(),
+      hasPassword: false,
+    });
+    await c.submit();
+    expect(c.fieldErrors.value.currentPassword).toBeUndefined();
+    expect(c.formError.value).toBe("The password could not be set. Try again.");
   });
 
   it("exposes the signed-in identity with a formatted role and last login", async () => {

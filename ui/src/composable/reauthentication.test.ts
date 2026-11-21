@@ -2,7 +2,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { freshPinia } from "~/tests/pinia";
 import { ApiError } from "~/services/http.client";
 import * as authApi from "~/services/auth.api";
-import { useReauthentication } from "./reauthentication";
+import { requestConfirmation, useReauthentication } from "./reauthentication";
 
 vi.mock("~/services/auth.api");
 
@@ -42,6 +42,35 @@ it("queues multiple challenges and completes every original promise", async () =
   ]);
   expect(first).toHaveBeenCalledTimes(2);
   expect(second).toHaveBeenCalledTimes(2);
+});
+
+it("opens the dialog for a challenge that skipped the global auth events", async () => {
+  const reauth = useReauthentication();
+  const action = vi
+    .fn()
+    .mockRejectedValueOnce(challenge())
+    .mockResolvedValueOnce(undefined);
+  expect(reauth.isOpen.value).toBe(false);
+  const result = reauth.runWithReauth(action);
+  // Nothing else opened it, so a parked action would wait forever.
+  await vi.waitFor(() => expect(reauth.isOpen.value).toBe(true));
+  vi.mocked(authApi.reauthenticate).mockResolvedValueOnce();
+  await reauth.submit("fixture-password");
+  await expect(result).resolves.toBeUndefined();
+  expect(reauth.isOpen.value).toBe(false);
+});
+
+it("keeps the reason a caller gave when it parks", async () => {
+  const reauth = useReauthentication();
+  const action = vi.fn().mockRejectedValueOnce(challenge());
+  const result = reauth.runWithReauth(action, undefined, () =>
+    requestConfirmation("Confirm it's you first."),
+  );
+  const rejected = expect(result).rejects.toMatchObject({ name: "AbortError" });
+  await vi.waitFor(() => expect(reauth.isOpen.value).toBe(true));
+  expect(reauth.reason.value).toBe("Confirm it's you first.");
+  reauth.dismiss();
+  await rejected;
 });
 
 it("returns retry failures to the operation without calling them password errors", async () => {
