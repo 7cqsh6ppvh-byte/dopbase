@@ -170,6 +170,11 @@ pub mod secrets {
     super::render(EXPORT, &[("environment_id", environment_id)])
   }
 
+  /// The export without file secrets, for editing the rest as `.env` text.
+  pub fn export_without_files(environment_id: &str) -> String {
+    super::with_query(&export(environment_id), "files", "exclude")
+  }
+
   pub fn runtime(environment_id: &str) -> String {
     super::render(RUNTIME, &[("environment_id", environment_id)])
   }

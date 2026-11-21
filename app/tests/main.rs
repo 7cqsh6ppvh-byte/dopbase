@@ -1543,6 +1543,8 @@ mod runtime_secrets;
 mod secrets_compare;
 #[path = "modules/secrets/copy.rs"]
 mod secrets_copy;
+#[path = "modules/secrets/files.rs"]
+mod secrets_files;
 #[path = "modules/secrets/import.rs"]
 mod secrets_import;
 #[path = "modules/secrets/versions.rs"]

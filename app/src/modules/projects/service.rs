@@ -300,6 +300,8 @@ pub async fn init(
       &environment_id,
       &entry.key,
       &entry.value,
+      // A project starts from `.env` text, which holds no files.
+      None,
       None,
       None,
     )
