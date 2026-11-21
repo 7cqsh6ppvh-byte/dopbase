@@ -1310,11 +1310,17 @@ pub async fn runtime(
   let (actor_type, actor_id, actor_label) = match identity {
     AuthIdentity::Admin {
       admin_id, email, ..
-    } => (
-      identity.audit_actor_type(),
-      admin_id.as_str(),
-      Some(email.as_str()),
-    ),
+    } => {
+      // The same values reveal and export hand out, so a browser session
+      // needs the same recent sign-in. A CLI session passes, which keeps
+      // `dopbase run` working.
+      require_recent_browser_auth(identity)?;
+      (
+        identity.audit_actor_type(),
+        admin_id.as_str(),
+        Some(email.as_str()),
+      )
+    }
     AuthIdentity::Runner {
       token_id,
       environment_id,
