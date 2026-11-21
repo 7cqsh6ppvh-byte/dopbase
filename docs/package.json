@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "vitepress dev",
+    "dev:v0.1": "vitepress dev versions/v0.1",
     "build": "rm -rf ./.vitepress/dist/ && vitepress build && bun ./scripts/postbuild.mjs",
     "preview": "vitepress preview",
     "test": "bun ./scripts/tests.mjs"
