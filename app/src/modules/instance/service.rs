@@ -300,7 +300,15 @@ pub async fn factory_reset(
     ));
   }
   let marker = state.config.data_dir.join(".factory-reset.pending");
-  std::fs::write(&marker, b"reset in progress").map_err(|_| HttpError::internal())?;
+  if let Err(error) = std::fs::write(&marker, b"reset in progress") {
+    // Nothing has been wiped yet, so the server goes back to normal instead
+    // of answering 503 until it restarts.
+    tracing::error!(%error, "could not write the factory reset marker");
+    state
+      .maintenance
+      .store(false, std::sync::atomic::Ordering::SeqCst);
+    return Err(HttpError::internal());
+  }
   let result = async {
     let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
     crate::services::instance_tables::wipe(&mut tx).await?;
