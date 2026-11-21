@@ -469,6 +469,30 @@ async fn required_single_sign_on_still_lets_root_launch_but_nobody_else() {
   state.db.close().await;
 }
 
+// Production review, must fix 2: with single sign-on on, the code was
+// checked under the write transaction while the policy read asked the pool
+// for a second connection, so a busy pool timed the sign-in out.
+#[tokio::test]
+async fn a_passcode_signs_in_with_only_one_database_connection_free() {
+  let (_dir, state, router) = test_app().await;
+  bootstrap_admin(&state, &router).await;
+  add_account(&state, "member@dopbase.com", "rol_member", "active").await;
+  // Enabled but not required: the member may still use a passcode, and the
+  // policy is read to find that out.
+  sqlx::query("INSERT INTO sso_providers(id,preset,display_name,issuer,client_id,client_secret_ciphertext,client_secret_nonce,enabled,require_sso,verified_at,created_at,updated_at) VALUES('sso_x','generic','Okta','https://idp.example.com','client',x'00',x'00',1,0,'t','t','t')")
+    .execute(state.db.pool())
+    .await
+    .unwrap();
+  let code = mint(&state, "member@dopbase.com", 60).await;
+  let held = hold_all_but_one_connection(&state).await;
+  let started = std::time::Instant::now();
+  let (status, body, _) = launch(&router, "member@dopbase.com", &code).await;
+  assert_eq!(status, 200, "{body}");
+  assert!(started.elapsed() < std::time::Duration::from_secs(4));
+  drop(held);
+  state.db.close().await;
+}
+
 #[tokio::test]
 async fn launching_in_a_signed_in_browser_ends_the_old_session() {
   let (_dir, state, router) = test_app().await;

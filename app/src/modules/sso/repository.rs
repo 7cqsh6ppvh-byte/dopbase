@@ -41,13 +41,13 @@ pub async fn provider_by_id(
 
 /// The enabled provider's button label, `require_sso`, and
 /// `hide_password_form`.
-pub async fn enabled_policy(
-  pool: &SqlitePool
+pub async fn enabled_policy<'e>(
+  executor: impl sqlx::SqliteExecutor<'e>
 ) -> Result<Option<(String, bool, bool)>, sqlx::Error> {
   sqlx::query_as(
     "SELECT display_name,require_sso,hide_password_form FROM sso_providers WHERE enabled=1 LIMIT 1",
   )
-  .fetch_optional(pool)
+  .fetch_optional(executor)
   .await
 }
 
