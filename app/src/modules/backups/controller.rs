@@ -52,7 +52,7 @@ pub async fn list(
     (status = 400, description = "Invalid backup name", body = crate::http::ErrorBody),
     (status = 401, description = "Authentication is required", body = crate::http::ErrorBody),
     (status = 403, description = "Only administrators may create backups", body = crate::http::ErrorBody),
-    (status = 409, description = "Backup with this name already exists", body = crate::http::ErrorBody),
+    (status = 409, description = "Backup with this name already exists, or the database is larger than a backup can hold", body = crate::http::ErrorBody),
   ),
 )]
 pub async fn create(

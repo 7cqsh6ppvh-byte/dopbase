@@ -1146,6 +1146,17 @@ fn backup_keys_are_single_safe_path_components() {
 }
 
 #[test]
+fn backups_are_sealed_only_when_they_can_be_restored() {
+  use app::modules::backups::snapshot::{MAX_BACKUP_FILE_BYTES, within_backup_limit};
+
+  let limit = u64::try_from(MAX_BACKUP_FILE_BYTES).unwrap();
+  assert!(within_backup_limit(0));
+  assert!(within_backup_limit(limit));
+  assert!(!within_backup_limit(limit + 1));
+  assert!(!within_backup_limit(u64::MAX));
+}
+
+#[test]
 fn backup_names_reject_path_syntax_and_deceptive_extensions() {
   for name in ["snapshot", "release_2026-09-07", "snapshot.dop"] {
     assert!(
