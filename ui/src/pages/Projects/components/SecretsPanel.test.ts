@@ -869,7 +869,9 @@ describe("SecretsPanel Editor view", () => {
 
     environmentId.value = "env_2";
     await nextTick();
-    expect(document.querySelector('[data-testid="env-editor-save"]')).toBeNull();
+    expect(
+      document.querySelector('[data-testid="env-editor-save"]'),
+    ).toBeNull();
     expect(
       document.querySelector('[data-testid="secrets-table"]'),
     ).not.toBeNull();
