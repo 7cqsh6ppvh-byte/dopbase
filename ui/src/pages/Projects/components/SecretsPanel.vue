@@ -247,6 +247,14 @@ function openProjectAccess(): void {
 /** Pending view switch while an unsaved-editor discard is confirmed. */
 const discardTarget = ref<PanelView | null>(null);
 
+// The controller wipes the editor buffer when the environment changes, so
+// the Editor view would have nothing to show. Every environment opens in
+// Table.
+watch(environmentIdRef, () => {
+  view.value = "table";
+  discardTarget.value = null;
+});
+
 function switchView(next: PanelView): void {
   if (next === view.value) return;
   if (view.value === "editor" && editorDirty.value) {

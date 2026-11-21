@@ -1,5 +1,5 @@
 /* eslint-disable vue/one-component-per-file */
-import { createApp, defineComponent, h, nextTick } from "vue";
+import { createApp, defineComponent, h, nextTick, ref } from "vue";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Level } from "~/services/access.api";
 
@@ -135,6 +135,8 @@ vi.mock("./SecretHistoryDialog.vue", async () => {
 import SecretsPanel from "./SecretsPanel.vue";
 
 let app: ReturnType<typeof createApp> | null = null;
+/** The environment the panel shows; a test changes it to switch. */
+const environmentId = ref("env_1");
 
 function render(level?: Level, canOpenAccess = false) {
   const host = document.createElement("div");
@@ -142,7 +144,7 @@ function render(level?: Level, canOpenAccess = false) {
   app = createApp({
     render: () =>
       h(SecretsPanel, {
-        environmentId: "env_1",
+        environmentId: environmentId.value,
         environmentName: "production",
         environmentNames: ["dev", "production"],
         projectName: "payments",
@@ -241,6 +243,7 @@ afterEach(() => {
   app?.unmount();
   app = null;
   document.body.innerHTML = "";
+  environmentId.value = "env_1";
   controller.setSecret.mockClear();
   controller.copyValue.mockClear();
   controller.downloadFile.mockClear();
@@ -848,6 +851,25 @@ describe("SecretsPanel Editor view", () => {
 
     note.querySelector("button")!.click();
     await nextTick();
+    expect(
+      document.querySelector('[data-testid="secrets-table"]'),
+    ).not.toBeNull();
+  });
+
+  it("goes back to the table when the environment changes", async () => {
+    controller.secrets.value = [API_KEY] as never;
+    render();
+    await nextTick();
+
+    button("Editor")?.click();
+    await nextTick();
+    expect(
+      document.querySelector('[data-testid="env-editor-save"]'),
+    ).not.toBeNull();
+
+    environmentId.value = "env_2";
+    await nextTick();
+    expect(document.querySelector('[data-testid="env-editor-save"]')).toBeNull();
     expect(
       document.querySelector('[data-testid="secrets-table"]'),
     ).not.toBeNull();
