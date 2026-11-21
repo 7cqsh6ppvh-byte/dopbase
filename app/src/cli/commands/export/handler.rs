@@ -40,7 +40,12 @@ pub(crate) async fn execute(
   let entries = parse_entries(&data)?;
   let rendered = secret_format::render(&entries, format)?;
   if stdout {
-    print!("{rendered}");
+    // A reader such as `head` may close the pipe once it has what it needs.
+    if let Err(error) = output::print_raw(&rendered)
+      && !output::is_broken_pipe(&error)
+    {
+      return Err(error);
+    }
   } else if let Some(path) = output {
     output::write_private(&path, rendered.as_bytes(), force)?;
     if json_output {

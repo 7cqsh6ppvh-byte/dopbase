@@ -36,6 +36,14 @@ pub(crate) fn print_raw(value: &str) -> Result<()> {
   Ok(())
 }
 
+/// The reader went away before taking everything, as `head` does once it
+/// has its lines. Not an error for output nobody is waiting on.
+pub(crate) fn is_broken_pipe(error: &anyhow::Error) -> bool {
+  error
+    .downcast_ref::<std::io::Error>()
+    .is_some_and(|error| error.kind() == std::io::ErrorKind::BrokenPipe)
+}
+
 pub(super) fn print_success(message: &str) {
   anstream::println!("{SUCCESS}{message}{SUCCESS:#}");
 }
