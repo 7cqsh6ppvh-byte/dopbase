@@ -74,18 +74,34 @@ describe("useImportSecretsDialogController", () => {
     expect(useImportStore().pending).toBeNull();
   });
 
-  it("keeps the dialog open when the file contains no valid entries", async () => {
+  it("keeps the dialog open and points to Add secret when the file isn't a .env file", async () => {
     const controller = useImportSecretsDialogController(
       ref("env_1"),
       ref("production"),
       ref(true),
     );
-    const file = new File(["not an assignment"], "broken.env");
+    // No KEY=value line at all, as a certificate would be.
+    const certificate = new File(
+      ["-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"],
+      "server.pem",
+    );
 
-    await expect(controller.processFile(file)).resolves.toBe(false);
-    expect(controller.parseErrors.value).toEqual([
-      "Line 1: expected KEY=value.",
-    ]);
+    await expect(controller.processFile(certificate)).resolves.toBe(false);
+    expect(controller.fileError.value).toBe(
+      "server.pem isn't a .env file. To store it as a secret, use Add secret.",
+    );
+    expect(controller.parseErrors.value).toEqual([]);
+
+    // A binary file never reaches the parser.
+    const keystore = new File(
+      [new Uint8Array([0xfe, 0xed, 0xfe, 0xed, 0x00, 0x02])],
+      "release.jks",
+    );
+    await expect(controller.processFile(keystore)).resolves.toBe(false);
+    expect(controller.fileError.value).toBe(
+      "release.jks isn't a .env file. To store it as a secret, use Add secret.",
+    );
+    expect(useImportStore().pending).toBeNull();
     expect(push).not.toHaveBeenCalled();
   });
 });

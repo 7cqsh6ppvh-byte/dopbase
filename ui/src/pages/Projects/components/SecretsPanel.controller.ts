@@ -5,6 +5,8 @@ import * as secretsApi from "~/services/secrets.api";
 import type {
   ExportSecretsResponse,
   ImportSecretsResponse,
+  SecretFile,
+  SecretFileInput,
   SecretMetadata,
 } from "~/services/secrets.api";
 import { ApiError } from "~/services/http.client";
@@ -14,6 +16,8 @@ import { loadFailure, onlyWhen } from "~/queries/helpers";
 import { useInvalidate } from "~/queries/invalidate";
 import { secretsQuery } from "~/queries/secrets";
 import {
+  dropLayoutKeys,
+  issuesForKeys,
   mergeLayoutValues,
   parseEnvFileLines,
   serializeEnvFile,
@@ -22,6 +26,8 @@ import {
 } from "~/utils/env-file";
 import { formatCountdown } from "~/utils/format";
 import { copyText } from "~/utils/clipboard";
+import { saveBlob } from "~/utils/download";
+import { fileBytes } from "~/utils/file-secret";
 
 /** How long a revealed plaintext stays visible in component memory. */
 export const REVEAL_SECONDS = 30;
@@ -40,6 +46,10 @@ export const REVEAL_SECONDS = 30;
  * the buffer is wiped on close, environment change, or unmount. Saving runs
  * a server dry-run first and persists the value-free layout alongside the
  * entries so comments and ordering survive reloads.
+ *
+ * File secrets never enter the editor: it loads without them, and its save
+ * tells the server to keep them. They are set, revealed and downloaded from
+ * the table.
  */
 export function useSecretsPanelController(environmentId: Ref<string>) {
   const invalidate = useInvalidate();
@@ -82,6 +92,8 @@ export function useSecretsPanelController(environmentId: Ref<string>) {
 
   const revealedKey = ref<string | null>(null);
   const revealedValue = ref<string | null>(null);
+  /** The file tag of the revealed value, when it was stored from a file. */
+  const revealedFile = ref<SecretFile | null>(null);
   const revealSecondsLeft = ref(0);
   let hideTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -104,6 +116,7 @@ export function useSecretsPanelController(environmentId: Ref<string>) {
   function hideRevealed(): void {
     revealedKey.value = null;
     revealedValue.value = null;
+    revealedFile.value = null;
     revealSecondsLeft.value = 0;
     if (hideTimer) {
       clearInterval(hideTimer);
@@ -175,6 +188,7 @@ export function useSecretsPanelController(environmentId: Ref<string>) {
         hideRevealed();
         revealedKey.value = revealed.key;
         revealedValue.value = revealed.value;
+        revealedFile.value = revealed.file ?? null;
         revealSecondsLeft.value = REVEAL_SECONDS;
         hideTimer = setInterval(() => {
           revealSecondsLeft.value -= 1;
@@ -215,11 +229,57 @@ export function useSecretsPanelController(environmentId: Ref<string>) {
     }
   }
 
-  async function setSecret(key: string, value: string): Promise<void> {
+  /**
+   * Saves a file secret to the user's disk under its own name. It reads the
+   * value the way Reveal does, so it asks for confirmation when needed and
+   * is recorded in the audit log. A binary file is decoded first, so the
+   * download is the file that was uploaded.
+   */
+  async function downloadFile(key: string): Promise<void> {
+    const target = environmentId.value;
+    const signal = operationScope.signal;
+    actionError.value = null;
+    try {
+      await runWithReauth(async () => {
+        const revealed = await secretsApi.revealSecret(target, key);
+        if (signal.aborted || environmentId.value !== target) return;
+        saveBlob(new Blob([fileBytes(revealed)]), revealed.file?.name ?? key);
+      }, signal);
+    } catch (cause) {
+      if (signal.aborted) return;
+      reportActionError(cause, "Could not download the file.");
+    }
+  }
+
+  /**
+   * Saves the revealed file to the user's disk. The value is already on
+   * the page and its reveal is already in the audit log, so nothing is
+   * read again.
+   */
+  function downloadRevealed(): void {
+    const file = revealedFile.value;
+    if (revealedValue.value === null || file === null) return;
+    saveBlob(
+      new Blob([fileBytes({ value: revealedValue.value, file })]),
+      file.name,
+    );
+  }
+
+  /**
+   * Saves a value as the next version. With `file`, the value is that
+   * file's content and the version carries its name; without it, a file
+   * secret becomes a plain value again.
+   */
+  async function setSecret(
+    key: string,
+    value: string,
+    file?: SecretFileInput,
+  ): Promise<void> {
     const target = environmentId.value;
     actionError.value = null;
     try {
-      await secretsApi.setSecret(target, key, value);
+      if (file) await secretsApi.setSecret(target, key, value, { file });
+      else await secretsApi.setSecret(target, key, value);
       await reload(target);
     } catch (cause) {
       reportActionError(cause, "Could not save the secret.");
@@ -269,13 +329,31 @@ export function useSecretsPanelController(environmentId: Ref<string>) {
     editorAwaitingReauth.value = false;
   }
 
+  /** Keys that hold a file. The editor leaves them out and never sets them. */
+  const fileSecretKeys = computed(() =>
+    (secrets.value ?? [])
+      .filter((secret) => secret.file !== undefined)
+      .map((secret) => secret.key),
+  );
+
   const parsedEditor = computed(() =>
     editorContent.value === null
       ? { entries: [], issues: [] as EnvFileIssue[] }
       : parseEnvFileLines(editorContent.value),
   );
-  const editorIssues = computed<EnvFileIssue[]>(
-    () => parsedEditor.value.issues,
+  // A typed key that belongs to a hidden file secret blocks saving: the
+  // person can't see that the key is taken, so it is likely a mistake.
+  const editorIssues = computed<EnvFileIssue[]>(() =>
+    editorContent.value === null
+      ? []
+      : [
+          ...parsedEditor.value.issues,
+          ...issuesForKeys(
+            editorContent.value,
+            fileSecretKeys.value,
+            (key) => `${key} is a file secret. Change it in Table.`,
+          ),
+        ].sort((a, b) => a.line - b.line),
   );
   const editorEntries = computed(() => parsedEditor.value.entries);
   const editorDirty = computed(
@@ -319,9 +397,20 @@ export function useSecretsPanelController(environmentId: Ref<string>) {
           // The merge happens inside the closure so a parked reauthentication
           // retry fills the buffer when the password is confirmed.
           if (!editorOpen.value || signal.aborted) return;
-          const exported = await secretsApi.exportSecrets(target);
+          const exported = await secretsApi.exportSecrets(target, {
+            files: "exclude",
+          });
           if (signal.aborted || environmentId.value !== target) return;
-          const content = mergeLayoutValues(stored.layout, exported.entries);
+          // Also drop whatever the answer or the list on this page marks
+          // as a file, in case the server sent one anyway.
+          const hidden = new Set([
+            ...fileSecretKeys.value,
+            ...Object.keys(exported.files ?? {}),
+          ]);
+          const content = mergeLayoutValues(
+            dropLayoutKeys(stored.layout, hidden),
+            exported.entries.filter((entry) => !hidden.has(entry.key)),
+          );
           editorContent.value = content;
           editorBaseline.value = content;
           editorAwaitingReauth.value = false;
@@ -382,6 +471,8 @@ export function useSecretsPanelController(environmentId: Ref<string>) {
     const request = {
       mode: "replace" as const,
       dryRun,
+      // The editor never shows file secrets, so its replace must keep them.
+      keepFiles: true,
       entries: editorEntries.value.map(({ key, value }) => ({ key, value })),
       ...(dryRun
         ? {}
@@ -416,6 +507,13 @@ export function useSecretsPanelController(environmentId: Ref<string>) {
       if (cause instanceof ApiError && cause.hasCode("IMPORT_PREVIEW_STALE")) {
         editorDiff.value = null;
         editorError.value = "The secrets changed. Preview your changes again.";
+      } else if (cause instanceof ApiError && cause.hasCode("SECRET_IS_FILE")) {
+        // Someone uploaded a file under one of these keys meanwhile. The
+        // list refresh marks the line.
+        editorDiff.value = null;
+        editorError.value =
+          "One of these keys now holds a file. Remove its line and change it in Table.";
+        void reload(target);
       } else {
         editorError.value = describeError(
           cause,
@@ -466,9 +564,12 @@ export function useSecretsPanelController(environmentId: Ref<string>) {
     copyValue,
     revealedKey,
     revealedValue,
+    revealedFile,
     revealCountdown,
     hideRevealed,
     reveal,
+    downloadFile,
+    downloadRevealed,
     setSecret,
     deleteSecret,
     exportSecretsFile,
@@ -482,6 +583,7 @@ export function useSecretsPanelController(environmentId: Ref<string>) {
     editorDiff,
     editorIssues,
     editorEntries,
+    editorHiddenFiles: fileSecretKeys,
     editorDirty,
     editorCanSave,
     openEditor,

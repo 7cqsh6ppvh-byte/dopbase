@@ -21,6 +21,26 @@ export function formatRelativeTime(
   return `${Math.floor(months / 12)}y ago`;
 }
 
+/**
+ * Formats an RFC 3339 timestamp as a one-unit age for tight columns: `now`
+ * under a minute, then `5m`, `4h`, `3d` or `2y`. There is no month unit, so
+ * anything under a year counts days. Show the full date beside it, as a
+ * title or tooltip.
+ */
+export function formatAge(iso: string, now: Date = new Date()): string {
+  const then = new Date(iso).getTime();
+  if (Number.isNaN(then)) return "—";
+  const seconds = Math.max(0, Math.floor((now.getTime() - then) / 1000));
+  if (seconds < 60) return "now";
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h`;
+  const days = Math.floor(hours / 24);
+  if (days < 365) return `${days}d`;
+  return `${Math.floor(days / 365)}y`;
+}
+
 /** Formats an RFC 3339 timestamp in the browser locale, e.g. audit details. */
 export function formatDateTime(iso: string): string {
   const date = new Date(iso);

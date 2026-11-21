@@ -16,6 +16,7 @@ export { default as DownloadIcon } from "./Download.icon.vue";
 export { default as ExternalLinkIcon } from "./ExternalLink.icon.vue";
 export { default as EyeIcon } from "./Eye.icon.vue";
 export { default as EyeOffIcon } from "./EyeOff.icon.vue";
+export { default as FileIcon } from "./File.icon.vue";
 export { default as FilterIcon } from "./Filter.icon.vue";
 export { default as FolderIcon } from "./Folder.icon.vue";
 export { default as HistoryIcon } from "./History.icon.vue";

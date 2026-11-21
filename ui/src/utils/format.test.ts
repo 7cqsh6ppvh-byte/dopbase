@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  formatAge,
   formatBytes,
   formatDateTime,
   formatDuration,
@@ -30,6 +31,33 @@ describe("formatRelativeTime", () => {
 
   it("falls back to a dash for unparseable input", () => {
     expect(formatRelativeTime("not-a-date", NOW)).toBe("—");
+  });
+});
+
+describe("formatAge", () => {
+  it("says now under a minute", () => {
+    expect(formatAge("2026-08-28T12:00:00Z", NOW)).toBe("now");
+    expect(formatAge("2026-08-28T11:59:01Z", NOW)).toBe("now");
+  });
+
+  it("uses one unit, changing at each edge", () => {
+    expect(formatAge("2026-08-28T11:59:00Z", NOW)).toBe("1m");
+    expect(formatAge("2026-08-28T11:00:01Z", NOW)).toBe("59m");
+    expect(formatAge("2026-08-28T11:00:00Z", NOW)).toBe("1h");
+    expect(formatAge("2026-08-27T12:00:01Z", NOW)).toBe("23h");
+    expect(formatAge("2026-08-27T12:00:00Z", NOW)).toBe("1d");
+  });
+
+  it("counts days up to a year, with no month unit", () => {
+    expect(formatAge("2026-05-01T12:00:00Z", NOW)).toBe("119d");
+    expect(formatAge("2025-08-29T12:00:00Z", NOW)).toBe("364d");
+    expect(formatAge("2025-08-28T12:00:00Z", NOW)).toBe("1y");
+    expect(formatAge("2023-08-01T12:00:00Z", NOW)).toBe("3y");
+  });
+
+  it("treats a time in the future as now and bad input as a dash", () => {
+    expect(formatAge("2026-08-28T12:05:00Z", NOW)).toBe("now");
+    expect(formatAge("not-a-date", NOW)).toBe("—");
   });
 });
 

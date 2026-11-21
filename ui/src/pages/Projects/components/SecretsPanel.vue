@@ -14,13 +14,14 @@ import {
 import ImportSecretsDialog from "./ImportSecretsDialog.vue";
 import ExportSecretsDialog from "./ExportSecretsDialog.vue";
 import SecretHistoryDialog from "./SecretHistoryDialog.vue";
+import SecretFileField from "./SecretFileField.vue";
+import SecretValueCell from "./SecretValueCell.vue";
 import {
   DbAlert,
   DbBadge,
   DbButton,
   DbCheckbox,
   DbConfirmDialog,
-  DbCopyButton,
   DbInput,
   DbMenu,
   DbMenuItem,
@@ -28,7 +29,6 @@ import {
   DbSearchField,
   DbSegment,
   DbSkeleton,
-  DbTextarea,
 } from "~/components/ui";
 import {
   CopyIcon,
@@ -44,7 +44,13 @@ import {
   TrashIcon,
   UploadIcon,
 } from "~/assets/icons";
-import { formatRelativeTime } from "~/utils/format";
+import { formatAge, formatDateTime, formatList } from "~/utils/format";
+import {
+  suggestKey,
+  type SecretFileDraft,
+  type SecretValueKind,
+} from "~/utils/file-secret";
+import { NARROW_SCREEN, useMediaQuery } from "~/composable";
 import { reaches } from "~/services/access.api";
 import type { Level } from "~/services/access.api";
 import { ApiError } from "~/services/http.client";
@@ -56,9 +62,14 @@ import type { SecretMetadata } from "~/services";
  *
  * Metadata only: values are fetched exclusively via the reveal flow with
  * its 30-second auto-hide, or submitted through the create/edit dialog and
- * immediately discarded. Values are never rendered in listings.
+ * immediately discarded. Values are never rendered in listings. A revealed
+ * value shows inside its own Value cell, where its dots were.
  *
- * The "Edit as .env" view is the exception: it is a reauth-gated, in-memory
+ * A secret stored from a file shows a chip with its filename. Each row has
+ * one menu, and its items depend on what the secret holds: a binary file
+ * can be downloaded and copied as base64, never revealed.
+ *
+ * The Editor view is the exception: it is a reauth-gated, in-memory
  * editing buffer (see the controller) wiped on close, environment change,
  * and unmount.
  */
@@ -108,9 +119,11 @@ const {
   actionError,
   revealedKey,
   revealedValue,
+  revealedFile,
   revealCountdown,
   hideRevealed,
   reveal,
+  editorHiddenFiles,
   editorContent,
   editorLoading,
   editorLoadError,
@@ -133,15 +146,20 @@ type FormState =
   | {
       mode: "create";
       key: string;
+      /** Whether the typed value or the file is saved. */
+      kind: SecretValueKind;
       value: string;
       useEmptyValue: boolean;
       valueDraft: string;
+      file: SecretFileDraft | null;
       error: string | null;
     }
   | {
       mode: "edit";
       secret: SecretMetadata;
+      kind: SecretValueKind;
       value: string;
+      file: SecretFileDraft | null;
       error: string | null;
     }
   | null;
@@ -163,11 +181,31 @@ function onRolledBack(): void {
 
 const view = ref<PanelView>("table");
 
+// Below 640px the Value column is hidden, so a file chip or a revealed
+// value sits under its key.
+const narrow = useMediaQuery(NARROW_SCREEN);
+
+/** The row whose full Updated date is showing after a click or tap. */
+const dateTipKey = ref<string | null>(null);
+
+function toggleDateTip(key: string): void {
+  dateTipKey.value = dateTipKey.value === key ? null : key;
+}
+
+/** Whether a row has something to show under its key on a narrow screen. */
+function showsUnderKey(secret: SecretMetadata): boolean {
+  return (
+    secret.file !== undefined ||
+    revealedKey.value === secret.key ||
+    copiedKey.value === secret.key
+  );
+}
+
 const viewOptions = computed(() =>
   canWrite.value
     ? [
         { value: "table", label: "Table" },
-        { value: "editor", label: ".env" },
+        { value: "editor", label: "Editor" },
       ]
     : [{ value: "table", label: "Table" }],
 );
@@ -267,16 +305,89 @@ function openCreate(): void {
   form.value = {
     mode: "create",
     key: "",
+    kind: "text",
     value: "",
     useEmptyValue: false,
     valueDraft: "",
+    file: null,
     error: null,
   };
 }
 
 function openEdit(secret: SecretMetadata): void {
   hideRevealed();
-  form.value = { mode: "edit", secret, value: "", error: null };
+  form.value = {
+    mode: "edit",
+    secret,
+    // A file secret most likely gets a new file.
+    kind: secret.file ? "file" : "text",
+    value: "",
+    file: null,
+    error: null,
+  };
+}
+
+/** How many file secret names the Editor view spells out before counting. */
+const NAMED_HIDDEN_FILES = 3;
+
+/** Which file secrets the Editor view leaves out, or null when there are none. */
+const hiddenFilesNote = computed(() => {
+  const keys = editorHiddenFiles.value;
+  if (keys.length === 0) return null;
+  if (keys.length === 1)
+    return `${keys[0]} is left out and stays as it is when you save.`;
+  const named =
+    keys.length > NAMED_HIDDEN_FILES
+      ? [
+          ...keys.slice(0, NAMED_HIDDEN_FILES),
+          `${keys.length - NAMED_HIDDEN_FILES} more`,
+        ]
+      : keys;
+  return `${formatList(named)} are left out and stay as they are when you save.`;
+});
+
+/** The secret a new one would overwrite, when its key is already taken. */
+const existingSecret = computed(() => {
+  const current = form.value;
+  if (!current || current.mode !== "create") return null;
+  const key = current.key.trim();
+  return secrets.value?.find((secret) => secret.key === key) ?? null;
+});
+
+/** Typing a value over a file secret turns it back into a plain value. */
+const typedOverFile = computed(() => {
+  const current = form.value;
+  return (
+    current !== null &&
+    current.mode === "edit" &&
+    current.secret.file !== undefined &&
+    current.kind === "text" &&
+    current.value !== ""
+  );
+});
+
+function onFormValue(value: string): void {
+  if (!form.value) return;
+  form.value.value = value;
+  form.value.error = null;
+}
+
+function onFormKind(kind: SecretValueKind): void {
+  const current = form.value;
+  if (!current) return;
+  // A file is a value, so "Use empty value" goes back to what was typed.
+  if (kind === "file") setUseEmptyValue(false);
+  current.kind = kind;
+  current.error = null;
+}
+
+function onFormFile(file: SecretFileDraft | null): void {
+  const current = form.value;
+  if (!current) return;
+  current.file = file;
+  current.error = null;
+  if (!file || current.mode !== "create") return;
+  if (current.key.trim() === "") current.key = suggestKey(file.name);
 }
 
 function closeForm(): void {
@@ -286,6 +397,7 @@ function closeForm(): void {
 function setUseEmptyValue(enabled: boolean): void {
   const current = form.value;
   if (!current || current.mode !== "create") return;
+  if (enabled === current.useEmptyValue) return;
   if (enabled) {
     current.valueDraft = current.value;
     current.value = "";
@@ -307,8 +419,13 @@ async function submitForm(): Promise<void> {
       "Use 1 to 128 characters. Use letters, numbers, and '_', and start with a letter or '_'.";
     return;
   }
+  if (form.value.kind === "file" && form.value.file === null) {
+    form.value.error = "Choose a file to upload.";
+    return;
+  }
   if (
     form.value.mode === "create" &&
+    form.value.kind === "text" &&
     !form.value.useEmptyValue &&
     form.value.value.length === 0
   ) {
@@ -321,14 +438,25 @@ async function submitForm(): Promise<void> {
       form.value.mode === "create"
         ? form.value.key.trim()
         : form.value.secret.key;
-    await controller.setSecret(key, form.value.value);
+    const file = form.value.kind === "file" ? form.value.file : null;
+    if (file)
+      await controller.setSecret(key, file.value, {
+        name: file.name,
+        encoding: file.encoding,
+      });
+    else await controller.setSecret(key, form.value.value);
     form.value = null;
   } catch (cause) {
     if (form.value) {
       form.value.error =
         cause instanceof ApiError && cause.hasCode("REQUEST_INVALID")
           ? "Keys may use letters, numbers, and '_', and cannot start with a number."
-          : "The secret could not be saved.";
+          : cause instanceof ApiError && cause.hasCode("SECRET_FILE_INVALID")
+            ? "The server couldn't store that file. Choose it again and retry."
+            : cause instanceof ApiError &&
+                cause.hasCode("SECRET_VALUE_TOO_LARGE")
+              ? "That is too large. A secret can hold up to 64 KB."
+              : "The secret could not be saved.";
     }
   } finally {
     saving.value = false;
@@ -418,6 +546,13 @@ async function confirmDelete(): Promise<void> {
       </DbAlert>
 
       <template v-else-if="showChecklist">
+        <!-- A dropped file that isn't a .env file says so here. -->
+        <DbAlert
+          v-if="dropImport.fileError.value"
+          class="max-w-[720px]"
+          data-testid="drop-file-error">
+          {{ dropImport.fileError.value }}
+        </DbAlert>
         <DbSkeleton
           v-if="emptyView === 'loading'"
           class="h-48 w-full max-w-[720px] rounded-card"
@@ -490,7 +625,7 @@ async function confirmDelete(): Promise<void> {
                 Value
               </th>
               <th
-                class="hidden h-11 px-4 font-medium text-ink-muted md:table-cell">
+                class="hidden h-11 px-2 text-right font-medium text-ink-muted md:table-cell">
                 Updated
               </th>
               <th class="h-11 w-12 px-2">
@@ -507,62 +642,112 @@ async function confirmDelete(): Promise<void> {
                 No keys match “{{ filter.trim() }}”.
               </td>
             </tr>
-            <template v-for="secret in visibleSecrets" :key="secret.key">
-              <tr
-                class="group border-b border-line-soft transition-colors last:border-b-0 hover:bg-raised"
-                data-testid="secret-row">
-                <td class="h-12 w-full max-w-0 px-4 sm:w-[34%]">
-                  <p
-                    class="truncate font-mono text-sm leading-[22px] text-ink-strong"
-                    :title="secret.key">
+            <tr
+              v-for="secret in visibleSecrets"
+              :key="secret.key"
+              class="group border-b border-line-soft transition-colors last:border-b-0 hover:bg-raised"
+              :class="revealedKey === secret.key ? 'bg-raised' : ''"
+              data-testid="secret-row"
+              :data-key="secret.key">
+              <td
+                class="h-[52px] w-full max-w-0 px-4 py-2.5 align-top sm:w-[30%]">
+                <p
+                  class="flex min-h-8 items-center font-mono text-sm leading-[22px] text-ink-strong">
+                  <span class="truncate" :title="secret.key">
                     {{ secret.key }}
-                  </p>
-                  <p class="text-[13px] text-ink-muted md:hidden">
-                    {{ formatRelativeTime(secret.updatedAt) }} · v{{
-                      secret.version
-                    }}
-                  </p>
-                </td>
-                <td class="hidden h-12 px-4 sm:table-cell">
-                  <span
-                    v-if="copiedKey === secret.key"
-                    class="font-mono text-[13px] text-ok"
-                    role="status">
-                    Copied
                   </span>
-                  <button
-                    v-else-if="canRead"
-                    type="button"
-                    class="cursor-pointer rounded-control px-1 font-mono text-[13px] leading-[22px] tracking-widest text-ink-muted transition-colors hover:text-ink-strong"
-                    :aria-label="
-                      revealedKey === secret.key
-                        ? `Hide ${secret.key}`
-                        : `Reveal ${secret.key}`
+                </p>
+                <p class="text-[13px] text-ink-muted md:hidden">
+                  v{{ secret.version }} · {{ formatAge(secret.updatedAt) }}
+                </p>
+                <div v-if="narrow && showsUnderKey(secret)" class="mt-1.5">
+                  <SecretValueCell
+                    :secret="secret"
+                    :can-read="canRead"
+                    :copied="copiedKey === secret.key"
+                    :revealed-value="
+                      revealedKey === secret.key ? revealedValue : null
                     "
-                    :title="revealedKey === secret.key ? 'Hide' : 'Reveal'"
-                    @click="
-                      revealedKey === secret.key
-                        ? hideRevealed()
-                        : reveal(secret.key)
-                    ">
-                    ••••••••••••••••
+                    :revealed-file="revealedFile"
+                    :countdown="revealCountdown"
+                    @reveal="reveal(secret.key)"
+                    @hide="hideRevealed()"
+                    @download="controller.downloadRevealed()" />
+                </div>
+              </td>
+              <td
+                class="hidden max-w-0 px-4 py-2.5 align-top sm:table-cell sm:w-[70%]">
+                <div
+                  v-if="!narrow"
+                  class="flex min-h-8 min-w-0 flex-col justify-center">
+                  <SecretValueCell
+                    :secret="secret"
+                    :can-read="canRead"
+                    :copied="copiedKey === secret.key"
+                    :revealed-value="
+                      revealedKey === secret.key ? revealedValue : null
+                    "
+                    :revealed-file="revealedFile"
+                    :countdown="revealCountdown"
+                    @reveal="reveal(secret.key)"
+                    @hide="hideRevealed()"
+                    @download="controller.downloadRevealed()" />
+                </div>
+              </td>
+              <td
+                class="hidden whitespace-nowrap py-2.5 pl-2 pr-1 align-top md:table-cell md:w-px">
+                <div
+                  class="relative flex min-h-8 items-center justify-end gap-2">
+                  <!-- The border keeps the badge visible on a hovered row,
+                       where the fill and the row share a colour. -->
+                  <DbBadge
+                    class="shadow-[inset_0_0_0_1px_var(--color-line-strong)]">
+                    v{{ secret.version }}
+                  </DbBadge>
+                  <button
+                    type="button"
+                    class="min-w-7 cursor-pointer rounded-control text-right text-[13px] text-ink-muted transition-colors hover:text-ink-strong"
+                    :class="dateTipKey === secret.key ? 'text-ink-strong' : ''"
+                    :aria-label="`Updated ${formatDateTime(secret.updatedAt)}`"
+                    :aria-expanded="dateTipKey === secret.key"
+                    @click="toggleDateTip(secret.key)"
+                    @blur="dateTipKey = null">
+                    <time
+                      :datetime="secret.updatedAt"
+                      :title="formatDateTime(secret.updatedAt)"
+                      data-testid="secret-updated">
+                      {{ formatAge(secret.updatedAt) }}
+                    </time>
                   </button>
+                  <!-- Touch screens never show a title, so a click or tap
+                       opens the same date here. -->
                   <span
-                    v-else
-                    class="text-[13px] text-ink-faint"
-                    title="Your access shows names only">
-                    Hidden
+                    v-if="dateTipKey === secret.key"
+                    role="tooltip"
+                    class="absolute right-full top-1/2 z-10 mr-2 -translate-y-1/2 whitespace-nowrap rounded-control border border-line bg-raised px-2.5 py-1.5 text-[13px] text-ink-strong shadow-xl"
+                    data-testid="secret-updated-tooltip">
+                    {{ formatDateTime(secret.updatedAt) }}
                   </span>
-                </td>
-                <td
-                  class="hidden h-12 whitespace-nowrap px-4 text-[13px] text-ink-muted md:table-cell">
-                  {{ formatRelativeTime(secret.updatedAt) }} · v{{
-                    secret.version
-                  }}
-                </td>
-                <td class="h-12 px-2 text-right">
-                  <DbMenu :label="`Actions for ${secret.key}`">
-                    <template v-if="canRead">
+                </div>
+              </td>
+              <td class="w-12 px-2 py-2.5 text-right align-top">
+                <DbMenu :label="`Actions for ${secret.key}`">
+                  <template v-if="canRead">
+                    <!-- Nothing readable in a binary file: download it, or
+                         copy the base64 text it is stored as. -->
+                    <template v-if="secret.file?.encoding === 'base64'">
+                      <DbMenuItem @select="controller.downloadFile(secret.key)">
+                        <template #icon
+                          ><DownloadIcon class="h-4 w-4"
+                        /></template>
+                        Download file
+                      </DbMenuItem>
+                      <DbMenuItem @select="controller.copyValue(secret.key)">
+                        <template #icon><CopyIcon class="h-4 w-4" /></template>
+                        Copy as base64
+                      </DbMenuItem>
+                    </template>
+                    <template v-else>
                       <DbMenuItem
                         v-if="revealedKey !== secret.key"
                         @select="reveal(secret.key)">
@@ -579,48 +764,34 @@ async function confirmDelete(): Promise<void> {
                         <template #icon><CopyIcon class="h-4 w-4" /></template>
                         Copy value
                       </DbMenuItem>
-                    </template>
-                    <DbMenuItem @select="openHistory(secret.key)">
-                      <template #icon><HistoryIcon class="h-4 w-4" /></template>
-                      History
-                    </DbMenuItem>
-                    <template v-if="canWrite">
-                      <DbMenuItem @select="openEdit(secret)">
+                      <DbMenuItem
+                        v-if="secret.file"
+                        @select="controller.downloadFile(secret.key)">
                         <template #icon
-                          ><PencilIcon class="h-4 w-4"
+                          ><DownloadIcon class="h-4 w-4"
                         /></template>
-                        Edit value
-                      </DbMenuItem>
-                      <div class="my-0.5 h-px bg-line-soft" role="separator" />
-                      <DbMenuItem tone="danger" @select="deleteTarget = secret">
-                        <template #icon><TrashIcon class="h-4 w-4" /></template>
-                        Delete
+                        Download file
                       </DbMenuItem>
                     </template>
-                  </DbMenu>
-                </td>
-              </tr>
-              <!-- Revealed plaintext row: component memory only, auto-hides -->
-              <tr
-                v-if="revealedKey === secret.key"
-                class="border-b border-line-soft bg-accent-soft/40 last:border-b-0">
-                <td colspan="4" class="px-4 py-3">
-                  <div class="flex flex-wrap items-center gap-3">
-                    <code
-                      class="min-w-0 flex-1 break-all rounded border border-accent/30 bg-canvas px-3 py-2 font-mono text-xs text-accent-strong">
-                      {{ revealedValue }}
-                    </code>
-                    <DbCopyButton
-                      v-if="revealedValue"
-                      :value="revealedValue"
-                      label="Copy" />
-                    <DbBadge tone="warn">
-                      hides in {{ revealCountdown }}
-                    </DbBadge>
-                  </div>
-                </td>
-              </tr>
-            </template>
+                  </template>
+                  <DbMenuItem @select="openHistory(secret.key)">
+                    <template #icon><HistoryIcon class="h-4 w-4" /></template>
+                    History
+                  </DbMenuItem>
+                  <template v-if="canWrite">
+                    <DbMenuItem @select="openEdit(secret)">
+                      <template #icon><PencilIcon class="h-4 w-4" /></template>
+                      Edit value
+                    </DbMenuItem>
+                    <div class="my-0.5 h-px bg-line-soft" role="separator" />
+                    <DbMenuItem tone="danger" @select="deleteTarget = secret">
+                      <template #icon><TrashIcon class="h-4 w-4" /></template>
+                      Delete
+                    </DbMenuItem>
+                  </template>
+                </DbMenu>
+              </td>
+            </tr>
           </tbody>
         </table>
       </div>
@@ -681,6 +852,23 @@ async function confirmDelete(): Promise<void> {
       </div>
 
       <template v-else-if="editorContent !== null">
+        <DbAlert
+          v-if="hiddenFilesNote"
+          tone="info"
+          title="File secrets can't be edited here"
+          data-testid="env-editor-hidden-files">
+          {{ hiddenFilesNote }}
+          <button
+            type="button"
+            class="cursor-pointer text-accent-strong underline-offset-2 hover:underline"
+            @click="switchView('table')">
+            {{
+              editorHiddenFiles.length === 1
+                ? "Change it in Table."
+                : "Change them in Table."
+            }}
+          </button>
+        </DbAlert>
         <EnvFileEditor
           v-model="editorContent"
           :issues="editorIssues"
@@ -741,6 +929,7 @@ async function confirmDelete(): Promise<void> {
     <DbModal
       :open="form !== null"
       :title="form?.mode === 'edit' ? 'Update secret' : 'Add secret'"
+      size="lg"
       @close="closeForm">
       <form
         v-if="form"
@@ -787,22 +976,37 @@ async function confirmDelete(): Promise<void> {
             </button>
           </p>
         </div>
-        <DbTextarea
-          v-model="form.value"
-          label="Value"
-          name="value"
-          :rows="5"
+        <p
+          v-if="existingSecret"
+          class="-mt-2 text-xs text-warn"
+          data-testid="secret-key-exists">
+          {{ existingSecret.key }} already exists. Saving adds v{{
+            existingSecret.version + 1
+          }}.
+        </p>
+        <SecretFileField
+          :kind="form.kind"
+          :model-value="form.value"
+          :file="form.file"
           :disabled="form.mode === 'create' && form.useEmptyValue"
           :required="form.mode === 'create' && !form.useEmptyValue"
-          placeholder="paste the secret value"
           :hint="
             form.mode === 'create' && form.useEmptyValue
               ? 'This secret will be saved with an empty value.'
               : 'Sent over HTTPS and stored encrypted, it is never shown in listings.'
           "
-          @input="form.error = null" />
+          @update:kind="onFormKind"
+          @update:model-value="onFormValue"
+          @update:file="onFormFile" />
+        <p
+          v-if="typedOverFile && form.mode === 'edit'"
+          class="-mt-2 text-xs text-warn"
+          data-testid="secret-file-tag-warning">
+          Saving a typed value removes the file tag from
+          {{ form.secret.key }}.
+        </p>
         <DbCheckbox
-          v-if="form.mode === 'create'"
+          v-if="form.mode === 'create' && form.kind === 'text'"
           :model-value="form.useEmptyValue"
           label="Use empty value"
           :disabled="saving"
@@ -837,7 +1041,7 @@ async function confirmDelete(): Promise<void> {
     <DbConfirmDialog
       :open="discardTarget !== null"
       title="Discard unsaved changes?"
-      description="Your edits in the .env editor are not saved yet. Switching views discards them."
+      description="Your edits in the editor are not saved yet. Switching views discards them."
       confirm-label="Discard changes"
       tone="danger"
       @confirm="confirmDiscardSwitch"
