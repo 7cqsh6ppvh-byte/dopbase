@@ -253,7 +253,12 @@ test(
       expect(table).toMatch(
         /^NAME\s+ID\s+STATUS\s+LEVEL\s+SCOPE\s+EXPIRES\s+LAST USED/,
       );
-      expect(table).toMatch(/laptop\s+ptk_\w+\s+revoked/);
+      expect(table).toMatch(
+        new RegExp(
+          `laptop\\s+ptk_\\w+\\s+revoked\\s+metadata\\s+${project.name}\\s`,
+        ),
+      );
+      expect(table).toMatch(/reader\s+ptk_\w+\s+active\s+read\s+all projects/);
     });
     await step("The revoked token no longer works", async () => {
       const refused = await app

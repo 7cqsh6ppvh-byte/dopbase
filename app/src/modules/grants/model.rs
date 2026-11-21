@@ -133,7 +133,7 @@ pub struct GroupRef {
 }
 
 /// What a personal token adds on top of its account's access.
-#[derive(Serialize, ToSchema)]
+#[derive(Deserialize, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TokenLimit {
   pub name: String,
