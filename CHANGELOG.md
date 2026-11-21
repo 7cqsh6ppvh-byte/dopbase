@@ -44,6 +44,22 @@ All notable changes to Dopbase are documented in this file.
   closed. Before, the quote was saved as part of the value.
 - Dropping a file that isn't a `.env` file on an empty environment says so.
   Before, nothing was shown.
+- Creating a backup of a database over 250 MB fails with
+  `BACKUP_DATABASE_TOO_LARGE`. Before, the backup was written and could never
+  be restored.
+- A factory reset that couldn't write to the data directory left every route
+  answering `503` until a restart. It now fails once and the server keeps
+  working.
+- The access report and passcode sign-in could time out on a busy server.
+  Each held a database connection while it waited for a second one.
+- Restoring a damaged 0.1.x backup says the upgrade failed. Before, the
+  request crashed.
+- `dopbase` says when the server is down or failing. Before, it said the
+  credential was invalid or expired, or asked for a password.
+- `dopbase export --stdout` piped into a command that stops reading early,
+  such as `head`, crashed with exit code 101.
+- `dopbase access` showed an audit token as reaching all projects. It reads
+  only the audit log.
 
 ### Security
 
@@ -55,6 +71,13 @@ All notable changes to Dopbase are documented in this file.
   confirm its password, like reveal and export. `dopbase run` is unchanged.
 - Updated `utoipa-swagger-ui` to 10 and `utoipa` to 6, which drops a
   build-only `zip` 3.0.0 with three known CVEs.
+- A backup upload checks the caller's role before it reads the file. Before,
+  any signed-in account could make the server hold up to 250 MB per request.
+- Backup routes other than upload take at most 3 MB, like the rest of the
+  API.
+- The CLI encodes the names and ids it puts in a request path, and refuses a
+  path the server would read differently. A name such as `app#old` could
+  reach another project.
 
 ## 0.2.0 - 2026-11-15
 
