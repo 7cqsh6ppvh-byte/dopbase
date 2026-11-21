@@ -44,6 +44,11 @@ identifies the actor and environment and includes only the import mode and
 submitted entry count in its metadata. It contains no submitted values or
 comparison results. Applying an import records `secret.imported`.
 
+Storing a file records `secret.created` or `secret.updated` with the
+filename in `file`, next to the key and the new version. A plain value has no
+`file`. Downloading a file is a reveal, so it records `secret.revealed`. No
+event holds file content.
+
 Copying a value from another environment records `secret.copied` on the
 target environment, with the key, the new `version`, `fromEnvironmentId` and
 `fromVersion`. It stores no value. Comparing environments is not audited, the

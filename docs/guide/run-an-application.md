@@ -213,6 +213,68 @@ To check which keys arrived without printing their values, list names only:
 dopbase run payment-service/development --only API_KEY -- sh -c 'env | cut -d= -f1'
 ```
 
+### Give a command a file
+
+Some tools only take a path: `ssh -i`, a Java keystore, a Google service
+account file. `--mount` writes a secret to a file for as long as the command
+runs:
+
+```bash
+dopbase run ops/production --mount SSH_PRIVATE -- ssh -i {SSH_PRIVATE} root@203.0.113.10
+```
+
+For each mounted secret, Dopbase:
+
+1. writes the secret to a temporary file only you can read;
+2. replaces `{SSH_PRIVATE}` in the command with the file's path;
+3. sets the `SSH_PRIVATE` variable to the same path, where it would
+   otherwise hold the content;
+4. deletes the file when the command ends, fails, or is stopped.
+
+Because the variable holds the path, a tool that reads a path from a variable
+needs no placeholder:
+
+```bash
+dopbase run payment-service/production --mount GOOGLE_APPLICATION_CREDENTIALS -- node server.js
+```
+
+Mount several secrets by repeating the flag or separating keys with commas.
+Secrets you do not mount are still passed as variables:
+
+```bash
+dopbase run payment-service/production --mount TLS_CERT,TLS_KEY -- \
+  curl --cert {TLS_CERT} --key {TLS_KEY} https://api.internal
+```
+
+What ends up in the file depends on how the secret was stored:
+
+| Secret                                                        | File contents                                                    |
+| ------------------------------------------------------------- | ---------------------------------------------------------------- |
+| A binary [file secret](./projects-environments-secrets#files) | The original bytes, decoded, under the name it was uploaded with |
+| A text file secret                                            | The text exactly as uploaded, under its uploaded name            |
+| A plain value                                                 | The value as stored, in a file named after the key               |
+
+A pasted private key often loses its final line break, and `ssh` refuses a key
+file without one. When a plain value starts with `-----BEGIN` and has no final
+line break, the mounted file gets one. The stored secret is not changed.
+Base64 that was pasted by hand is not decoded, because Dopbase cannot tell it
+from any other text. Upload the file instead.
+
+`--mount` stops before the command starts when a key is not stored, is left
+out by `--only`, or is also named in `--preserve-env`. A [name that loads
+code](#names-that-load-code) must be named in `--only` as well.
+
+The files live in a folder only you can open. On Linux that is under
+`$XDG_RUNTIME_DIR` when it is set, which is memory only. Otherwise, and on
+macOS, it is your temporary directory, so the file is on disk while the
+command runs.
+
+A plain `dopbase run` replaces itself with your command. A mounted run can't,
+because something has to delete the files afterwards, so Dopbase stays running
+as the parent, passes the terminal through, forwards a stop signal to the
+command, and exits with the command's exit code. If Dopbase itself is killed
+before it can clean up, the next `dopbase run` removes what was left.
+
 ### How `--only` and `--preserve-env` differ
 
 `--only` decides which stored secrets enter the application. `--preserve-env`
