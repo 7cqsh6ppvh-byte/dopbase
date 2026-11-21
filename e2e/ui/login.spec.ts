@@ -70,7 +70,7 @@ test(
     ),
   },
   async ({ page }) => {
-    // The limit is counted per email. An email nobody has keeps root clear
+    // The limit is counted per email and address. An email nobody has keeps root clear
     // of it, and the server answers it the same way as a real account.
     const email = `${app.uniq("nobody")}@dopbase.com`;
     await step("Open the login page", async () => {
