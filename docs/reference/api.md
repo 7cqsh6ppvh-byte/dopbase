@@ -315,7 +315,10 @@ is refused with `422` `TOKEN_REPLACE_INVALID`.
   `AUTHENTICATION_INVALID`, worded the same either way. When 1 to 3 tries are
   left before a pause, the message says so, for example
   `Email or password is wrong. 2 more tries, then a 5-minute pause.` During
-  the pause it answers `429` `RATE_LIMITED` with how many minutes to wait.
+  the pause it answers `429` `RATE_LIMITED` with how many minutes to wait, and
+  a `Retry-After` header with the same wait in seconds. Tries are counted per
+  email and client address, so the pause holds for the address that made
+  them. See [Failed attempt limits](security.md#failed-attempt-limits).
 - A personal token acts for its account within its own scope and level. It
   never holds the account's capabilities, so it can't manage people, grants,
   projects, or tokens.
@@ -328,6 +331,10 @@ is refused with `422` `TOKEN_REPLACE_INVALID`.
   `entries`, `revision`, and `envLayout` response fields and records the runner
   token ID in the audit log. Browser exports still require recent password
   authentication and a valid CSRF header.
+- `GET /api/v1/environments/{id}/secrets/runtime` asks a browser session for
+  the same recent password confirmation as reveal and export, and answers
+  `403` `RECENT_AUTHENTICATION_REQUIRED` without it. CLI sessions, personal
+  tokens and runner tokens are not asked, so `dopbase run` works as before.
 
 Runner exports require server support for runner access to the export endpoint.
 Update the server before or alongside the CLI; older servers reject the request.
