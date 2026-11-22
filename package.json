@@ -21,6 +21,7 @@
     "build:docs": "bun run --cwd docs build",
     "build:docs:all": "bun run --cwd docs build:all",
     "deploy:docs": "bun run --cwd docs deploy",
+    "docker:publish": "bun ./scripts/docker-publish.ts",
     "test": "bun ./scripts/test-all.ts",
     "test:unit": "bun run test:ui && bun run test:app && bun run test:docs",
     "test:ui": "bun run --cwd ui test",
