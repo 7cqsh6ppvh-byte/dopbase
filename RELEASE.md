@@ -208,16 +208,48 @@ Watch the `Release` GitHub Actions workflow triggered by the tag. It must:
 - build macOS and Linux archives for AMD64 and ARM64;
 - pass the e2e suites on the linux amd64 release binary;
 - generate `checksums.txt`;
-- generate notes from `CHANGELOG.md` and `.github/RELEASE_TEMPLATE.md`; and
-- publish the GitHub release and all five assets.
+- generate notes from `CHANGELOG.md` and `.github/RELEASE_TEMPLATE.md`;
+- publish the GitHub release and all five assets; and
+- push `dopbase/dopbase:<version>` and `latest` to Docker Hub for
+  linux/amd64 and linux/arm64.
 
-The release is complete only when the workflow succeeds and the GitHub release
+The release is complete only when the workflow succeeds, the GitHub release
 named `Dopbase <version>` is visible with its notes, four tar.gz archives, and
-`checksums.txt`. Report the release URL and workflow result to the owner.
+`checksums.txt`, and Docker Hub lists the new tag. Report the release URL and
+workflow result to the owner.
 
 If the workflow fails, diagnose the failure and prepare a normal reviewed fix.
 Never move, delete, or replace a published tag unless the owner explicitly
 authorizes recovery after reviewing the impact.
+
+## 9. The Docker image
+
+The `Publish Docker image` job in the `Release` workflow runs
+`bun run docker:publish` once the GitHub release is out. It signs in to Docker
+Hub with the `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` repository secrets; the
+token needs read and write access to `dopbase/dopbase`.
+
+The script builds `docker/Dockerfile`, which installs the GitHub release. It
+stops when the release has no `checksums.txt` yet, when Docker Hub already has
+the tag, or when Docker Hub has a newer version tag, so a release older than
+the newest image fails this job and leaves `latest` alone. It pushes
+`<version>` and `latest` for linux/amd64 and linux/arm64.
+
+If the job fails after the GitHub release is out, run the same script from the
+merged `main` after `docker login`:
+
+```bash
+bun run docker:publish -- --dry-run
+bun run docker:publish
+```
+
+If the release binaries can't be downloaded, `--from-source` compiles the
+checkout instead (the `source` stage of the same Dockerfile). It skips the GitHub
+check and keeps the Docker Hub checks. Use it only with the owner's go-ahead,
+since the image then doesn't match the release archives.
+
+A push doesn't change the Docker Hub description. When `docker/DOCKERHUB.md`
+changed, paste it on the repository page.
 
 ## release instruction
 
