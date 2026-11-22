@@ -191,6 +191,8 @@ their account, AI agents are accounts with an owner, and protected environments
 stay closed to project-wide grants below project manager. Single sign-on and
 people management are optional features, off by default. The audit log is a
 hash chain that `dopbase audit verify` checks, and backups are encrypted.
+0.2.1 adds file secrets, such as a `.pem` key, which `dopbase run --mount`
+hands to a command as a temporary file.
 
 See [users and AI agents](./docs/ui/users.md) and [role permissions](./docs/reference/identity.md) for how access works.
 To move a 0.1.x instance to 0.2.0, follow
@@ -272,7 +274,7 @@ internally; Dopbase has not had an independent security audit yet.
 
 | Path         | Purpose                                             | Current state                 |
 | ------------ | --------------------------------------------------- | ----------------------------- |
-| `app/`       | Rust service and command-line application           | v0.2.0 backend implementation |
+| `app/`       | Rust service and command-line application           | v0.2.1 backend implementation |
 | `app/tests/` | Rust integration tests                              | Backend and CLI test suite    |
 | `ui/`        | Vue administration interface and its unit tests     | Embedded Admin UI             |
 | `docs/`      | VitePress product documentation                     | Active public specification   |

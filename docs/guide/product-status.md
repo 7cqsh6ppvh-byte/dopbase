@@ -22,6 +22,8 @@ documentation, and SQLite storage in one executable.
 - Process injection through `dopbase run`, with `--only` and `--preserve-env`
   to choose which secrets reach the process
 - Secret version history and rollback in the CLI and the Admin UI
+- File secrets, such as `.pem` or `.jks` keys, that `dopbase run --mount`
+  hands to a command as temporary files
 - Human authentication and environment-scoped runner tokens
 - Single sign-on for the Admin UI through one OpenID Connect provider, and
   browser approval for `dopbase login`
@@ -46,7 +48,8 @@ The server migrates an existing database when it starts. From 0.1.10,
 migrations use timestamp versions, and a database that 0.1.10 has opened
 cannot go back to 0.1.9. 0.2.0 doesn't migrate a 0.1.x database at all: move
 it with a backup and restore, as described in
-[Upgrade to 0.2.0](/self-hosting/upgrade-to-0-2). Back up the database and
+[Upgrade to 0.2.0](/self-hosting/upgrade-to-0-2). A database that 0.2.1 has
+opened cannot go back to 0.2.0. Back up the database and
 master key before you upgrade. Databases and `.dop` backups from releases before 0.1.0 are not
 supported. Keep the matching master key with every backup, and test restores
 before relying on them for recovery.
