@@ -225,7 +225,7 @@ authorizes recovery after reviewing the impact.
 ## 9. The Docker image
 
 The `Publish Docker image` job in the `Release` workflow runs
-`bun run docker:publish` once the GitHub release is out. It signs in to Docker
+`bun run publish:docker` once the GitHub release is out. It signs in to Docker
 Hub with the `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` repository secrets; the
 token needs read and write access to `dopbase/dopbase`.
 
@@ -239,8 +239,8 @@ If the job fails after the GitHub release is out, run the same script from the
 merged `main` after `docker login`:
 
 ```bash
-bun run docker:publish -- --dry-run
-bun run docker:publish
+bun run publish:docker -- --dry-run
+bun run publish:docker
 ```
 
 If the release binaries can't be downloaded, `--from-source` compiles the

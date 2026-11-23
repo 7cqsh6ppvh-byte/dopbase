@@ -1,8 +1,8 @@
 // Builds docker/Dockerfile for linux/amd64 and linux/arm64 and pushes it to
 // Docker Hub as <version> and latest. Run `docker login` first.
 //
-//   bun run docker:publish [-- --dry-run] [-- --version <X.Y.Z>]
-//   bun run docker:publish -- --from-source [--dry-run]
+//   bun run publish:docker [-- --dry-run] [-- --version <X.Y.Z>]
+//   bun run publish:docker -- --from-source [--dry-run]
 //
 // The version defaults to the one in package.json. The image takes the
 // binary from the GitHub release, so publish that release first. The script

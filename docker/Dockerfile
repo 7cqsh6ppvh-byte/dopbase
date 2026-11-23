@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# The dopbase image. `bun run docker:publish` builds it for linux/amd64 and
+# The dopbase image. `bun run publish:docker` builds it for linux/amd64 and
 # linux/arm64 with the repository root as the context. DOPBASE_SOURCE picks
 # where the binary comes from:
 #

@@ -389,8 +389,8 @@ script reads `BUNNY_STORAGE_URL` (such as
 `https://sg.storage.bunnycdn.com/dopbase-docs-storage`), `BUNNY_STORAGE_KEY`,
 `BUNNY_PULL_ZONE_ID`, `BUNNY_API_KEY` and `DOCS_SITE_URL` from that environment
 through `@dopbase/sdk`. A value set in your shell wins over the one in
-Dopbase. With the same two values in your shell, `bun run deploy:docs`
-uploads from your machine, and `bun run deploy:docs --dry-run` only lists the
+Dopbase. With the same two values in your shell, `bun run publish:docs`
+uploads from your machine, and `bun run publish:docs --dry-run` only lists the
 files.
 
 When a new minor version ships and the previous one still needs docs, do this

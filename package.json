@@ -20,8 +20,6 @@
     "build:app": "cargo build --manifest-path app/Cargo.toml --release",
     "build:docs": "bun run --cwd docs build",
     "build:docs:all": "bun run --cwd docs build:all",
-    "deploy:docs": "dopbase run bunny/dopbase-docs -- bun run --cwd docs deploy",
-    "docker:publish": "bun ./scripts/docker-publish.ts",
     "test": "bun ./scripts/test-all.ts",
     "test:unit": "bun run test:ui && bun run test:app && bun run test:docs",
     "test:ui": "bun run --cwd ui test",
@@ -62,7 +60,9 @@
     "format:app:check": "cargo fmt --manifest-path app/Cargo.toml -- --check",
     "format:fix": "prettier --write .",
     "preview:ui": "bun run --cwd ui preview",
-    "preview:docs": "bun run --cwd docs preview"
+    "preview:docs": "bun run --cwd docs preview",
+    "publish:docs": "bun run --cwd docs deploy",
+    "publish:docker": "bun ./scripts/docker-publish.ts"
   },
   "devDependencies": {
     "@types/bun": "1.4.3",

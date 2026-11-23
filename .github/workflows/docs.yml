@@ -47,11 +47,11 @@ jobs:
 
       - name: List files
         if: inputs.dry_run
-        run: bun run deploy:docs --dry-run
+        run: bun run publish:docs --dry-run
 
       - name: Deploy
         if: ${{ !inputs.dry_run }}
-        run: bun run deploy:docs
+        run: bun run publish:docs
         env:
           DOPBASE_HOST: ${{ vars.DOPBASE_HOST }}
           DOPBASE_TOKEN: ${{ secrets.DOPBASE_TOKEN }}

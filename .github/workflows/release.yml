@@ -321,7 +321,7 @@ jobs:
         run: bash scripts/release/publish.sh "$RELEASE_VERSION" release
 
   # The image installs the binary from the GitHub release, so it waits for
-  # that release. docker:publish refuses a tag Docker Hub already has or a
+  # that release. publish:docker refuses a tag Docker Hub already has or a
   # version older than its newest tag, and pushes <version> and latest.
   docker:
     name: Publish Docker image
@@ -360,4 +360,4 @@ jobs:
         env:
           DOPBASE_DOCKER_BUILDER: ${{ steps.buildx.outputs.name }}
           RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
-        run: bun run docker:publish -- --version "$RELEASE_VERSION"
+        run: bun run publish:docker -- --version "$RELEASE_VERSION"
