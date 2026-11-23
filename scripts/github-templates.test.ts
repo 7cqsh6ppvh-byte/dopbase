@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import test from "node:test";
+import { test } from "bun:test";
 
 import {
   extractChangelog,
@@ -8,7 +8,7 @@ import {
   parseChangelogRelease,
   renderReleaseNotes,
   validatePullRequestBody,
-} from "./github-templates.mjs";
+} from "./github-templates.ts";
 
 const pullRequestTemplate = readFileSync(
   new URL("../.github/pull_request_template.md", import.meta.url),
@@ -37,7 +37,7 @@ function completedPullRequest(
     )
     .replace(
       "<!-- List the commands or checks you ran. If a check was not run, say why. -->",
-      "- `node --test scripts/github-templates.test.mjs`",
+      "- `bun test scripts/github-templates.test.ts`",
     )
     .replaceAll("- [ ]", "- [x]");
 }

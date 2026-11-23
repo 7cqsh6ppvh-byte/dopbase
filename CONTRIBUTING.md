@@ -325,7 +325,11 @@ bun run build:docs
 
 Repository utilities:
 
+The scripts in `scripts/` and `docs/scripts/` are TypeScript and run with Bun.
+`bun run typecheck:scripts` checks them against `tsconfig.scripts.json`.
+
 ```bash
+bun run typecheck:scripts
 bun run test:github
 actionlint
 shellcheck scripts/release/*.sh

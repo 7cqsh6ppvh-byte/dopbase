@@ -84,7 +84,7 @@ review both the commit list and the complete diff from that tag through the
 current release branch:
 
 ```bash
-previous_version="$(node scripts/github-templates.mjs previous-version --version <version> --commit HEAD)"
+previous_version="$(bun scripts/github-templates.ts previous-version --version <version> --commit HEAD)"
 git log --first-parent --oneline "${previous_version}..HEAD"
 git diff --stat "${previous_version}..HEAD"
 git diff "${previous_version}..HEAD"

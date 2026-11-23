@@ -99,10 +99,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          previous_version="$(node scripts/github-templates.mjs previous-version \
+          previous_version="$(bun scripts/github-templates.ts previous-version \
             --version "${RELEASE_VERSION}" \
             --commit "${GITHUB_SHA}")"
-          node scripts/github-templates.mjs render-release \
+          bun scripts/github-templates.ts render-release \
             --version "${RELEASE_VERSION}" \
             --previous-version "${previous_version}" \
             --repository "${GITHUB_REPOSITORY}" \

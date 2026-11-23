@@ -5,11 +5,11 @@
   "scripts": {
     "dev": "vitepress dev",
     "dev:v0.1": "vitepress dev versions/v0.1",
-    "build": "rm -rf ./.vitepress/dist/ && vitepress build && bun ./scripts/postbuild.mjs",
-    "build:all": "bun ./scripts/build-versions.mjs",
+    "build": "rm -rf ./.vitepress/dist/ && vitepress build && bun ./scripts/postbuild.ts",
+    "build:all": "bun ./scripts/build-versions.ts",
     "deploy": "bun ./scripts/deploy.mjs",
     "preview": "vitepress preview",
-    "test": "bun ./scripts/tests.mjs"
+    "test": "bun ./scripts/tests.ts"
   },
   "devDependencies": {
     "@fontsource-variable/fira-code": "^5.3.0",
