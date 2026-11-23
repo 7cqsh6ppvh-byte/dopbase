@@ -53,8 +53,5 @@ jobs:
         if: ${{ !inputs.dry_run }}
         run: bun run deploy:docs
         env:
-          BUNNY_STORAGE_ZONE: ${{ vars.BUNNY_STORAGE_ZONE }}
-          BUNNY_STORAGE_HOST: ${{ vars.BUNNY_STORAGE_HOST }}
-          BUNNY_PULL_ZONE_ID: ${{ vars.BUNNY_PULL_ZONE_ID }}
-          BUNNY_STORAGE_KEY: ${{ secrets.BUNNY_STORAGE_KEY }}
-          BUNNY_API_KEY: ${{ secrets.BUNNY_API_KEY }}
+          DOPBASE_HOST: ${{ vars.DOPBASE_HOST }}
+          DOPBASE_TOKEN: ${{ secrets.DOPBASE_TOKEN }}

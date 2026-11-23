@@ -13,6 +13,7 @@
     "docs": {
       "name": "@dopbase/docs",
       "devDependencies": {
+        "@dopbase/sdk": "^0.1.1",
         "@fontsource-variable/fira-code": "^5.3.0",
         "fastdom": "^1.0.12",
         "happy-dom": "^20.11.10",
@@ -89,6 +90,8 @@
     "@dopbase/docs": ["@dopbase/docs@workspace:docs"],
 
     "@dopbase/e2e": ["@dopbase/e2e@workspace:e2e"],
+
+    "@dopbase/sdk": ["@dopbase/sdk@0.1.1", "", {}, "sha512-kNwiCpX5JAlK79CfA7P/XO1Rpd/e0Tqq9zuIQF6xcaTEI+PrNkiUCgknXHu6un9KvM6l3oQ96KCulfFeDzlM8A=="],
 
     "@dopbase/ui": ["@dopbase/ui@workspace:ui"],
 
