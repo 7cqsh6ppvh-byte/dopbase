@@ -74,13 +74,14 @@ There is no escape syntax. If you want an app to get the literal text
 
 ## Where values are filled in
 
-| Where                                         | What you get                                  |
-| --------------------------------------------- | --------------------------------------------- |
-| `dopbase run`, runner tokens, the runtime API | Final values                                  |
-| `dopbase export`, **Export** in the web app   | Final values                                  |
-| `dopbase export --raw`, **Keep references**   | Values as stored, with `${KEY}` left in place |
-| Reveal, `dopbase secret get`, history         | Values as stored                              |
-| The `.env` editor, `dopbase environment edit` | Values as stored                              |
+| Where                                         | What you get                                                  |
+| --------------------------------------------- | ------------------------------------------------------------- |
+| `dopbase run`, runner tokens, the runtime API | Final values                                                  |
+| `dopbase export`, **Export** in the web app   | Final values                                                  |
+| `dopbase export --raw`, **Keep references**   | Values as stored, with `${KEY}` left in place                 |
+| Reveal in the web app                         | Values as stored, or final values with **Show references** on |
+| `dopbase secret get`, history                 | Values as stored                                              |
+| The `.env` editor, `dopbase environment edit` | Values as stored                                              |
 
 Use `--raw` when you move secrets to another environment or keep a backup, so
 the references come along.
@@ -96,8 +97,13 @@ value**, and the `.env` editor, help you write them:
   secret stays plain.
 - A name that matches no secret gets a note, with the closest key when there
   is one. Saving is never blocked, because the name may be meant for a shell.
+- The hint under **Value** shows the fallback form, `${PORT:-5432}`.
 
-A revealed value shows as stored, with its references coloured.
+A revealed value shows as stored, with its references coloured. When it has a
+reference, turn on **Show references** to see the value apps get. That is a
+second reveal, so it may ask for your password and the audit log records it.
+**Copy** copies whichever one is on screen. A reference that nothing fills in
+stays as written, and a line under the value says so.
 
 ## `{KEY}` with `--mount` is something else
 

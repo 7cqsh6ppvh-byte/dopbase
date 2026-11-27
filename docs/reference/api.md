@@ -97,10 +97,12 @@ The message names the setting that turns it on.
 | `rbac.roles` | Creating, changing or deleting a custom role, and giving one to an account.                                                                                                                                               |
 
 `secret_references` refuses nothing. While it is on, the runtime routes fill
-in `${KEY}` references, and so does
-`POST /api/v1/environments/{id}/secrets/export?references=resolve`. Without
-`references=resolve`, export returns values as stored, and so do reveal and
-the version routes. See [secret references](/guide/secret-references).
+in `${KEY}` references, and so do
+`POST /api/v1/environments/{id}/secrets/export?references=resolve` and
+`POST /api/v1/environments/{id}/secrets/{key}/reveal?references=resolve`. A
+filled-in reveal is logged as `secret.revealed` with `"references": "resolve"`.
+Without `references=resolve`, export and reveal return values as stored, and
+so do the version routes. See [secret references](/guide/secret-references).
 
 ## Import authentication
 
