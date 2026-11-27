@@ -169,6 +169,13 @@ pub struct ExportQuery {
   /// as stored.
   pub references: Option<ExportReferences>,
 }
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in=Query)]
+pub struct RevealQuery {
+  /// `resolve` fills in the value's `${KEY}` references, as an app gets
+  /// it. Without it the value comes back as stored.
+  pub references: Option<ExportReferences>,
+}
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RuntimeSecretsResponse {

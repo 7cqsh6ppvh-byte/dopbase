@@ -1,5 +1,5 @@
 import { about, expect, step, test, useServer } from "../harness/index.ts";
-import { expectError, expectOk, runnerToken } from "./support.ts";
+import { auditEvents, expectError, expectOk, runnerToken } from "./support.ts";
 
 // References are off unless the server turns them on.
 const app = useServer({ env: { DOPBASE_SECRET_REFERENCES: "true" } });
@@ -124,11 +124,11 @@ test(
 );
 
 test(
-  "reveal and export give the stored text unless export is asked to resolve",
+  "reveal and export give the stored text unless asked to resolve",
   {
     tag: "@secrets",
     annotation: about(
-      "Reveal and a plain export return the value as stored, which is what the .env editor saves back. POST /secrets/export?references=resolve returns what apps get; any other value for references is refused.",
+      "Reveal and a plain export return the value as stored, which is what the .env editor saves back. With ?references=resolve, export and reveal return what apps get, and the reveal is logged as such; any other value for references is refused.",
     ),
   },
   async () => {
@@ -177,6 +177,27 @@ test(
         await app.api.post(`/environments/${env.id}/secrets/DB_URL/reveal`),
       );
       expect(data.value).toBe("pgsql://${DB_USER}@db");
+    });
+    await step("Reveal ?references=resolve fills it in", async () => {
+      const data = expectOk(
+        await app.api.post(
+          `/environments/${env.id}/secrets/DB_URL/reveal?references=resolve`,
+        ),
+      );
+      expect(data.value).toBe(`pgsql://${user}@db`);
+    });
+    await step("The audit log says the reveal was filled in", async () => {
+      const [event] = await auditEvents(app, {
+        action: "secret.revealed",
+        environmentId: env.id,
+      });
+      expect(event?.metadata).toEqual({ key: "DB_URL", references: "resolve" });
+    });
+    await step("Reveal ?references=yes is refused", async () => {
+      const result = await app.api.post(
+        `/environments/${env.id}/secrets/DB_URL/reveal?references=yes`,
+      );
+      expect(result.status).toBe(400);
     });
     await step("The runner still can't reveal (403)", async () => {
       expectError(

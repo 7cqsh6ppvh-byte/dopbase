@@ -132,13 +132,14 @@ pub async fn delete(
 ///
 /// Decrypt and return a secret value. Requires recent password
 /// authentication and the CSRF header for browser sessions. The access is
-/// recorded in the audit log.
+/// recorded in the audit log. With `references=resolve`, the value's
+/// `${KEY}` references are filled in while secret references are on.
 #[utoipa::path(
   post,
   path = crate::constants::api::secrets::REVEAL,
   tag = "secrets",
   security(("bearerAuth" = []), ("cookieAuth" = [])),
-  params(("environment_id" = String, Path, description = "Environment id"), ("key" = String, Path, description = "Secret key")),
+  params(("environment_id" = String, Path, description = "Environment id"), ("key" = String, Path, description = "Secret key"), RevealQuery),
   responses(
     (status = 200, description = "Secret value revealed", body = inline(HttpResponseFormat<RevealedSecret>)),
     (status = 401, description = "Authentication is required", body = crate::http::ErrorBody),
@@ -151,10 +152,11 @@ pub async fn reveal(
   headers: HeaderMap,
   identity: AuthIdentity,
   Path((id, key)): Path<(String, String)>,
+  Query(query): Query<RevealQuery>,
 ) -> Result<HttpResponse<RevealedSecret>, SecretError> {
   require_mutation(&identity, &headers)?;
   Ok(HttpResponse::ok(
-    service::reveal(&state, &identity, &id, &key).await?,
+    service::reveal(&state, &identity, &id, &key, query.references).await?,
     "SECRET_REVEALED",
   ))
 }

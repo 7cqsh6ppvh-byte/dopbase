@@ -592,21 +592,53 @@ fn decrypt_row(
     })?;
   String::from_utf8(clear.to_vec()).map_err(|_| HttpError::internal())
 }
+/// `key`'s value with its references filled in, read from one snapshot of
+/// the environment the way an app gets it, and the row it came from.
+async fn resolved_value(
+  state: &AppState,
+  id: &str,
+  key: &str,
+) -> Result<(String, repository::SecretRow), HttpError> {
+  let Snapshot { mut rows, .. } = snapshot(state, id).await?;
+  let index = rows
+    .iter()
+    .position(|row| row.key == key)
+    .ok_or_else(secret_not_found)?;
+  let mut entries = decrypt_rows(state, id, &rows)?;
+  super::references::resolve_when_on(state, &mut entries, &rows);
+  // `decrypt_rows` keeps one entry per row, in order, so `index` is in both.
+  Ok((entries.swap_remove(index).value, rows.swap_remove(index)))
+}
 pub async fn reveal(
   state: &AppState,
   identity: &AuthIdentity,
   id: &str,
   key: &str,
+  references: Option<ExportReferences>,
 ) -> Result<RevealedSecret, HttpError> {
   require_recent_browser_auth(identity)?;
   let (admin_id, email) = require_account(identity)?;
   let env = environment(state, identity, id, Level::Read).await?;
-  let row = repository::find(state.db.pool(), id, key)
-    .await?
-    .ok_or_else(|| {
-      HttpError::not_found("SECRET_NOT_FOUND", "The requested secret was not found.")
-    })?;
-  let value = decrypt_row(state, id, &row)?;
+  // Asking for filled-in values while references are off gets the stored
+  // value, as export does.
+  let resolve = references == Some(ExportReferences::Resolve)
+    && state
+      .config
+      .features
+      .enabled(crate::services::features::Feature::SecretReferences);
+  let (value, row) = if resolve {
+    resolved_value(state, id, key).await?
+  } else {
+    let row = repository::find(state.db.pool(), id, key)
+      .await?
+      .ok_or_else(secret_not_found)?;
+    (decrypt_row(state, id, &row)?, row)
+  };
+  let detail = if resolve {
+    serde_json::json!({"key":key,"references":"resolve"})
+  } else {
+    serde_json::json!({"key":key})
+  };
   common::audit_standalone(
     state.db.pool(),
     identity.audit_actor_type(),
@@ -617,7 +649,7 @@ pub async fn reveal(
     Some(id),
     Some("secret"),
     Some(key),
-    serde_json::json!({"key":key}),
+    detail,
   )
   .await?;
   Ok(RevealedSecret {

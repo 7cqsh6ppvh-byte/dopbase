@@ -1,4 +1,5 @@
-//! The export route and secret references: stored text unless asked.
+//! The export and reveal routes and secret references: stored text unless
+//! asked.
 
 use super::grants_access::{instance, send};
 use super::*;
@@ -98,5 +99,69 @@ async fn export_resolves_references_only_when_asked_and_only_while_on() {
     None,
   )
   .await;
+  assert_eq!(status, 400);
+}
+
+async fn reveal(
+  router: &Router,
+  token: &str,
+  environment_id: &str,
+  query: &str,
+) -> (u16, Value) {
+  send(
+    router,
+    "POST",
+    &format!("/api/v1/environments/{environment_id}/secrets/DB_URL/reveal{query}"),
+    super::grants_access::As::Token(token),
+    None,
+  )
+  .await
+}
+
+#[tokio::test]
+async fn reveal_resolves_references_only_when_asked_and_only_while_on() {
+  let (_dir, state, router) = test_app().await;
+  let (root, env) = instance(&state, &router).await;
+  let dev = &env["payments/dev"];
+  for (key, value) in [
+    ("DB_USER", "app"),
+    ("DB_URL", "pgsql://${DB_USER}:${DB_PASSWORD}@db"),
+  ] {
+    let (status, body) = send(
+      &router,
+      "PUT",
+      &format!("/api/v1/environments/{dev}/secrets/{key}"),
+      root.cli(),
+      Some(json!({ "value": value })),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+  }
+  let (status, body) = reveal(&router, &root.token, dev, "").await;
+  assert_eq!(status, 200, "{body}");
+  assert_eq!(
+    body["data"]["value"],
+    "pgsql://${DB_USER}:${DB_PASSWORD}@db"
+  );
+  // Filled in as an app gets it; a name with no secret stays as written.
+  let (status, body) = reveal(&router, &root.token, dev, "?references=resolve").await;
+  assert_eq!(status, 200, "{body}");
+  assert_eq!(body["data"]["value"], "pgsql://app:${DB_PASSWORD}@db");
+  assert_eq!(body["data"]["version"], 1);
+  // With the flag off, asking changes nothing.
+  let off = with_features(
+    &state,
+    app::services::features::Features {
+      secret_references: false,
+      ..app::services::features::Features::all()
+    },
+  );
+  let (status, body) = reveal(&off, &root.token, dev, "?references=resolve").await;
+  assert_eq!(status, 200, "{body}");
+  assert_eq!(
+    body["data"]["value"],
+    "pgsql://${DB_USER}:${DB_PASSWORD}@db"
+  );
+  let (status, _) = reveal(&router, &root.token, dev, "?references=yes").await;
   assert_eq!(status, 400);
 }
