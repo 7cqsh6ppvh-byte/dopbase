@@ -1210,7 +1210,8 @@ pub(crate) async fn runtime_entries(
   id: &str,
   snapshot: &Snapshot,
 ) -> Result<Vec<SecretInput>, HttpError> {
-  let entries = decrypt_rows(state, id, &snapshot.rows)?;
+  let mut entries = decrypt_rows(state, id, &snapshot.rows)?;
+  super::references::resolve_when_on(state, &mut entries, &snapshot.rows);
   common::audit_standalone(
     state.db.pool(),
     reader.actor_type,
@@ -1244,6 +1245,7 @@ pub async fn export(
   identity: &AuthIdentity,
   id: &str,
   files: Option<ExportFiles>,
+  references: Option<ExportReferences>,
 ) -> Result<ExportSecretsResponse, HttpError> {
   let (actor_type, actor_id, actor_label) = match identity {
     AuthIdentity::Admin { .. } => {
@@ -1279,7 +1281,10 @@ pub async fn export(
   if files == Some(ExportFiles::Exclude) {
     rows.retain(|row| !row.file.is_file());
   }
-  let entries = decrypt_rows(state, id, &rows)?;
+  let mut entries = decrypt_rows(state, id, &rows)?;
+  if references == Some(ExportReferences::Resolve) {
+    super::references::resolve_when_on(state, &mut entries, &rows);
+  }
   common::audit_standalone(
     state.db.pool(),
     actor_type,

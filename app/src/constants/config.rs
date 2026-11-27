@@ -43,6 +43,7 @@ pub const ENV_SSO: &str = "DOPBASE_SSO";
 pub const ENV_RBAC: &str = "DOPBASE_RBAC";
 pub const ENV_RBAC_ROLES: &str = "DOPBASE_RBAC_ROLES";
 pub const ENV_RBAC_MAX_USERS: &str = "DOPBASE_RBAC_MAX_USERS";
+pub const ENV_SECRET_REFERENCES: &str = "DOPBASE_SECRET_REFERENCES";
 pub const ENV_HOST: &str = "DOPBASE_HOST";
 pub const ENV_MASTER_KEY_PATH: &str = "DOPBASE_MASTER_KEY_PATH";
 pub const ENV_PORT: &str = "DOPBASE_PORT";
@@ -127,7 +128,7 @@ pub const RUN_SENSITIVE_NAMES: [&str; 5] = [
 ];
 
 /// Every environment variable read by the Dopbase executable.
-pub const fn executable_environment_names() -> [&'static str; 21] {
+pub const fn executable_environment_names() -> [&'static str; 22] {
   [
     ENV_TOKEN,
     ENV_SERVER_URL,
@@ -150,13 +151,14 @@ pub const fn executable_environment_names() -> [&'static str; 21] {
     ENV_RBAC,
     ENV_RBAC_ROLES,
     ENV_RBAC_MAX_USERS,
+    ENV_SECRET_REFERENCES,
   ]
 }
 
 /// Every `DOPBASE_*` environment variable the server configuration reads.
 /// The background server strips these from its child process so the daemon
 /// resolves its configuration from the captured launch inputs.
-pub const fn daemon_environment_names() -> [&'static str; 17] {
+pub const fn daemon_environment_names() -> [&'static str; 18] {
   [
     ENV_DATA_DIR,
     ENV_DOCS,
@@ -175,5 +177,6 @@ pub const fn daemon_environment_names() -> [&'static str; 17] {
     ENV_RBAC,
     ENV_RBAC_ROLES,
     ENV_RBAC_MAX_USERS,
+    ENV_SECRET_REFERENCES,
   ]
 }

@@ -886,22 +886,28 @@ fn features_are_off_unless_the_file_or_environment_turns_them_on() {
   assert!(off.features.list().is_empty());
 
   let file = load(
-    Some("sso = true\nrbac = true\nrbac_roles = true\n"),
+    Some("sso = true\nrbac = true\nrbac_roles = true\nsecret_references = true\n"),
     EnvironmentOverrides::default(),
   )
   .unwrap();
   assert_eq!(file.features, Features::all());
   assert_eq!(
     file.features.list(),
-    [Feature::Sso, Feature::Rbac, Feature::RbacRoles]
+    [
+      Feature::Sso,
+      Feature::Rbac,
+      Feature::RbacRoles,
+      Feature::SecretReferences
+    ]
   );
 
   // The environment wins over the file.
   let environment = load(
-    Some("sso = true\nrbac = true\n"),
+    Some("sso = true\nrbac = true\nsecret_references = true\n"),
     EnvironmentOverrides {
       sso: Some("false".into()),
       rbac_roles: Some("true".into()),
+      secret_references: Some("false".into()),
       ..Default::default()
     },
   )
@@ -910,6 +916,15 @@ fn features_are_off_unless_the_file_or_environment_turns_them_on() {
     environment.features.list(),
     [Feature::Rbac, Feature::RbacRoles]
   );
+  let references = load(
+    None,
+    EnvironmentOverrides {
+      secret_references: Some("true".into()),
+      ..Default::default()
+    },
+  )
+  .unwrap();
+  assert_eq!(references.features.list(), [Feature::SecretReferences]);
 
   for (name, environment) in [
     (
@@ -930,6 +945,13 @@ fn features_are_off_unless_the_file_or_environment_turns_them_on() {
       "invalid DOPBASE_RBAC_ROLES",
       EnvironmentOverrides {
         rbac_roles: Some("on".into()),
+        ..Default::default()
+      },
+    ),
+    (
+      "invalid DOPBASE_SECRET_REFERENCES",
+      EnvironmentOverrides {
+        secret_references: Some("yes".into()),
         ..Default::default()
       },
     ),
@@ -1067,6 +1089,7 @@ fn disabled_features_block_their_capabilities() {
     rbac: true,
     rbac_roles: false,
     max_users: 0,
+    secret_references: true,
   };
   let blocked: Vec<_> = gated
     .into_iter()

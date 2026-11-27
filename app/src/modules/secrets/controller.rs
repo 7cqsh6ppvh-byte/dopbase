@@ -328,7 +328,9 @@ pub async fn layout(
 ///
 /// Decrypt and return every secret with layout and revision from one snapshot.
 /// `files` says which entries are files. With `?files=exclude` file secrets
-/// are left out and never decrypted.
+/// are left out and never decrypted. With `?references=resolve` and secret
+/// references on, `${KEY}` references are filled in; otherwise values come
+/// back as stored.
 /// Browser sessions require recent password authentication and the CSRF header.
 /// Runner tokens may export only their assigned environment.
 /// Every successful export is recorded in the audit log.
@@ -356,7 +358,7 @@ pub async fn export(
     require_mutation(&identity, &headers)?;
   }
   Ok(HttpResponse::ok(
-    service::export(&state, &identity, &id, query.files).await?,
+    service::export(&state, &identity, &id, query.files, query.references).await?,
     "SECRETS_EXPORTED",
   ))
 }

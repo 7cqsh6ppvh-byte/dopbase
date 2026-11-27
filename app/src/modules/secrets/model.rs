@@ -151,12 +151,23 @@ pub enum ExportFiles {
   /// Leave file secrets out of the entries and the layout.
   Exclude,
 }
+/// Which form exported values take.
+#[derive(Clone, Copy, Debug, Deserialize, ToSchema, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ExportReferences {
+  /// Fill in `${KEY}` references, as an app receives the values. Has no
+  /// effect while secret references are off on the server.
+  Resolve,
+}
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in=Query)]
 pub struct ExportQuery {
   /// `exclude` leaves file secrets out, for editing the rest as `.env`
   /// text.
   pub files: Option<ExportFiles>,
+  /// `resolve` fills in `${KEY}` references. Without it values come back
+  /// as stored.
+  pub references: Option<ExportReferences>,
 }
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
