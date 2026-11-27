@@ -823,20 +823,28 @@ fn select_preserves_only_named_keys_the_parent_defines() {
 
 #[test]
 fn select_blocks_code_loading_names_unless_only_names_them() {
-  let stored = entries(&["NODE_OPTIONS", "LD_PRELOAD", "HOSTNAME", "API_KEY"]);
+  // `zsh -c` reads `$ZDOTDIR/.zshenv`, so `run --command` under zsh would
+  // load code from a folder a stored secret named.
+  let stored = entries(&[
+    "NODE_OPTIONS",
+    "LD_PRELOAD",
+    "ZDOTDIR",
+    "HOSTNAME",
+    "API_KEY",
+  ]);
   let selection = select(stored.clone(), &SelectionOptions::default(), |_| false).unwrap();
   assert_eq!(injected(&selection), ["HOSTNAME", "API_KEY"]);
-  assert_eq!(selection.blocked, ["NODE_OPTIONS", "LD_PRELOAD"]);
+  assert_eq!(selection.blocked, ["NODE_OPTIONS", "LD_PRELOAD", "ZDOTDIR"]);
   assert_eq!(selection.dangerous, ["HOSTNAME"]);
 
   let options = SelectionOptions {
-    only: vec!["API_KEY".into(), "NODE_OPTIONS".into()],
+    only: vec!["API_KEY".into(), "NODE_OPTIONS".into(), "ZDOTDIR".into()],
     ..Default::default()
   };
   let selection = select(stored.clone(), &options, |_| false).unwrap();
-  assert_eq!(injected(&selection), ["NODE_OPTIONS", "API_KEY"]);
+  assert_eq!(injected(&selection), ["NODE_OPTIONS", "ZDOTDIR", "API_KEY"]);
   assert!(selection.blocked.is_empty());
-  assert_eq!(selection.dangerous, ["NODE_OPTIONS"]);
+  assert_eq!(selection.dangerous, ["NODE_OPTIONS", "ZDOTDIR"]);
 
   let options = SelectionOptions {
     only: vec!["API_KEY".into(), "LD_PRELOAD".into()],

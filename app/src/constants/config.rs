@@ -73,7 +73,7 @@ pub const RUN_SHELL_RESERVED_PREFIXES: [&str; 2] = ["XDG_", "LC_"];
 /// run a command with no file on disk (`GIT_SSH_COMMAND`, `PAGER`), so a
 /// person who can write secrets could otherwise run commands wherever the
 /// environment is used.
-pub const RUN_CODE_LOADING_NAMES: [&str; 31] = [
+pub const RUN_CODE_LOADING_NAMES: [&str; 32] = [
   // Dynamic loaders.
   "LD_PRELOAD",
   "LD_LIBRARY_PATH",
@@ -97,6 +97,8 @@ pub const RUN_CODE_LOADING_NAMES: [&str; 31] = [
   // Shells.
   "BASH_ENV",
   "PROMPT_COMMAND",
+  // `zsh -c` reads `$ZDOTDIR/.zshenv` before the command.
+  "ZDOTDIR",
   // Git, SSH and the tools they start.
   "GIT_SSH",
   "GIT_SSH_COMMAND",
