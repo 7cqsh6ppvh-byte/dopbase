@@ -26,6 +26,9 @@ const { controller } = await vi.hoisted(async () => {
       revealedValue: none<string>(),
       revealedFile: none<{ name: string; encoding: string; size: number }>(),
       revealCountdown: ref("28s"),
+      showReferences: ref(false),
+      revealedResolved: none<string>(),
+      setShowReferences: vi.fn(),
       editorHiddenFiles: ref<string[]>([]),
       editorContent: ref(""),
       editorLoading: ref(false),
@@ -321,6 +324,9 @@ afterEach(() => {
   controller.revealedKey.value = null;
   controller.revealedValue.value = null;
   controller.revealedFile.value = null;
+  controller.showReferences.value = false;
+  controller.revealedResolved.value = null;
+  controller.setShowReferences.mockClear();
   controller.editorHiddenFiles.value = [];
   dropImport.fileError.value = null;
   empty.view.value = "first-run";
@@ -634,9 +640,17 @@ describe("SecretsPanel table", () => {
     render();
     await nextTick();
 
-    document
-      .querySelector<HTMLButtonElement>('button[aria-label="Reveal API_KEY"]')!
-      .click();
+    // Hovering the dots says what a click does, never the value.
+    const mask = document.querySelector<HTMLButtonElement>(
+      'button[aria-label="Reveal API_KEY"]',
+    )!;
+    const tip = document.getElementById(
+      mask.getAttribute("aria-describedby")!,
+    )!;
+    expect(tip.getAttribute("role")).toBe("tooltip");
+    expect(tip.textContent).toContain("Click to reveal");
+    expect(tip.textContent).toContain("Shows for 30 seconds and is logged.");
+    mask.click();
     expect(controller.reveal).toHaveBeenCalledWith("API_KEY");
 
     controller.revealedKey.value = "API_KEY";
@@ -658,7 +672,10 @@ describe("SecretsPanel table", () => {
     expect(value.parentElement!.textContent).not.toContain("28s");
     const top = revealed.firstElementChild!;
     expect(top.textContent).toContain("15 characters");
-    expect(top.textContent).toContain("28s");
+    // The countdown says what it counts, and is the button that hides it.
+    expect(
+      top.querySelector('[data-testid="secret-revealed-hide"]')?.textContent,
+    ).toContain("Hide in 28s");
     expect(
       top.querySelector('[data-testid="secret-revealed-copy"]')?.textContent,
     ).toContain("Copy");
@@ -1985,5 +2002,65 @@ describe("SecretsPanel with secret references", () => {
         (node) => node.textContent,
       ),
     ).toEqual(["${DB_USER}"]);
+  });
+
+  it("flips a revealed value between as stored and what apps get", async () => {
+    referencesOn();
+    controller.secrets.value = [API_KEY, DB_USER] as never;
+    render();
+    await nextTick();
+    controller.revealedKey.value = "API_KEY";
+    controller.revealedValue.value = "u=${DB_USER} p=${DB_PASS}";
+    await nextTick();
+    const cell = row("API_KEY");
+    const toggle = cell.querySelector<HTMLInputElement>(
+      '[data-testid="secret-show-references"] input[role="switch"]',
+    )!;
+    // As stored by default, with the switch off.
+    expect(toggle.checked).toBe(false);
+    expect(
+      cell.querySelector('[data-testid="secret-revealed-text"]')!.textContent,
+    ).toBe("u=${DB_USER} p=${DB_PASS}");
+    toggle.click();
+    expect(controller.setShowReferences).toHaveBeenCalledWith(true);
+
+    // On, filled in: what is left is what nothing fills in, and Copy copies it.
+    controller.showReferences.value = true;
+    controller.revealedResolved.value = "u=app p=${DB_PASS}";
+    await nextTick();
+    const text = cell.querySelector('[data-testid="secret-revealed-text"]')!;
+    expect(text.textContent).toBe("u=app p=${DB_PASS}");
+    expect(
+      Array.from(text.querySelectorAll("[data-unfilled]")).map(
+        (node) => node.textContent,
+      ),
+    ).toEqual(["${DB_PASS}"]);
+    expect(
+      cell.querySelector('[data-testid="secret-unfilled-note"]')!.textContent,
+    ).toContain("Nothing fills in ${DB_PASS}, so apps get it as written.");
+    cell
+      .querySelector<HTMLButtonElement>('[data-testid="secret-revealed-copy"]')!
+      .click();
+    await nextTick();
+    expect(clipboard.copyText).toHaveBeenCalledWith("u=app p=${DB_PASS}");
+  });
+
+  it("has no switch for a value without references, or while references are off", async () => {
+    referencesOn();
+    controller.secrets.value = [API_KEY, DB_USER] as never;
+    render();
+    await nextTick();
+    controller.revealedKey.value = "API_KEY";
+    controller.revealedValue.value = "plain";
+    await nextTick();
+    expect(
+      document.querySelector('[data-testid="secret-show-references"]'),
+    ).toBeNull();
+    useAuthStore().session = { features: [] } as never;
+    controller.revealedValue.value = "u=${DB_USER}";
+    await nextTick();
+    expect(
+      document.querySelector('[data-testid="secret-show-references"]'),
+    ).toBeNull();
   });
 });

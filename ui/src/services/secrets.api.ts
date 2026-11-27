@@ -140,13 +140,19 @@ export async function deleteSecret(
   });
 }
 
-/** Reveals one plaintext value. Requires recent password authentication. */
+/**
+ * Reveals one plaintext value. Requires recent password authentication.
+ * With `resolve`, its `${KEY}` references come back filled in, as an app
+ * gets them, while secret references are on.
+ */
 export async function revealSecret(
   environmentId: string,
   key: string,
+  { resolve = false }: { resolve?: boolean } = {},
 ): Promise<RevealedSecret> {
+  const query = resolve ? "?references=resolve" : "";
   const { data } = await apiRequest<RevealedSecret>(
-    `${base(environmentId)}/${encodeURIComponent(key)}/reveal`,
+    `${base(environmentId)}/${encodeURIComponent(key)}/reveal${query}`,
     { method: "POST" },
   );
   return data;

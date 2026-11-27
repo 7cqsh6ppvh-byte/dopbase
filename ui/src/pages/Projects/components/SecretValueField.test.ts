@@ -166,11 +166,15 @@ describe("SecretValueField", () => {
     expect(document.querySelector('[data-testid="reference-hint"]')).toBeNull();
   });
 
-  it("gives a fallback reference no note", async () => {
+  it("gives a fallback reference no note, and the hint shows how to write one", async () => {
     mount();
     await type("${PORT:-5432}");
     expect(document.querySelector('[data-testid="reference-hint"]')).toBeNull();
-    expect(document.body.textContent).toContain("stored encrypted");
-    expect(document.body.textContent).toContain("to use another secret");
+    const text = document.body.textContent?.replace(/\s+/g, " ");
+    expect(text).toContain("stored encrypted");
+    expect(text).toContain("to use another secret");
+    expect(text).toContain(
+      "${PORT:-5432} gives 5432 when PORT is missing or empty.",
+    );
   });
 });

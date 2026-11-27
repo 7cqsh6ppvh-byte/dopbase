@@ -43,7 +43,7 @@ test(
   {
     tag: "@secrets",
     annotation: about(
-      "In Add secret, typing ${ lists this environment's keys and Enter inserts one. A name that matches no secret gets a note with the closest key, which fixes it in one click, and never blocks Save. Reveal shows the value as written with its references coloured, and `dopbase run` gets it filled in.",
+      "In Add secret, typing ${ lists this environment's keys and Enter inserts one. A name that matches no secret gets a note with the closest key, which fixes it in one click, and never blocks Save. The hint shows how to write a fallback. Hovering the dots says what a click does. Reveal shows the value as written with its references coloured, turning Show references on shows it filled in, and `dopbase run` gets it filled in.",
     ),
   },
   async ({ page }) => {
@@ -60,6 +60,14 @@ test(
       await page.getByRole("button", { name: "Add secret" }).click();
       await add.getByLabel("Key").fill("DB_URL");
     });
+    await step(
+      "The hint under Value shows how to write a fallback",
+      async () => {
+        await expect(add).toContainText(
+          "${PORT:-5432} gives 5432 when PORT is missing or empty.",
+        );
+      },
+    );
     await step(
       "Type pgsql://${DB_ in Value: the keys are offered",
       async () => {
@@ -121,9 +129,16 @@ test(
       await add.getByRole("button", { name: "Save secret" }).click();
       await expect(add).toBeHidden();
     });
+    await step("Hover the dots: a tip says what a click does", async () => {
+      await page.getByRole("button", { name: "Reveal DB_URL" }).hover();
+      await expect(page.getByRole("tooltip")).toHaveText(
+        /Click to reveal\s*Shows for 30 seconds and is logged\./,
+      );
+    });
+    const text = page.getByTestId("secret-revealed-text");
+    const showReferences = page.getByTestId("secret-show-references");
     await step("Reveal DB_URL: as written, references coloured", async () => {
       await page.getByRole("button", { name: "Reveal DB_URL" }).click();
-      const text = page.getByTestId("secret-revealed-text");
       await expect(text).toHaveText(
         "pgsql://${DB_USER}:${DB_PASS}@db:5432/app",
       );
@@ -131,6 +146,32 @@ test(
         "${DB_USER}",
         "${DB_PASS}",
       ]);
+      await expect(page.getByTestId("secret-revealed-hide")).toHaveText(
+        /Hide in \d+s/,
+      );
+      await expect(
+        page.getByRole("switch", { name: "Show references" }),
+      ).not.toBeChecked();
+    });
+    await step("Turn Show references on: the value apps get", async () => {
+      await showReferences.click();
+      await expect(text).toHaveText(`pgsql://${user}:${pass}@db:5432/app`);
+      await expect(
+        page.getByRole("switch", { name: "Show references" }),
+      ).toBeChecked();
+    });
+    await step("Turn it off again: as written", async () => {
+      await showReferences.click();
+      await expect(text).toHaveText(
+        "pgsql://${DB_USER}:${DB_PASS}@db:5432/app",
+      );
+    });
+    await step("Click Hide in …: the dots come back", async () => {
+      await page.getByTestId("secret-revealed-hide").click();
+      await expect(text).toBeHidden();
+      await expect(
+        page.getByRole("button", { name: "Reveal DB_URL" }),
+      ).toBeVisible();
     });
     await step(`dopbase run ${env.ref} gets DB_URL filled in`, async () => {
       expect(await runValue(env, "DB_URL")).toBe(

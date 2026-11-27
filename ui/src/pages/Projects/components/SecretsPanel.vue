@@ -127,6 +127,8 @@ const {
   revealedValue,
   revealedFile,
   revealCountdown,
+  showReferences,
+  revealedResolved,
   hideRevealed,
   reveal,
   editorHiddenFiles,
@@ -916,6 +918,9 @@ async function confirmDelete(): Promise<void> {
                     :revealed-file="revealedFile"
                     :countdown="revealCountdown"
                     :reference-keys="referenceKeySet"
+                    :show-references="showReferences"
+                    :resolved-value="revealedResolved"
+                    @update:show-references="controller.setShowReferences"
                     @reveal="reveal(secret.key)"
                     @hide="hideRevealed()"
                     @download="controller.downloadRevealed()" />
@@ -936,6 +941,9 @@ async function confirmDelete(): Promise<void> {
                     :revealed-file="revealedFile"
                     :countdown="revealCountdown"
                     :reference-keys="referenceKeySet"
+                    :show-references="showReferences"
+                    :resolved-value="revealedResolved"
+                    @update:show-references="controller.setShowReferences"
                     @reveal="reveal(secret.key)"
                     @hide="hideRevealed()"
                     @download="controller.downloadRevealed()" />

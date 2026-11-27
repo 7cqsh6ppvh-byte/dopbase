@@ -275,6 +275,8 @@ function useKey(from: string, to: string): void {
       {{ hint }}
       <template v-if="keys.length > 0">
         Type <span class="font-mono">${</span> to use another secret.
+        <span class="font-mono">${PORT:-5432}</span> gives 5432 when PORT is
+        missing or empty.
       </template>
     </p>
   </div>

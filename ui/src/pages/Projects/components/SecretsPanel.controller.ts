@@ -95,6 +95,21 @@ export function useSecretsPanelController(environmentId: Ref<string>) {
   /** The file tag of the revealed value, when it was stored from a file. */
   const revealedFile = ref<SecretFile | null>(null);
   const revealSecondsLeft = ref(0);
+  /**
+   * Whether the revealed value shows its `${KEY}` references filled in
+   * ({@link revealedResolved}, what apps get). Off, the default, shows it
+   * as stored.
+   */
+  const showReferences = ref(false);
+  /** The revealed value with its references filled in, once asked for. */
+  const revealedResolved = ref<string | null>(null);
+  /**
+   * Counts reveals, so a filled-in answer that arrives after its value was
+   * hidden, or revealed again, is dropped.
+   */
+  let revealCount = 0;
+  /** Whether a filled-in value is on its way, so a second click waits. */
+  let resolving = false;
   let hideTimer: ReturnType<typeof setInterval> | null = null;
 
   // .env editor state — declared before the environment watch below, which
@@ -118,6 +133,9 @@ export function useSecretsPanelController(environmentId: Ref<string>) {
     revealedValue.value = null;
     revealedFile.value = null;
     revealSecondsLeft.value = 0;
+    showReferences.value = false;
+    revealedResolved.value = null;
+    revealCount += 1;
     if (hideTimer) {
       clearInterval(hideTimer);
       hideTimer = null;
@@ -198,6 +216,44 @@ export function useSecretsPanelController(environmentId: Ref<string>) {
     } catch (cause) {
       if (signal.aborted) return;
       reportActionError(cause, "Could not reveal the secret.");
+    }
+  }
+
+  /**
+   * Shows the revealed value filled in (`on`) or as stored. The filled-in
+   * value is a second reveal, asked for once and logged on its own. The
+   * countdown keeps running.
+   */
+  async function setShowReferences(on: boolean): Promise<void> {
+    const key = revealedKey.value;
+    if (!on || key === null) {
+      showReferences.value = false;
+      return;
+    }
+    if (revealedResolved.value !== null) {
+      showReferences.value = true;
+      return;
+    }
+    if (resolving) return;
+    const target = environmentId.value;
+    const signal = operationScope.signal;
+    const count = revealCount;
+    actionError.value = null;
+    resolving = true;
+    try {
+      await runWithReauth(async () => {
+        const revealed = await secretsApi.revealSecret(target, key, {
+          resolve: true,
+        });
+        if (signal.aborted || revealCount !== count) return;
+        revealedResolved.value = revealed.value;
+        showReferences.value = true;
+      }, signal);
+    } catch (cause) {
+      if (signal.aborted) return;
+      reportActionError(cause, "Could not fill in the references.");
+    } finally {
+      resolving = false;
     }
   }
 
@@ -575,6 +631,9 @@ export function useSecretsPanelController(environmentId: Ref<string>) {
     revealedValue,
     revealedFile,
     revealCountdown,
+    showReferences,
+    revealedResolved,
+    setShowReferences,
     hideRevealed,
     reveal,
     downloadFile,
