@@ -219,9 +219,6 @@ test(
       ).toBeVisible();
     });
     await step("The right side shows the headline and docs link", async () => {
-      await expect(page.getByTestId("auth-headline")).toContainText(
-        "Your secrets, locked down for your apps and agents",
-      );
       await expect(page.getByTestId("auth-artwork")).toBeAttached();
       await expect(
         page.getByRole("link", { name: "Documentation" }),

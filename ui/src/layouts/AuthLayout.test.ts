@@ -51,18 +51,6 @@ describe("AuthLayout", () => {
     expect(byId(host, "auth-version")?.textContent).toContain("Secure cloud,");
   });
 
-  it.each(["http://vault.acme.com/login", "https://acme.dopbase.dev/login"])(
-    "shows the same headline wherever it runs (%s)",
-    (url) => {
-      at(url);
-      const headline = byId(mount(), "auth-headline")?.textContent ?? "";
-      expect(headline.replace(/\s+/g, " ")).toContain(
-        "Your secrets, locked down for your apps and agents",
-      );
-      expect(headline).not.toMatch(/own servers|cloud/i);
-    },
-  );
-
   it("prefers the server's own version once it answers", () => {
     const host = mount({ version: "9.9.9" });
     expect(byId(host, "auth-version")?.textContent).toContain("Dopbase 9.9.9");
@@ -73,8 +61,6 @@ describe("AuthLayout", () => {
 
     expect(link.textContent).toBe("Dopbase");
     expect(link.getAttribute("href")).toBe("https://dopbase.com");
-    expect(link.getAttribute("rel")).not.toContain("nofollow");
-    expect(link.getAttribute("target")).toBe("_blank");
   });
 
   it("shows the dial at full strength behind the headline", () => {

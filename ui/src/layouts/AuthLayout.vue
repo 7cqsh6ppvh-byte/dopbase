@@ -54,8 +54,6 @@ const shownVersion = computed(() => props.version || __APP_VERSION__);
             {{ hosting }},
             <a
               :href="SITE_URL"
-              target="_blank"
-              rel="noopener"
               class="underline-offset-4 hover:text-ink-strong hover:underline"
               data-testid="auth-site-link"
               >Dopbase</a
@@ -100,13 +98,12 @@ const shownVersion = computed(() => props.version || __APP_VERSION__);
               Your secrets,
               <mark
                 class="rounded-[3px] bg-brand-mark px-1.5 text-canvas [box-decoration-break:clone]"
-                >locked down</mark
+                >Your control</mark
               ><br />
-              for your apps and agents
+              Secure by design for human and agents
             </h2>
             <p class="mt-5 text-[15px] text-ink-muted">
-              Encrypted before it's stored, and opened only by the people you
-              allow.
+              End-to-end encryption ensures your credentials stay private.
             </p>
           </div>
         </div>
