@@ -12,6 +12,10 @@ All notable changes to Dopbase are documented in this file.
   terminal, as in CI, systemd or Kubernetes, a stop signal reaches every step
   of the string, not only the shell. See
   [Run a shell command](docs/guide/run-an-application.md#run-a-shell-command).
+- The **Secrets** table has a checkbox on each row, and the header box picks
+  every key the filter shows. **Copy names** copies just the picked names, one
+  per line, ready to paste into a chat with an AI.
+- A copy icon next to each key copies its name.
 
 ### Improvement
 
@@ -20,6 +24,19 @@ All notable changes to Dopbase are documented in this file.
 - With no terminal, `dopbase run --mount` sends a stop signal to the command's
   whole process group, so a step that is still running doesn't outlive its
   mounted files.
+- A page that takes a moment to load shows a thin bar along the top, and the
+  sidebar marks the item you clicked right away. Pages also download in the
+  background, so most clicks open at once.
+- When a page can't be downloaded, Dopbase reloads once, then says so with
+  **Try again** instead of doing nothing.
+- **Sign in** keeps spinning until the next page is on screen.
+- A long key name in the **Secrets** table ends in "…". Click it to see the
+  whole name, the way you click the dots to see a value. Only one opens at a
+  time, so revealing a value folds the name back.
+- The sign-in, setup and CLI approval pages have a new layout with a link to
+  the documentation. Each one ends with where the server runs and its version,
+  and **Dopbase** there links to dopbase.com.
+- The CLI approval code boxes fill the width of the form.
 
 ## 0.2.1 - 2026-11-22
 
