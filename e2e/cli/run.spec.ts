@@ -1,5 +1,7 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { existsSync } from "node:fs";
-import { readdir, writeFile } from "node:fs/promises";
+import { readFile, readdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { printVar, tempDir } from "../harness/helpers.ts";
 import {
@@ -10,6 +12,7 @@ import {
   useServer,
   type Environment,
 } from "../harness/index.ts";
+import { binaryPath, cleanEnv } from "../harness/server.ts";
 import { pty } from "../harness/terminal.ts";
 import { Proxy, signedInEnv } from "./support.ts";
 
@@ -334,6 +337,86 @@ test(
       expect(existsSync(result.stdout)).toBe(false);
       expect(existsSync(dirname(result.stdout))).toBe(false);
     });
+  },
+);
+
+/** Whether process `pid` is gone, waiting up to two seconds. */
+async function ended(pid: number): Promise<boolean> {
+  for (let tries = 0; tries < 100; tries++) {
+    try {
+      process.kill(pid, 0);
+    } catch {
+      return true;
+    }
+    await new Promise((done) => setTimeout(done, 20));
+  }
+  return false;
+}
+
+test(
+  "a stop from outside a terminal ends every step of a --command chain",
+  {
+    tag: "@run",
+    annotation: about(
+      "With no controlling terminal (CI, systemd, Kubernetes, `docker` without `-t`), `dopbase run -c 'a && b'` gives the command a process group of its own and sends a stop signal to all of it, so the step the shell was waiting on ends too and mounted files are deleted. Doppler and Infisical signal only the shell.",
+    ),
+  },
+  async () => {
+    const env = await app.make.environment();
+    await app.make.secret(env, "SSH_PRIVATE");
+    const cliEnv = await signedInEnv(app);
+    const dir = await tempDir(app, "chain");
+    const runtime = await tempDir(app, "chain-runtime");
+    // `&& true` keeps the outer shell waiting on the step, the way
+    // `npm run migrate && npm start` does. The step writes its own pid.
+    const chain = `sh -c 'echo $$ > "$STEP_PID"; exec sleep 30' && true`;
+    for (const flags of [["-c"], ["--mount", "SSH_PRIVATE", "-c"]]) {
+      const label = flags.join(" ");
+      const stepPid = join(dir, `${flags.length}.pid`);
+      const started = await step(
+        `dopbase run ${env.ref} ${label} '${chain}' with no terminal`,
+        async () => {
+          const child = spawn(binaryPath(), ["run", env.ref, ...flags, chain], {
+            env: cleanEnv({
+              ...cliEnv,
+              STEP_PID: stepPid,
+              XDG_RUNTIME_DIR: runtime,
+            }),
+            // Its own session: no controlling terminal, as under CI.
+            detached: true,
+            stdio: "ignore",
+          });
+          const exit = once(child, "exit");
+          for (let tries = 0; tries < 500 && !existsSync(stepPid); tries++) {
+            await new Promise((done) => setTimeout(done, 20));
+          }
+          const pid = Number((await readFile(stepPid, "utf8")).trim());
+          return { child, exit, pid };
+        },
+      );
+      const [code] = await step(
+        `kill -TERM <dopbase pid> (${label})`,
+        async () => {
+          started.child.kill("SIGTERM");
+          return started.exit;
+        },
+      );
+      await step(`${label}: the chain step ended too`, async () => {
+        const gone = await ended(started.pid);
+        if (!gone) process.kill(started.pid, "SIGKILL");
+        expect(gone).toBe(true);
+        expect(code).toBe(143);
+      });
+      if (flags[0] === "--mount") {
+        await step("The mounted file is gone", async () => {
+          const root = join(runtime, `dopbase-run-${process.getuid!()}`);
+          const left = (await readdir(root)).filter((name) =>
+            name.startsWith("session-"),
+          );
+          expect(left).toEqual([]);
+        });
+      }
+    }
   },
 );
 

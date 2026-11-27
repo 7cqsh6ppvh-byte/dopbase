@@ -3,6 +3,7 @@ use super::cache::{self as runtime_cache, RuntimeSource};
 use super::launch;
 use super::mount;
 use super::selection::{SelectionOptions, select};
+use super::supervise::{self, Signals};
 use crate::cli::{client, local_config};
 use crate::constants::{config::ENV_RUN_ENVIRONMENT, tokens::RUNNER_TOKEN_PREFIX};
 use anyhow::{Context, Result, bail};
@@ -150,15 +151,30 @@ pub(crate) async fn execute(
       loaded.source.as_str(),
     );
   }
+  let signals = Signals::detect();
   if !selection.mount.is_empty() {
     // Dopbase stays alive as the parent here: it writes the files, runs the
     // child, and deletes them when the child ends.
-    return mount::run(&launch, selection.inject, &selection.mount, &loaded.files).await;
+    return mount::run(
+      &launch,
+      selection.inject,
+      &selection.mount,
+      &loaded.files,
+      signals,
+    )
+    .await;
   }
   let (program, mut child_command) = launch.command(&HashMap::new())?;
   child_command.env_remove("DOPBASE_TOKEN");
   for entry in selection.inject {
     child_command.env(entry.key, entry.value);
+  }
+  // With no terminal to signal every step of a shell string, Dopbase stays
+  // as the parent and signals them itself. A single program gets signals
+  // directly, so it still replaces Dopbase below.
+  if signals == Signals::Group && launch.shell_name().is_some() {
+    let status = supervise::run(child_command, &program, signals).await?;
+    return Ok(supervise::exit_code(status));
   }
   #[cfg(unix)]
   {

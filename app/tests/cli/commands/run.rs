@@ -1921,3 +1921,159 @@ async fn a_stop_signal_reaches_the_mounted_command_and_the_files_still_go() {
   assert!(!mounted.exists(), "the mounted file was removed");
   assert!(!mounted.parent().unwrap().parent().unwrap().exists());
 }
+
+/// Starts `dopbase` the way CI, `docker` or systemd do: no controlling
+/// terminal, its own session.
+#[cfg(unix)]
+fn without_a_terminal(command: std::process::Command) -> tokio::process::Command {
+  use std::os::unix::process::CommandExt;
+  use std::process::Stdio;
+  let mut command = command;
+  // SAFETY: setsid is async-signal-safe and touches no Rust state.
+  unsafe {
+    command.pre_exec(|| {
+      nix::unistd::setsid().map_err(std::io::Error::from)?;
+      Ok(())
+    });
+  }
+  let mut command = tokio::process::Command::from(command);
+  command
+    .kill_on_drop(true)
+    .stdin(Stdio::null())
+    .stdout(Stdio::null())
+    .stderr(Stdio::piped());
+  command
+}
+
+/// Waits until `path` holds a pid and returns it.
+#[cfg(unix)]
+async fn pid_in(path: &std::path::Path) -> nix::unistd::Pid {
+  tokio::time::timeout(std::time::Duration::from_secs(15), async {
+    loop {
+      if let Ok(text) = fs::read_to_string(path)
+        && let Ok(pid) = text.trim().parse::<i32>()
+      {
+        return nix::unistd::Pid::from_raw(pid);
+      }
+      tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+  })
+  .await
+  .expect("the chain step never started")
+}
+
+/// Whether `pid` is gone, waiting a moment for it to be reaped.
+#[cfg(unix)]
+async fn ended(pid: nix::unistd::Pid) -> bool {
+  for _ in 0..100 {
+    if nix::sys::signal::kill(pid, None).is_err() {
+      return true;
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+  }
+  false
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn in_a_terminal_the_command_keeps_dopbase_s_process_group() {
+  use super::support::terminal::Terminal;
+  use nix::sys::signal::{Signal, kill};
+  use nix::unistd::Pid;
+  let (_mode, url, task) = start_server().await;
+  let directory = TempDir::new().unwrap();
+  let runtime = directory.path().join("runtime");
+  fs::create_dir(&runtime).unwrap();
+  // The shell shares the group of its parent, Dopbase, so the terminal's
+  // Ctrl-C, resizes and job control reach it as they always did.
+  let script = r#"[ "$(ps -o pgid= -p $$)" = "$(ps -o pgid= -p $PPID)" ] || exit 40
+printf child-ready; sleep 30"#;
+  let mut command = command_for(&directory, &url);
+  command
+    .env_remove("SHELL")
+    .env("XDG_RUNTIME_DIR", &runtime)
+    .args(["run", "env_01CACHE", "--mount", "API_TOKEN", "-c", script]);
+  let mut terminal = Terminal::new(command);
+  terminal.reply("child-ready", "");
+  // A stop sent to Dopbase alone is still passed on, and the files go.
+  kill(
+    Pid::from_raw(i32::try_from(terminal.id()).unwrap()),
+    Signal::SIGTERM,
+  )
+  .unwrap();
+  assert_eq!(
+    terminal.finish().code(),
+    Some(143),
+    "{}",
+    terminal.transcript
+  );
+  let root = runtime.join(format!("dopbase-run-{}", nix::unistd::geteuid()));
+  assert_eq!(mount_sessions(&root), Vec::<String>::new());
+  task.abort();
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_signal_outside_a_terminal_reaches_every_step_of_a_chain() {
+  use nix::sys::signal::{Signal, kill};
+  use nix::unistd::Pid;
+  let (fixture, id) = mount_fixture().await;
+  let directory = fixture.directory.path();
+  let runtime = directory.join("runtime");
+  fs::create_dir(&runtime).unwrap();
+  let root = runtime.join(format!("dopbase-run-{}", nix::unistd::geteuid()));
+  // `&& true` keeps the outer shell waiting on the step, the way
+  // `npm run migrate && npm start` does. The step writes its own pid.
+  let chain = r#"sh -c 'echo $$ > "$STEP_PID"; exec sleep 30' && true"#;
+  for (case, flags, signal, code) in [
+    ("-c", vec!["-c", chain], Signal::SIGTERM, 143),
+    ("-c, SIGINT", vec!["-c", chain], Signal::SIGINT, 130),
+    (
+      "--mount -c",
+      vec!["--mount", "SSH_PRIVATE", "-c", chain],
+      Signal::SIGTERM,
+      143,
+    ),
+    (
+      "--mount -- sh -c",
+      vec!["--mount", "SSH_PRIVATE", "--", "sh", "-c", chain],
+      Signal::SIGHUP,
+      129,
+    ),
+  ] {
+    let step = directory.join(format!("step-{}.pid", case.replace([' ', ','], "-")));
+    let mut command = fixture.command();
+    command
+      .env_remove("SHELL")
+      .env("XDG_RUNTIME_DIR", &runtime)
+      .env("STEP_PID", &step)
+      .args(["run", &id])
+      .args(&flags);
+    let mut dopbase = without_a_terminal(command).spawn().unwrap();
+    let step_pid = pid_in(&step).await;
+    let dopbase_pid = Pid::from_raw(i32::try_from(dopbase.id().unwrap()).unwrap());
+    assert_ne!(
+      nix::unistd::getpgid(Some(step_pid)).unwrap(),
+      nix::unistd::getpgid(Some(dopbase_pid)).unwrap(),
+      "{case}: the command has a process group of its own"
+    );
+    kill(
+      Pid::from_raw(i32::try_from(dopbase.id().unwrap()).unwrap()),
+      signal,
+    )
+    .unwrap();
+    let status = tokio::time::timeout(std::time::Duration::from_secs(15), dopbase.wait())
+      .await
+      .unwrap_or_else(|_| panic!("{case}: dopbase did not exit after {signal}"))
+      .unwrap();
+    let step_ended = ended(step_pid).await;
+    if !step_ended {
+      let _ = kill(step_pid, Signal::SIGKILL);
+    }
+    assert!(step_ended, "{case}: the chain step outlived {signal}");
+    assert_eq!(status.code(), Some(code), "{case}");
+    if flags[0] == "--mount" {
+      assert_eq!(mount_sessions(&root), Vec::<String>::new(), "{case}");
+    }
+  }
+}
