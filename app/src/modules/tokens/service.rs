@@ -1,4 +1,8 @@
-use super::{model::*, repository};
+use super::{
+  model::*,
+  names::{self, Siblings},
+  repository,
+};
 use crate::modules::common;
 use crate::utils::time::Stamp;
 use crate::{
@@ -55,9 +59,12 @@ pub async fn create(
       "Only the runner role is supported by this token endpoint.".into(),
     )])));
   }
-  // Same rule as project and environment names.
-  let name = request.name.trim();
-  common::validate_slug(name, "TOKEN_NAME_INVALID", "Token name")?;
+  // Same rule as project and environment names. Left out or empty, the
+  // token gets a random name.
+  let requested = names::requested(request.name.as_deref());
+  if let Some(name) = requested {
+    common::validate_slug(name, "TOKEN_NAME_INVALID", "Token name")?;
+  }
   let env = authorize(state, identity, id, Level::Manage).await?;
   // A runner token reads every secret in the environment, so a stolen CLI
   // session alone can't mint one.
@@ -68,27 +75,19 @@ pub async fn create(
   let raw = token::generate(RUNNER_TOKEN_PREFIX).map_err(|_| HttpError::internal())?;
   let now = now.stamp();
   let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
-  let result = sqlx::query(
+  let name = names::claim(&mut tx, Siblings::Environment(id), requested, &now).await?;
+  sqlx::query(
     "INSERT INTO runner_tokens(id, environment_id, name, token_hash, created_by, created_at, expires_at) VALUES($1, $2, $3, $4, $5, $6, $7)",
   )
   .bind(&token_id)
   .bind(id)
-  .bind(name)
+  .bind(&name)
   .bind(token::hash(&raw))
   .bind(admin_id)
   .bind(&now)
   .bind(&expires_at)
   .execute(&mut *tx)
-  .await;
-  if let Err(error) = result {
-    if error.to_string().contains("UNIQUE") {
-      return Err(HttpError::conflict(
-        "TOKEN_ALREADY_EXISTS",
-        "A token with this name already exists in the environment.",
-      ));
-    }
-    return Err(HttpError::from(error));
-  }
+  .await?;
   common::audit(
     &mut tx,
     identity.audit_actor_type(),
@@ -107,7 +106,7 @@ pub async fn create(
     token: TokenMetadata {
       id: token_id,
       environment_id: id.into(),
-      name: name.into(),
+      name,
       created_at: now,
       expires_at,
       last_used_at: None,

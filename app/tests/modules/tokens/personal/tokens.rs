@@ -475,11 +475,12 @@ async fn replacing_an_agent_s_token_revokes_its_other_live_tokens_in_one_step() 
   };
   assert_eq!(projects(&old[0].1).await, 200);
 
+  // The new token may take the name of one it replaces.
   let (status, body) = token(
     &router,
     &owner,
     &agent,
-    json!({"name":"rotated","level":"read","replaceExisting":true}),
+    json!({"name":"first","level":"read","replaceExisting":true}),
   )
   .await;
   assert_eq!(status, 201, "{body}");
@@ -523,6 +524,41 @@ async fn replacing_an_agent_s_token_revokes_its_other_live_tokens_in_one_step() 
   assert_eq!(status, 422, "{body}");
   assert!(body["error"]["TOKEN_REPLACE_INVALID"].is_string(), "{body}");
   assert_eq!(projects(&laptop).await, 200);
+  state.db.close().await;
+}
+
+#[tokio::test]
+async fn a_personal_token_name_is_taken_only_while_its_token_is_live() {
+  let (_dir, state, router) = test_app().await;
+  let (root, _) = instance(&state, &router).await;
+  let member = person(&router, &root, "member@dopbase.com", "member").await;
+  let laptop = json!({"name":"laptop","level":"read"});
+  let (status, first) = token(&router, &member, "me", laptop.clone()).await;
+  assert_eq!(status, 201, "{first}");
+  let first = first["data"]["token"]["id"].as_str().unwrap().to_owned();
+  let (status, body) = token(&router, &member, "me", laptop.clone()).await;
+  assert_eq!(status, 409, "{body}");
+  assert!(body["error"]["TOKEN_ALREADY_EXISTS"].is_string(), "{body}");
+
+  let (status, body) = send(
+    &router,
+    "POST",
+    &format!("/api/v1/users/me/tokens/{first}/revoke"),
+    member.browser(),
+    None,
+  )
+  .await;
+  assert_eq!(status, 200, "{body}");
+  let (status, body) = token(&router, &member, "me", laptop).await;
+  assert_eq!(status, 201, "{body}");
+
+  // Left out or empty, the name is picked for you.
+  for body in [json!({"level":"read"}), json!({"name":" ","level":"read"})] {
+    let (status, created) = token(&router, &member, "me", body).await;
+    assert_eq!(status, 201, "{created}");
+    let name = created["data"]["token"]["name"].as_str().unwrap();
+    assert!(name.starts_with("token-"), "{name}");
+  }
   state.db.close().await;
 }
 
