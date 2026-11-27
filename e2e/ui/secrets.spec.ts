@@ -727,3 +727,38 @@ test(
     });
   },
 );
+
+test(
+  "without secret references the Value box and Export have no reference helpers",
+  {
+    tag: "@secrets",
+    annotation: about(
+      "References are off by default: typing ${ in Value offers nothing, and the Export dialog has no Keep references box.",
+    ),
+  },
+  async ({ page }) => {
+    const env = await app.make.environment();
+    await app.make.secret(env, "DB_USER");
+    await app.signIn(page);
+    await confirmPasswordWhenAsked(page);
+    await step("Open dev secrets and click Add secret", async () => {
+      await page.goto(secretsUrl(env));
+      await page.getByRole("button", { name: "Add secret" }).click();
+    });
+    await step("Type ${ in Value: no list opens", async () => {
+      const add = dialog(page, "Add secret");
+      const value = add.getByRole("textbox", { name: "Value" });
+      await value.click();
+      await value.pressSequentially("${DB_");
+      await expect(add.getByRole("listbox")).toHaveCount(0);
+      await expect(add.getByTestId("reference-hint")).toHaveCount(0);
+      await add.getByRole("button", { name: "Cancel" }).click();
+    });
+    await step("Click Export: there is no Keep references box", async () => {
+      await page.getByRole("button", { name: "Export" }).click();
+      await expect(
+        dialog(page, "Export secrets").getByText("Keep references"),
+      ).toHaveCount(0);
+    });
+  },
+);

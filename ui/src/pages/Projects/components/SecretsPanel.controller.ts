@@ -302,12 +302,21 @@ export function useSecretsPanelController(environmentId: Ref<string>) {
     }
   }
 
-  /** Reauthenticates and returns a serialized export for the owning dialog. */
-  async function exportSecretsFile(signal?: AbortSignal): Promise<string> {
+  /**
+   * Reauthenticates and returns a serialized export for the owning dialog.
+   * With `resolve`, references are filled in as an app gets them.
+   */
+  async function exportSecretsFile(
+    signal?: AbortSignal,
+    { resolve = false }: { resolve?: boolean } = {},
+  ): Promise<string> {
     const target = environmentId.value;
     let response: ExportSecretsResponse | undefined;
     await runWithReauth(async () => {
-      response = await secretsApi.exportSecrets(target);
+      response = await secretsApi.exportSecrets(
+        target,
+        resolve ? { references: "resolve" } : {},
+      );
     }, signal);
     if (response === undefined) throw new Error("The export returned no data.");
     return serializeEnvFile(response.entries);

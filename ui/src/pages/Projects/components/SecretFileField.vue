@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { nextTick, ref } from "vue";
 import SecretFileDrop from "./SecretFileDrop.vue";
+import SecretValueField from "./SecretValueField.vue";
 import { DbRadioCard, DbTextarea } from "~/components/ui";
 import type { SecretFileDraft, SecretValueKind } from "~/utils/file-secret";
 
@@ -20,6 +21,12 @@ defineProps<{
   disabled?: boolean;
   required?: boolean;
   hint?: string | null;
+  /**
+   * Keys a `${KEY}` reference can name, while the server has secret
+   * references on. Null keeps the plain text box.
+   */
+  referenceKeys?: readonly string[] | null;
+  environmentName?: string;
 }>();
 
 const emit = defineEmits<{
@@ -69,7 +76,19 @@ async function onTextDrop(event: DragEvent): Promise<void> {
       <p v-if="hint" class="text-xs text-ink-muted">{{ hint }}</p>
     </div>
     <div v-else @dragover.prevent @drop.prevent="onTextDrop">
+      <SecretValueField
+        v-if="referenceKeys"
+        :model-value="modelValue"
+        :keys="referenceKeys"
+        :environment-name="environmentName ?? ''"
+        name="value"
+        :disabled="disabled"
+        :required="required"
+        placeholder="paste the secret value"
+        :hint="hint"
+        @update:model-value="emit('update:modelValue', $event)" />
       <DbTextarea
+        v-else
         :model-value="modelValue"
         label="Value"
         name="value"

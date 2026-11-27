@@ -1,7 +1,17 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
+import ReferenceSuggestions from "./ReferenceSuggestions.vue";
 import { highlightEnvContent, type EnvTokenType } from "~/utils/env-highlight";
 import type { EnvFileIssue } from "~/utils/env-file";
+import {
+  closestKey,
+  insertReference,
+  openReferenceAt,
+  referenceSegments,
+  renameReference,
+  suggestKeys,
+  unknownReferences,
+} from "~/utils/secret-references";
 
 /**
  * EnvFileEditor — a lightweight, dependency-free `.env` editor.
@@ -25,6 +35,14 @@ const props = withDefaults(
     subtitle?: string;
     /** Marks the buffer as modified — drives the tab's dirty dot. */
     dirty?: boolean;
+    /**
+     * Whether the server fills in `${KEY}` references: colours them,
+     * suggests keys after `${` and notes names that match no key. The keys
+     * are the ones in the draft itself.
+     */
+    references?: boolean;
+    /** The environment the draft belongs to, for the notes. */
+    environmentName?: string;
   }>(),
   {
     issues: () => [],
@@ -34,6 +52,8 @@ const props = withDefaults(
     filename: ".env",
     subtitle: "",
     dirty: false,
+    references: false,
+    environmentName: "",
   },
 );
 
@@ -62,7 +82,56 @@ const keyCount = computed(
     ).length,
 );
 
-const tokenClass: Record<EnvTokenType, string> = {
+/** Keys the draft declares: what a reference in it can name. */
+const draftKeys = computed(
+  () =>
+    new Set(
+      lineTokens.value.flatMap((tokens) =>
+        tokens.filter((token) => token.type === "key").map((t) => t.text),
+      ),
+    ),
+);
+
+type DisplayType = EnvTokenType | "reference";
+
+/**
+ * The tokens as shown: with references on, a value is split so the
+ * references that resolve get their own colour. The text is unchanged.
+ */
+const displayTokens = computed(() =>
+  lineTokens.value.map((tokens) =>
+    tokens.flatMap((token): Array<{ text: string; type: DisplayType }> => {
+      if (
+        !props.references ||
+        (token.type !== "value" && token.type !== "quote")
+      )
+        return [token];
+      return referenceSegments(token.text, draftKeys.value).map((part) => ({
+        text: part.text,
+        type: part.kind === "reference" ? "reference" : token.type,
+      }));
+    }),
+  ),
+);
+
+/** `${NAME}` in a value that matches no key in the draft, by line. */
+const unknownNames = computed(() => {
+  if (!props.references) return [];
+  const found: Array<{ line: number; name: string; closest: string | null }> =
+    [];
+  const keys = [...draftKeys.value];
+  lineTokens.value.forEach((tokens, index) => {
+    const text = tokens
+      .filter((token) => token.type === "value" || token.type === "quote")
+      .map((token) => token.text)
+      .join("");
+    for (const name of unknownReferences(text, draftKeys.value))
+      found.push({ line: index + 1, name, closest: closestKey(name, keys) });
+  });
+  return found.slice(0, MAX_SHOWN_ISSUES);
+});
+
+const tokenClass: Record<DisplayType, string> = {
   plain: "text-ink",
   comment: "text-ink-faint italic",
   export: "text-ink-faint",
@@ -71,6 +140,7 @@ const tokenClass: Record<EnvTokenType, string> = {
   value: "text-ink-strong",
   quote: "text-ok",
   error: "text-crit underline decoration-crit/60 underline-offset-2",
+  reference: "text-accent-strong",
 };
 
 /* Caret tracking: mirrors the cursor into the status bar (Ln/Col) and
@@ -78,25 +148,127 @@ const tokenClass: Record<EnvTokenType, string> = {
 const caretLine = ref(1);
 const caretCol = ref(1);
 
+const caretIndex = ref(0);
+
 function syncCaret(el: HTMLTextAreaElement): void {
   const lines = el.value.slice(0, el.selectionStart).split("\n");
   caretLine.value = lines.length;
   caretCol.value = (lines[lines.length - 1]?.length ?? 0) + 1;
+  caretIndex.value = el.selectionStart;
+}
+
+/* Key suggestions after `${`, under the line being typed on. */
+const focused = ref(false);
+const dismissed = ref(false);
+const active = ref(0);
+const rows = ref<HTMLElement[]>([]);
+const listId = `env-editor-${Math.random().toString(36).slice(2)}-suggestions`;
+
+const openReference = computed(() => {
+  if (!props.references || !focused.value || dismissed.value) return null;
+  return openReferenceAt(props.modelValue, caretIndex.value);
+});
+const suggestions = computed(() => {
+  const open = openReference.value;
+  if (!open) return [];
+  // The key on the line being typed can't name itself.
+  const own = lineTokens.value[caretLine.value - 1]?.find(
+    (token) => token.type === "key",
+  )?.text;
+  return suggestKeys(
+    open.typed,
+    [...draftKeys.value].filter((key) => key !== own),
+  );
+});
+const listTop = computed(() => {
+  const row = rows.value[caretLine.value - 1];
+  return row ? row.offsetTop + row.offsetHeight : 0;
+});
+
+// The list sits inside the editor's scroll area. Room is added under the
+// text while it is open, and it is scrolled into view, so a line near the
+// bottom never hides it.
+watch(
+  () => suggestions.value.length > 0,
+  async (open) => {
+    if (!open) return;
+    await nextTick();
+    document
+      .getElementById(listId)
+      ?.closest<HTMLElement>('[data-testid="reference-suggestions"]')
+      ?.scrollIntoView?.({ block: "nearest" });
+  },
+);
+
+async function replaceText(text: string, caret: number): Promise<void> {
+  emit("update:modelValue", text);
+  await nextTick();
+  const el = textarea.value;
+  if (!el) return;
+  el.focus();
+  el.setSelectionRange(caret, caret);
+  syncCaret(el);
+}
+
+function pickSuggestion(key: string): void {
+  const open = openReference.value;
+  if (!open) return;
+  const next = insertReference(
+    props.modelValue,
+    caretIndex.value,
+    open.from,
+    key,
+  );
+  active.value = 0;
+  void replaceText(next.text, next.caret);
+}
+
+/** Arrow keys, Enter, Tab and Escape while the list is open. */
+function onSuggestionKey(event: KeyboardEvent): boolean {
+  const count = suggestions.value.length;
+  if (count === 0) return false;
+  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    event.preventDefault();
+    const step = event.key === "ArrowDown" ? 1 : count - 1;
+    active.value = (active.value + step) % count;
+    return true;
+  }
+  if (event.key === "Enter" || event.key === "Tab") {
+    event.preventDefault();
+    const key = suggestions.value[active.value];
+    if (key) pickSuggestion(key);
+    return true;
+  }
+  if (event.key === "Escape") {
+    event.preventDefault();
+    dismissed.value = true;
+    return true;
+  }
+  return false;
+}
+
+function useKey(from: string, to: string): void {
+  const text = renameReference(props.modelValue, from, to);
+  void replaceText(text, Math.min(caretIndex.value, text.length));
 }
 
 function onCaretMove(event: Event): void {
   syncCaret(event.target as HTMLTextAreaElement);
+  if (active.value >= suggestions.value.length) active.value = 0;
 }
 
 const textarea = ref<HTMLTextAreaElement | null>(null);
 
 function onInput(event: Event): void {
   const el = event.target as HTMLTextAreaElement;
+  dismissed.value = false;
+  active.value = 0;
   emit("update:modelValue", el.value);
   syncCaret(el);
 }
 
 function onKeydown(event: KeyboardEvent): void {
+  if (onSuggestionKey(event)) return;
   // Save shortcut — the universal editor reflex.
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
     event.preventDefault();
@@ -153,7 +325,11 @@ defineExpose({ focus });
         <div
           aria-hidden="true"
           class="block w-full py-3 font-mono text-xs leading-relaxed">
-          <div v-for="(tokens, line) in lineTokens" :key="line" class="flex">
+          <div
+            v-for="(tokens, line) in displayTokens"
+            :key="line"
+            ref="rows"
+            class="flex">
             <span
               aria-hidden="true"
               class="w-[6ch] shrink-0 select-none border-r border-line-soft bg-panel pr-[1ch] text-right"
@@ -178,6 +354,12 @@ defineExpose({ focus });
             >
           </div>
         </div>
+        <!-- Room for the key list under the last lines while it is open. -->
+        <div
+          v-if="suggestions.length > 0"
+          aria-hidden="true"
+          class="h-56"
+          data-testid="env-editor-list-room" />
         <!-- Input layer: transparent text, visible caret. -->
         <textarea
           ref="textarea"
@@ -190,6 +372,11 @@ defineExpose({ focus });
           autocapitalize="off"
           autocomplete="off"
           data-testid="env-editor-input"
+          :aria-autocomplete="references ? 'list' : undefined"
+          :aria-controls="suggestions.length > 0 ? listId : undefined"
+          :aria-activedescendant="
+            suggestions.length > 0 ? `${listId}-${active}` : undefined
+          "
           class="absolute inset-0 w-full resize-none overflow-hidden whitespace-pre-wrap break-words bg-transparent py-3 pr-[1ch] font-mono text-xs leading-relaxed text-transparent caret-accent-strong outline-none selection:bg-accent-soft placeholder:text-ink-faint disabled:opacity-50"
           :style="{ paddingLeft: `${GUTTER_CH}ch` }"
           @input="onInput"
@@ -197,7 +384,21 @@ defineExpose({ focus });
           @keyup="onCaretMove"
           @click="onCaretMove"
           @select="onCaretMove"
-          @focus="onCaretMove" />
+          @focus="
+            focused = true;
+            onCaretMove($event);
+          "
+          @blur="focused = false" />
+        <ReferenceSuggestions
+          v-if="suggestions.length > 0"
+          :id="listId"
+          class="absolute z-10"
+          :style="{ top: `${listTop}px`, left: `${GUTTER_CH}ch` }"
+          :keys="suggestions"
+          :active="active"
+          :environment-name="environmentName"
+          @hover="active = $event"
+          @pick="pickSuggestion" />
       </div>
     </div>
 
@@ -210,6 +411,27 @@ defineExpose({ focus });
         {{ issues.length }} problems
       </span>
       <span class="ml-auto hidden sm:inline">ENV · UTF-8</span>
+    </div>
+
+    <!-- Names that match no key: a note, never a problem. -->
+    <div
+      v-if="unknownNames.length > 0"
+      data-testid="env-editor-reference-hints"
+      class="flex flex-col gap-1 border-t border-line-soft bg-panel px-3 py-2">
+      <p
+        v-for="hint in unknownNames"
+        :key="`${hint.line}-${hint.name}`"
+        class="font-mono text-xs text-ink-muted">
+        Line {{ hint.line }}: no secret named {{ hint.name }} in
+        {{ environmentName }}. It is delivered as text until one exists.
+        <button
+          v-if="hint.closest"
+          type="button"
+          class="cursor-pointer text-accent-strong underline underline-offset-2"
+          @click="useKey(hint.name, hint.closest)">
+          Use {{ hint.closest }}
+        </button>
+      </p>
     </div>
 
     <!-- Problems strip -->

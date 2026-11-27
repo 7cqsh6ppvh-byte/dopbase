@@ -24,6 +24,8 @@ defineProps<{
   revealedValue: string | null;
   revealedFile: SecretFile | null;
   countdown: string;
+  /** Keys a reference can name, to colour them. Null while references are off. */
+  referenceKeys?: ReadonlySet<string> | null;
 }>();
 
 const emit = defineEmits<{ reveal: []; hide: []; download: [] }>();
@@ -47,6 +49,8 @@ const binaryTip = ref(false);
     :value="revealedValue"
     :file="revealedFile"
     :countdown="countdown"
+    :reference-keys="referenceKeys"
+    :self-key="secret.key"
     :hide-label="`Hide ${secret.key}`"
     @hide="emit('hide')">
     <template #actions>

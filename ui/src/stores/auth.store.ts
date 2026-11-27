@@ -126,6 +126,14 @@ export const useAuthStore = defineStore("auth", () => {
     return features === undefined || features.includes(feature);
   }
 
+  /**
+   * Whether the server fills in `${KEY}` references. Unknown counts as off,
+   * so a server that doesn't list features gets no reference helpers.
+   */
+  const secretReferences = computed(
+    () => session.value?.features?.includes("secret_references") === true,
+  );
+
   function setCsrf(token: string | null): void {
     csrfToken.value = token;
     persistCsrf(token);
@@ -313,6 +321,7 @@ export const useAuthStore = defineStore("auth", () => {
     isAdmin,
     can,
     hasFeature,
+    secretReferences,
     setCsrf,
     loadBootstrapStatus,
     completeSso,

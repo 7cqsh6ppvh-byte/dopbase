@@ -4,6 +4,7 @@ import SecretFileChip from "./SecretFileChip.vue";
 import { DbBadge } from "~/components/ui";
 import type { SecretFile } from "~/services/secrets.api";
 import { lineCount } from "~/utils/file-secret";
+import { referenceSegments } from "~/utils/secret-references";
 
 /**
  * RevealedValue — a revealed secret, shown where its dots were.
@@ -29,6 +30,13 @@ const props = defineProps<{
    * where something else already hides the value.
    */
   hideLabel?: string;
+  /**
+   * Keys a `${KEY}` reference can name, while the server fills them in.
+   * References to them are coloured. Null or left out: one colour.
+   */
+  referenceKeys?: ReadonlySet<string> | null;
+  /** This secret's own key, which a reference can't resolve to. */
+  selfKey?: string;
 }>();
 
 const emit = defineEmits<{ hide: [] }>();
@@ -40,6 +48,18 @@ const lines = computed(() => lineCount(props.value));
 const multiline = computed(
   () => props.file?.encoding === "text" || props.value.includes("\n"),
 );
+
+/**
+ * The value split into text and the references the server fills in, or
+ * null when nothing is coloured. A file's content is never read for them.
+ */
+const segments = computed(() => {
+  if (!props.referenceKeys || props.file) return null;
+  const keys = new Set(props.referenceKeys);
+  if (props.selfKey) keys.delete(props.selfKey);
+  const parts = referenceSegments(props.value, keys);
+  return parts.some((part) => part.kind === "reference") ? parts : null;
+});
 
 /** How long a plain value is, counted the way people count characters. */
 const length = computed(() => {
@@ -88,8 +108,19 @@ const length = computed(() => {
         class="max-h-[182px] overflow-auto rounded-control border border-accent/50 bg-canvas px-3 py-2.5 font-mono text-xs leading-5 text-accent-strong"
         tabindex="0"
         :aria-label="file ? `Content of ${file.name}` : 'Revealed value'"
-        :data-testid="file ? undefined : 'secret-revealed-text'"
-        >{{ value }}</pre>
+        :data-testid="
+          file ? undefined : 'secret-revealed-text'
+        "><template v-if="segments"
+          ><span
+            v-for="(part, index) in segments"
+            :key="index"
+            :class="
+              part.kind === 'reference' ? 'text-accent-strong' : 'text-ink-strong'
+            "
+            :data-reference="part.kind === 'reference' || undefined"
+            >{{ part.text }}</span
+          ></template
+        ><template v-else>{{ value }}</template></pre>
       <p
         v-if="lines > MAX_LINES"
         class="text-[13px] leading-[22px] text-ink-faint"
@@ -109,7 +140,19 @@ const length = computed(() => {
         tabindex="0"
         aria-label="Revealed value"
         data-testid="secret-revealed-text"
-        >{{ value }}</code
+        ><template v-if="segments"
+          ><span
+            v-for="(part, index) in segments"
+            :key="index"
+            :class="
+              part.kind === 'reference'
+                ? 'text-accent-strong'
+                : 'text-ink-strong'
+            "
+            :data-reference="part.kind === 'reference' || undefined"
+            >{{ part.text }}</span
+          ></template
+        ><template v-else>{{ value }}</template></code
       >
       <span v-else class="min-w-0 flex-1 truncate text-[13px] text-ink-faint">
         Empty value

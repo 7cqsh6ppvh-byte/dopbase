@@ -1,6 +1,7 @@
 import { createApp, h, nextTick, ref } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Level } from "~/services/access.api";
+import { useAuthStore } from "~/stores/auth.store";
 
 const { controller } = await vi.hoisted(async () => {
   const { computed, ref } = await import("vue");
@@ -1916,5 +1917,73 @@ describe("SecretsPanel dialogs and events", () => {
       )!
       .click();
     expect(controller.hideRevealed).toHaveBeenCalled();
+  });
+});
+
+describe("SecretsPanel with secret references", () => {
+  const DB_USER = { ...API_KEY, key: "DB_USER", version: 1 };
+
+  function referencesOn(): void {
+    useAuthStore().session = { features: ["secret_references"] } as never;
+  }
+
+  it("suggests the text secrets in the Value field, not files or itself", async () => {
+    referencesOn();
+    controller.secrets.value = [API_KEY, DB_USER, TLS_CERT] as never;
+    render();
+    await nextTick();
+    button("Add secret")?.click();
+    await nextTick();
+    inputValue(
+      document.querySelector<HTMLInputElement>('input[name="key"]')!,
+      "DB_USER",
+    );
+    await nextTick();
+    const field = document.querySelector<HTMLTextAreaElement>(
+      'textarea[name="value"]',
+    )!;
+    expect(
+      document.querySelector('[data-testid="secret-value-field"]'),
+    ).not.toBeNull();
+    field.focus();
+    field.value = "${";
+    field.setSelectionRange(2, 2);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    await nextTick();
+    const options = Array.from(
+      document.querySelectorAll('[role="option"]'),
+    ).map((option) => option.textContent?.trim());
+    expect(options).toEqual(["API_KEY"]);
+  });
+
+  it("keeps the plain Value box while references are off", async () => {
+    controller.secrets.value = [API_KEY] as never;
+    render();
+    await nextTick();
+    button("Add secret")?.click();
+    await nextTick();
+    expect(document.querySelector('textarea[name="value"]')).not.toBeNull();
+    expect(
+      document.querySelector('[data-testid="secret-value-field"]'),
+    ).toBeNull();
+  });
+
+  it("colours references in a revealed value, but not one to itself", async () => {
+    referencesOn();
+    controller.secrets.value = [API_KEY, DB_USER] as never;
+    render();
+    await nextTick();
+    controller.revealedKey.value = "API_KEY";
+    controller.revealedValue.value = "user=${DB_USER} self=${API_KEY} ${HOME}";
+    await nextTick();
+    const value = row("API_KEY").querySelector(
+      '[data-testid="secret-revealed-text"]',
+    )!;
+    expect(value.textContent).toBe("user=${DB_USER} self=${API_KEY} ${HOME}");
+    expect(
+      Array.from(value.querySelectorAll("[data-reference]")).map(
+        (node) => node.textContent,
+      ),
+    ).toEqual(["${DB_USER}"]);
   });
 });
