@@ -16,6 +16,18 @@ All notable changes to Dopbase are documented in this file.
   every key the filter shows. **Copy names** copies just the picked names, one
   per line, ready to paste into a chat with an AI.
 - A copy icon next to each key copies its name.
+- A secret's value can use another secret from the same environment: write
+  `${DB_PASS}` and `dopbase run` fills it in, so a password changed once
+  reaches every URL built from it. `${PORT:-5432}` falls back to 5432 when
+  `PORT` is missing or empty, and a name that matches no secret stays as text.
+  It is off until the server starts with `DOPBASE_SECRET_REFERENCES=true`. See
+  [Secret references](docs/guide/secret-references.md).
+- `dopbase export` writes the values apps get, and `--raw` writes them as
+  stored, with `${KEY}` left in place. **Export** in the web app has a
+  **Keep references** box for the same.
+- With references on, typing `${` in a value or in the `.env` editor lists the
+  keys of the environment, references are coloured, and a name that matches no
+  secret gets a note with the closest key.
 
 ### Improvement
 
