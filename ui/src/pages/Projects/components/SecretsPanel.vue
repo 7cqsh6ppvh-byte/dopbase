@@ -1,7 +1,11 @@
 <script setup lang="ts">
-import { computed, ref, toRef, watch } from "vue";
+import { computed, nextTick, ref, toRef, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useSecretsPanelController } from "./SecretsPanel.controller";
+import {
+  COPY_BLOCKED,
+  useSecretKeySelection,
+} from "./SecretKeySelection.controller";
 import { useImportSecretsDialogController } from "./ImportSecretsDialog.controller";
 import EnvFileEditor from "./EnvFileEditor.vue";
 import FirstRunChecklist from "./FirstRunChecklist.vue";
@@ -31,6 +35,7 @@ import {
   DbSkeleton,
 } from "~/components/ui";
 import {
+  CheckIcon,
   CopyIcon,
   DownloadIcon,
   EyeIcon,
@@ -141,6 +146,113 @@ const {
   discardDraft,
   backToEditing,
 } = controller;
+
+// Picking rows and copying key names. Names are on screen already, so
+// copying them reads no value.
+const {
+  selectedKeys,
+  allVisibleSelected,
+  someVisibleSelected,
+  isSelected,
+  setSelected,
+  toggleAllVisible,
+  clearSelection,
+  copiedCount,
+  copiedName,
+  copySelectedNames,
+  copyKeyName,
+} = useSecretKeySelection({
+  visible: visibleSecrets,
+  scope: environmentIdRef,
+  onCopyError: (message) => {
+    actionError.value = message;
+  },
+});
+
+/**
+ * A key split after each underscore, so a long name wraps at a word
+ * boundary instead of mid-word. `<wbr>` adds no characters, so selecting
+ * the text still copies the key as it is.
+ */
+function keyParts(key: string): string[] {
+  return key.split(/(?<=_)/);
+}
+
+/**
+ * The key whose full name is showing. A name too long for its cell is cut
+ * with "…" until it's clicked, like a value behind its dots. One thing
+ * opens at a time: showing a name hides a revealed value, and revealing a
+ * value folds the name back.
+ */
+const expandedKey = ref<string | null>(null);
+/** The table, to measure which names don't fit. */
+const tableRef = ref<HTMLElement | null>(null);
+/** Keys whose name is cut off. Only these can be clicked open. */
+const cutKeys = ref<ReadonlySet<string>>(new Set());
+
+function measureKeys(): void {
+  const table = tableRef.value;
+  if (!table) return;
+  const next = new Set<string>();
+  for (const name of table.querySelectorAll<HTMLElement>("[data-key-name]")) {
+    const key = name.dataset.keyName ?? "";
+    // An open name wraps to fit, so it stays a toggle to fold it back.
+    if (key === expandedKey.value || name.scrollWidth > name.clientWidth) {
+      next.add(key);
+    }
+  }
+  cutKeys.value = next;
+}
+
+/** Whether a key's name is cut off or open, so a click can toggle it. */
+function canExpand(key: string): boolean {
+  return expandedKey.value === key || cutKeys.value.has(key);
+}
+
+function toggleKey(key: string): void {
+  if (expandedKey.value === key) {
+    expandedKey.value = null;
+    return;
+  }
+  if (!canExpand(key)) return;
+  if (revealedKey.value !== null) hideRevealed();
+  expandedKey.value = key;
+}
+
+watch(revealedKey, (key) => {
+  if (key !== null) expandedKey.value = null;
+});
+watch(environmentIdRef, () => {
+  expandedKey.value = null;
+});
+// Measure again whenever the rows or the open name change.
+watch(
+  [visibleSecrets, expandedKey],
+  ([rows]) => {
+    const open = expandedKey.value;
+    if (open !== null && !rows?.some((secret) => secret.key === open)) {
+      expandedKey.value = null;
+    }
+    void nextTick(measureKeys);
+  },
+  { flush: "post" },
+);
+// The cell width changes with the window, so a name may start or stop fitting.
+watch(tableRef, (table, _old, onCleanup) => {
+  if (!table) return;
+  measureKeys();
+  if (typeof ResizeObserver === "undefined") return;
+  const observer = new ResizeObserver(() => measureKeys());
+  observer.observe(table);
+  onCleanup(() => observer.disconnect());
+});
+
+// A copy that works clears the note about an earlier one the browser blocked.
+watch([copiedCount, copiedName], ([count, name]) => {
+  if ((count !== null || name !== null) && actionError.value === COPY_BLOCKED) {
+    actionError.value = null;
+  }
+});
 
 type FormState =
   | {
@@ -624,9 +736,55 @@ async function confirmDelete(): Promise<void> {
       <div
         v-else-if="secrets && visibleSecrets"
         class="overflow-x-auto rounded-card border border-line bg-panel">
-        <table class="min-w-full text-left text-sm" data-testid="secrets-table">
+        <div
+          v-if="selectedKeys.length > 0"
+          class="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line-soft bg-accent-soft px-4 py-2 text-sm"
+          role="region"
+          aria-label="Selected keys"
+          data-testid="secrets-selection">
+          <span class="font-medium text-ink-strong">
+            {{ selectedKeys.length }} selected
+          </span>
+          <DbButton
+            size="sm"
+            data-testid="secrets-copy-names"
+            @click="copySelectedNames">
+            <CheckIcon v-if="copiedCount !== null" class="h-4 w-4 text-ok" />
+            <CopyIcon v-else class="h-4 w-4" />
+            {{
+              copiedCount === null
+                ? "Copy names"
+                : `Copied ${copiedCount} key ${copiedCount === 1 ? "name" : "names"}`
+            }}
+          </DbButton>
+          <DbButton
+            size="sm"
+            variant="ghost"
+            data-testid="secrets-clear-selection"
+            @click="clearSelection">
+            Clear
+          </DbButton>
+          <span class="sr-only" aria-live="polite">{{
+            copiedCount === null
+              ? ""
+              : `Copied ${copiedCount} key ${copiedCount === 1 ? "name" : "names"}`
+          }}</span>
+        </div>
+        <table
+          ref="tableRef"
+          class="min-w-full text-left text-sm"
+          data-testid="secrets-table">
           <thead>
             <tr class="border-b border-line-soft">
+              <th class="h-11 w-10 pl-4 pr-0">
+                <DbCheckbox
+                  :model-value="allVisibleSelected"
+                  :indeterminate="someVisibleSelected"
+                  :disabled="visibleSecrets.length === 0"
+                  aria-label="Select every key shown"
+                  data-testid="secrets-select-all"
+                  @update:model-value="toggleAllVisible" />
+              </th>
               <th class="h-11 px-4 font-medium text-ink-muted">Key</th>
               <th
                 class="hidden h-11 px-4 font-medium text-ink-muted sm:table-cell">
@@ -644,7 +802,7 @@ async function confirmDelete(): Promise<void> {
           <tbody>
             <tr v-if="visibleSecrets.length === 0">
               <td
-                colspan="4"
+                colspan="5"
                 class="px-4 py-8 text-center text-ink-muted"
                 data-testid="secrets-no-match">
                 No keys match “{{ filter.trim() }}”.
@@ -656,14 +814,71 @@ async function confirmDelete(): Promise<void> {
               class="group border-b border-line-soft transition-colors last:border-b-0 hover:bg-raised"
               :class="revealedKey === secret.key ? 'bg-raised' : ''"
               data-testid="secret-row"
-              :data-key="secret.key">
+              :data-key="secret.key"
+              :data-selected="isSelected(secret.key) || undefined">
+              <td class="w-10 py-2.5 pl-4 pr-0 align-top">
+                <div class="flex min-h-8 items-center">
+                  <DbCheckbox
+                    :model-value="isSelected(secret.key)"
+                    :aria-label="`Select ${secret.key}`"
+                    data-testid="secret-select"
+                    @update:model-value="setSelected(secret.key, $event)" />
+                </div>
+              </td>
               <td
                 class="h-[52px] w-full max-w-0 px-4 py-2.5 align-top sm:w-[30%]">
                 <p
-                  class="flex min-h-8 items-center font-mono text-sm leading-[22px] text-ink-strong">
-                  <span class="truncate" :title="secret.key">
-                    {{ secret.key }}
-                  </span>
+                  class="flex min-h-8 items-center gap-1 font-mono text-sm leading-[22px] text-ink-strong">
+                  <component
+                    :is="canExpand(secret.key) ? 'button' : 'span'"
+                    :type="canExpand(secret.key) ? 'button' : undefined"
+                    class="min-w-0 rounded-control text-left"
+                    :class="[
+                      expandedKey === secret.key
+                        ? '[overflow-wrap:anywhere]'
+                        : 'truncate',
+                      canExpand(secret.key)
+                        ? 'cursor-pointer hover:text-ink-strong focus-visible:outline-2 focus-visible:outline-accent'
+                        : '',
+                    ]"
+                    :aria-expanded="
+                      canExpand(secret.key)
+                        ? expandedKey === secret.key
+                        : undefined
+                    "
+                    :title="
+                      !canExpand(secret.key)
+                        ? undefined
+                        : expandedKey === secret.key
+                          ? 'Click to shorten'
+                          : 'Click to show the full name'
+                    "
+                    :data-key-name="secret.key"
+                    data-testid="secret-key"
+                    @click="toggleKey(secret.key)">
+                    <template v-if="expandedKey === secret.key"
+                      ><template
+                        v-for="(part, index) in keyParts(secret.key)"
+                        :key="index"
+                        >{{ part }}<wbr /></template></template
+                    ><template v-else>{{ secret.key }}</template>
+                  </component>
+                  <button
+                    type="button"
+                    class="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-control text-ink-faint transition-colors hover:bg-line hover:text-ink-strong focus-visible:text-ink-strong group-hover:text-ink-muted group-focus-within:text-ink-muted"
+                    :aria-label="
+                      copiedName === secret.key
+                        ? `Copied ${secret.key}`
+                        : `Copy key ${secret.key}`
+                    "
+                    :title="copiedName === secret.key ? 'Copied' : 'Copy key'"
+                    data-testid="secret-copy-key"
+                    @click="copyKeyName(secret.key)">
+                    <CheckIcon
+                      v-if="copiedName === secret.key"
+                      class="h-3.5 w-3.5 text-ok" />
+                    <CopyIcon v-else class="h-3.5 w-3.5" />
+                  </button>
                 </p>
                 <p class="text-[13px] text-ink-muted md:hidden">
                   v{{ secret.version }} · {{ formatAge(secret.updatedAt) }}
