@@ -193,6 +193,11 @@ pub mod secrets {
     super::with_query(&export(environment_id), "files", "exclude")
   }
 
+  /// The export with `${KEY}` references filled in, as an app gets them.
+  pub fn export_resolved(environment_id: &str) -> String {
+    super::with_query(&export(environment_id), "references", "resolve")
+  }
+
   pub fn runtime(environment_id: &str) -> String {
     super::render(RUNTIME, &[("environment_id", environment_id)])
   }

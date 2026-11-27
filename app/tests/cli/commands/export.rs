@@ -251,6 +251,44 @@ async fn runner_fixture() -> (super::support::Fixture, String, Value) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn export_writes_final_values_and_raw_keeps_references() {
+  use super::support::output;
+  let fixture = super::support::Fixture::new().await;
+  let id = fixture.environment().await;
+  fixture
+    .request(
+      reqwest::Method::POST,
+      &format!("/api/v1/environments/{id}/secrets/import"),
+      Some(json!({"mode":"merge","entries":[
+        {"key":"DB_USER","value":"app"},
+        {"key":"DB_URL","value":"pgsql://${DB_USER}@db"}
+      ]})),
+    )
+    .await;
+  let created = fixture
+    .json(&["token", "create", &id, "--name", "pipeline"])
+    .await;
+  let token = created["plaintextToken"].as_str().unwrap();
+  let export = |extra: &'static [&'static str]| {
+    let mut command = fixture.command();
+    command
+      .env("DOPBASE_TOKEN", token)
+      .args(["export", &id, "--stdout"])
+      .args(extra);
+    output(command, None)
+  };
+  let resolved = export(&[]).await;
+  assert!(resolved.status.success(), "{resolved:?}");
+  assert_eq!(resolved.stdout, b"DB_URL=pgsql://app@db\nDB_USER=app\n");
+  let raw = export(&["--raw"]).await;
+  assert!(raw.status.success(), "{raw:?}");
+  assert_eq!(
+    raw.stdout,
+    b"DB_URL=\"pgsql://${DB_USER}@db\"\nDB_USER=app\n"
+  );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn runner_export_uses_injected_and_saved_credentials_and_audits_the_snapshot() {
   use super::support::{failure, output, success};
   let (fixture, id, created) = runner_fixture().await;

@@ -20,6 +20,7 @@ pub(crate) async fn execute(
     stdout,
     format,
     force,
+    raw,
   } = args;
   if output.is_none() && !stdout {
     bail!("export requires --output <FILE> or --stdout");
@@ -30,13 +31,14 @@ pub(crate) async fn execute(
   let format = ExportFormat::for_output(output.as_deref(), format);
   let api = client::export_client(server).await?;
   let env = environment::resolve_environment(&api, &environment).await?;
-  let data = api
-    .request(
-      Method::POST,
-      &api::secrets::export(environment::env_id(&env)?),
-      None,
-    )
-    .await?;
+  let id = environment::env_id(&env)?;
+  // Final values, as `dopbase run` gets them, unless asked for the stored text.
+  let path = if raw {
+    api::secrets::export(id)
+  } else {
+    api::secrets::export_resolved(id)
+  };
+  let data = api.request(Method::POST, &path, None).await?;
   let entries = parse_entries(&data)?;
   let rendered = secret_format::render(&entries, format)?;
   if stdout {
