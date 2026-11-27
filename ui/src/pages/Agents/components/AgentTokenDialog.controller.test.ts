@@ -68,15 +68,15 @@ beforeEach(() => {
 });
 
 describe("useAgentTokenDialog", () => {
-  it("asks for a name before creating anything", async () => {
+  it("leaves an empty name out so the server picks one", async () => {
     const { dialog } = await openDialog();
 
     expect(dialog.namePlaceholder.value).toBe("review-bot-token");
-    expect(await dialog.submit()).toBe(false);
-    expect(dialog.nameError.value).toBe(
-      "Name the token, like review-bot-token.",
-    );
-    expect(agentsApi.createAgentToken).not.toHaveBeenCalled();
+    expect(await dialog.submit()).toBe(true);
+    expect(dialog.nameError.value).toBeNull();
+    expect(
+      vi.mocked(agentsApi.createAgentToken).mock.calls.at(-1)?.[1],
+    ).not.toHaveProperty("name");
   });
 
   it("refuses a name that isn't a slug", async () => {
@@ -307,7 +307,7 @@ describe("useAgentTokenDialog", () => {
 
     expect(await dialog.submit()).toBe(false);
     expect(dialog.nameError.value).toBe(
-      "This agent already has a token with that name.",
+      "A live token of this agent already has this name. Revoke it or pick another name.",
     );
     expect(dialog.error.value).toBeNull();
   });

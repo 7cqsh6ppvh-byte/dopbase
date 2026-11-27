@@ -98,7 +98,7 @@ async function save(): Promise<void> {
         :placeholder="auditOnly ? 'splunk-forwarder' : 'claude-laptop'"
         mono
         :error="nameError"
-        hint="Name it after where it's used." />
+        hint="Optional. Name it after where it's used, or leave it empty for a random name." />
       <div
         v-if="!auditOnly"
         class="flex flex-col gap-1.5"

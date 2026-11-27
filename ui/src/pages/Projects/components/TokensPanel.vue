@@ -118,13 +118,10 @@ const createSummary = computed(() => {
 const createdScope = ref("");
 
 async function submitCreate(): Promise<void> {
+  // Left empty, the server picks a random name.
   const name = newName.value.trim();
-  if (name === "") {
-    createError.value = "Enter a token name.";
-    return;
-  }
   // Same rule as environment names, so a name works in scripts and logs.
-  if (!isValidSlug(name)) {
+  if (name !== "" && !isValidSlug(name)) {
     createError.value =
       "Use lowercase letters, numbers and single hyphens, starting with a letter. 63 characters at most.";
     return;
@@ -320,7 +317,7 @@ const expiresClass: Record<string, string> = {
             placeholder="deploy-prod"
             mono
             :error="createError"
-            hint="Lowercase letters, numbers and hyphens. Name it after the app or pipeline that will use it."
+            hint="Optional. Lowercase letters, numbers and hyphens. Leave it empty for a random name."
             @input="createError = null" />
           <DbInput
             :model-value="

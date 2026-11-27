@@ -118,7 +118,9 @@ describe("useTokensPanelController", () => {
     );
     const c = makeController();
     await expect(c.create("deploy")).rejects.toBeDefined();
-    expect(c.actionError.value).toBe("A token with this name already exists.");
+    expect(c.actionError.value).toBe(
+      "A live token already has this name. Revoke it or pick another name.",
+    );
   });
 
   it("passes a selected custom expiry to the API", async () => {
@@ -134,6 +136,19 @@ describe("useTokensPanelController", () => {
       role: "runner",
       expiresIn: "12h",
     });
+  });
+
+  it("leaves an empty name out so the server picks one", async () => {
+    vi.mocked(tokensApi.listTokens).mockResolvedValue([]);
+    vi.mocked(tokensApi.createToken).mockResolvedValueOnce({
+      token,
+      plaintextToken: "dbs_secret",
+    });
+    const c = makeController();
+    await c.create("", "12h");
+    expect(
+      vi.mocked(tokensApi.createToken).mock.calls.at(-1)?.[1].name,
+    ).toBeUndefined();
   });
 
   it("revokes and reloads", async () => {
