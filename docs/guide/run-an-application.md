@@ -75,6 +75,10 @@ With `--mount`, read the file's path from the variable, as `"$SSH_PRIVATE"` or
 dopbase run ops/production --mount SSH_PRIVATE -c 'ssh -i "$SSH_PRIVATE" root@203.0.113.10 uptime && echo done'
 ```
 
+`{KEY}` in an argument is a file path on your machine. `${KEY}` inside a
+secret's value is something else: a
+[secret reference](/guide/secret-references), filled in on the server.
+
 ## Deployment configuration
 
 Application servers should use a runner token. A runner token belongs to one

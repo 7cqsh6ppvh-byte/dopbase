@@ -518,6 +518,15 @@ dopbase export payment-service/staging --output secrets.toml
 dopbase export payment-service/staging --stdout --format yaml
 ```
 
+When the server has [secret references](/guide/secret-references) on, export
+writes the values apps get, with `${KEY}` filled in. Add `--raw` to write the
+values as stored, with the references left in place, for a backup or to move
+secrets to another environment:
+
+```bash
+dopbase export payment-service/staging --stdout --raw
+```
+
 To inject secrets into an existing container, use Docker format:
 
 ```bash

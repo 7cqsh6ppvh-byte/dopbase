@@ -323,6 +323,10 @@ const config = defineConfig({
           items: [
             { text: "Import a .env file", link: "/guide/import-env" },
             { text: "Run an application", link: "/guide/run-an-application" },
+            {
+              text: "Secret references",
+              link: "/guide/secret-references",
+            },
             { text: "AI agent access", link: "/guide/ai-agent-access" },
             { text: "Single sign-on", link: "/guide/single-sign-on" },
             { text: "Sign in with Google", link: "/guide/sso-google" },

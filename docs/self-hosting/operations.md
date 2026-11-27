@@ -39,14 +39,15 @@ only metadata.
 
 ## Optional features
 
-Three features are off until you turn them on in `server.toml` or with an
+Four features are off until you turn them on in `server.toml` or with an
 environment variable. Restart the server after changing them.
 
-| Setting      | Environment variable | What it turns on                                                        |
-| ------------ | -------------------- | ----------------------------------------------------------------------- |
-| `sso`        | `DOPBASE_SSO`        | [Single sign-on](/guide/single-sign-on) with an OpenID Connect provider |
-| `rbac`       | `DOPBASE_RBAC`       | Adding and editing people, groups, and the access they're given         |
-| `rbac_roles` | `DOPBASE_RBAC_ROLES` | Custom roles. Needs `rbac` as well                                      |
+| Setting             | Environment variable        | What it turns on                                                                  |
+| ------------------- | --------------------------- | --------------------------------------------------------------------------------- |
+| `sso`               | `DOPBASE_SSO`               | [Single sign-on](/guide/single-sign-on) with an OpenID Connect provider           |
+| `rbac`              | `DOPBASE_RBAC`              | Adding and editing people, groups, and the access they're given                   |
+| `rbac_roles`        | `DOPBASE_RBAC_ROLES`        | Custom roles. Needs `rbac` as well                                                |
+| `secret_references` | `DOPBASE_SECRET_REFERENCES` | [`${KEY}` in a secret's value](/guide/secret-references), filled in for your apps |
 
 ```toml
 sso = true
@@ -72,6 +73,10 @@ With `rbac_roles` off, nobody creates, edits, or deletes custom roles, or gives
 one to anyone. People who already hold a custom role keep it. Setting
 `rbac_roles` without `rbac` leaves custom roles off, and the server prints a
 warning when it starts.
+
+With `secret_references` off, every value goes to apps exactly as written,
+`${...}` included. Turning it on changes what an app gets for any stored value
+that contains `${NAME}` where `NAME` is a secret in the same environment.
 
 ### People limit
 
