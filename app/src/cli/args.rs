@@ -207,8 +207,8 @@ pub enum Command {
   /// always runs its own environment. Secret values are passed to the child
   /// process only and are never printed. A successful fetch refreshes an
   /// encrypted local cache. If the server is unavailable, the last cache for
-  /// the same server, environment, and credential is used. Everything after
-  /// `--` is the command to run.
+  /// the same server, environment, and credential is used. The command goes
+  /// after `--`, or in one string with `--command`.
   #[command(after_help = run::HELP)]
   Run(RunArgs),
   /// Inspect and clean the encrypted runtime cache for the active server.

@@ -2,8 +2,9 @@
 //!
 //! Some tools only take a path: `ssh -i`, a Java keystore, a service account
 //! file. A mounted secret is written to a file only the current user can
-//! read, its variable is set to that path, and `{KEY}` in the command is
-//! replaced by it. A binary file secret is decoded first.
+//! read, its variable is set to that path, and `{KEY}` in the arguments
+//! after `--` is replaced by it. A `--command` string is left alone: it
+//! reads the path from `$KEY`. A binary file secret is decoded first.
 //!
 //! A plain `dopbase run` replaces itself with the command. A mounted run
 //! can't, because something has to delete the files afterwards, so Dopbase
@@ -26,6 +27,7 @@ use anyhow::{Context, Result, bail};
 use tempfile::TempDir;
 use zeroize::Zeroizing;
 
+use super::launch::Launch;
 use crate::{cli::secret_file, models::SecretInput, modules::secrets::model::SecretFile};
 
 const SESSION_PREFIX: &str = "session-";
@@ -187,7 +189,7 @@ pub fn substitute(
 /// Writes the mounted secrets, runs the command with their paths, deletes
 /// the files and returns the command's exit code.
 pub(super) async fn run(
-  command: &[String],
+  launch: &Launch,
   inject: Vec<SecretInput>,
   mount: &[SecretInput],
   files: &BTreeMap<String, SecretFile>,
@@ -202,15 +204,8 @@ pub(super) async fn run(
       .map_err(|_| anyhow::anyhow!("the folder for mounted secrets has a path that is not text"))?;
     paths.insert(secret.key.as_str(), path);
   }
-  let arguments: Vec<String> = command
-    .iter()
-    .map(|argument| substitute(argument, &paths))
-    .collect();
-  let (program, rest) = arguments
-    .split_first()
-    .context("run requires a child command")?;
-  let mut child = tokio::process::Command::new(program);
-  child.args(rest).env_remove("DOPBASE_TOKEN");
+  let (program, mut child) = launch.command(&paths)?;
+  child.env_remove("DOPBASE_TOKEN");
   for entry in inject {
     child.env(entry.key, entry.value);
   }

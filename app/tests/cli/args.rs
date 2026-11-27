@@ -88,6 +88,60 @@ fn run_preserves_child_token_flags_after_the_separator() {
 }
 
 #[test]
+fn run_takes_a_shell_string_with_c_or_command() {
+  for flag in ["-c", "--command"] {
+    let cli = Cli::try_parse_from([
+      "dopbase",
+      "run",
+      "env_482731",
+      flag,
+      "npm run migrate && npm start",
+    ])
+    .unwrap();
+    let Command::Run(RunArgs {
+      environment,
+      shell_command,
+      command,
+      ..
+    }) = cli.command
+    else {
+      panic!("expected run command");
+    };
+    assert_eq!(environment.as_deref(), Some("env_482731"));
+    assert_eq!(
+      shell_command.as_deref(),
+      Some("npm run migrate && npm start")
+    );
+    assert!(command.is_empty());
+  }
+  // Both forms still parse: `run` refuses them before signing in, with a
+  // message that names both.
+  let cli = Cli::try_parse_from(["dopbase", "run", "-c", "true", "--", "true"]).unwrap();
+  let Command::Run(RunArgs {
+    shell_command,
+    command,
+    ..
+  }) = cli.command
+  else {
+    panic!("expected run command");
+  };
+  assert_eq!(shell_command.as_deref(), Some("true"));
+  assert_eq!(command, ["true"]);
+  // `-c` after `--` belongs to the child.
+  let cli = Cli::try_parse_from(["dopbase", "run", "--", "sh", "-c", "exit 7"]).unwrap();
+  let Command::Run(RunArgs {
+    shell_command,
+    command,
+    ..
+  }) = cli.command
+  else {
+    panic!("expected run command");
+  };
+  assert_eq!(shell_command, None);
+  assert_eq!(command, ["sh", "-c", "exit 7"]);
+}
+
+#[test]
 fn run_selection_flags_repeat_and_split_on_commas() {
   let cli = Cli::try_parse_from([
     "dopbase",
@@ -1099,6 +1153,7 @@ fn other_incomplete_commands_show_full_help() {
     &["dopbase", "token", "create", "payment-service/production"],
     &["dopbase", "run"],
     &["dopbase", "run", "--"],
+    &["dopbase", "run", "env_482731"],
     &["dopbase", "admin", "reset-password"],
     &["dopbase", "admin", "passcode"],
     &["dopbase", "restore"],
