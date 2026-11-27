@@ -6,6 +6,11 @@ import * as authApi from "~/services/auth.api";
 import { ApiError } from "~/services/http.client";
 import { useAuthStore } from "~/stores/auth.store";
 import { browserSession } from "~/tests/browser-session";
+import { pendingRoute } from "~/navigation/progress";
+import type { RouteLocationNormalized } from "vue-router";
+import { prefetchRoute } from "~/navigation/prefetch";
+import { modalsSuspended } from "~/composable/modal-suspension";
+import { mountController } from "~/tests/mount-controller";
 
 const { routerPush, routerReplace, route } = await vi.hoisted(async () => {
   const { reactive } = await import("vue");
@@ -25,6 +30,7 @@ vi.mock("vue-router", () => ({
 }));
 
 vi.mock("~/services/auth.api");
+vi.mock("~/navigation/prefetch", () => ({ prefetchRoute: vi.fn() }));
 
 beforeEach(() => {
   freshPinia();
@@ -33,7 +39,13 @@ beforeEach(() => {
   route.path = "/projects/p/billing/e/env_1";
   route.fullPath = "/projects/p/billing/e/env_1";
   sessionStorage.clear();
+  pendingRoute.value = null;
 });
+
+/** Pretends the router is on its way to `path`. */
+function headTo(path: string): void {
+  pendingRoute.value = { path } as RouteLocationNormalized;
+}
 
 async function loginAdmin(): Promise<void> {
   vi.mocked(authApi.login).mockResolvedValueOnce(browserSession());
@@ -94,6 +106,55 @@ describe("useDashboardLayoutController", () => {
     route.path = "/account";
     await nextTick();
     expect(c.activePage.value).toBeNull();
+  });
+
+  it("marks the sidebar item a click is loading", async () => {
+    const c = useDashboardLayoutController();
+    expect(c.pendingPage.value).toBeNull();
+
+    headTo("/users/usr_1");
+    await nextTick();
+    expect(c.pendingPage.value).toBe("users");
+
+    pendingRoute.value = null;
+    await nextTick();
+    expect(c.pendingPage.value).toBeNull();
+  });
+
+  it("names no one while there is no session", () => {
+    const c = useDashboardLayoutController();
+    expect(c.email.value).toBe("");
+    expect(c.roleName.value).toBe("");
+  });
+
+  it("lets other dialogs show again once the layout closes", () => {
+    useAuthStore().sessionExpired = true;
+    const { unmount } = mountController(() => useDashboardLayoutController());
+    expect(modalsSuspended.value).toBe(true);
+
+    unmount();
+    expect(modalsSuspended.value).toBe(false);
+  });
+
+  it("starts loading the page a sidebar link points at", () => {
+    const c = useDashboardLayoutController();
+    c.prefetch("users");
+
+    expect(prefetchRoute).toHaveBeenCalledWith(
+      expect.objectContaining({ push: routerPush }),
+      { name: "users" },
+    );
+  });
+
+  it("marks nothing for a move within the open page or off the sidebar", async () => {
+    const c = useDashboardLayoutController();
+    headTo("/projects/billing/prod/secrets");
+    await nextTick();
+    expect(c.pendingPage.value).toBeNull();
+
+    headTo("/account");
+    await nextTick();
+    expect(c.pendingPage.value).toBeNull();
   });
 
   it("logs out and routes to the login screen with loggingOut state", async () => {

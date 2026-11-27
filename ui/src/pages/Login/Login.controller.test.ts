@@ -72,6 +72,38 @@ describe("useLoginController", () => {
     expect(store.isAuthenticated).toBe(true);
   });
 
+  it("stays busy until the next page has opened", async () => {
+    vi.mocked(authApi.login).mockResolvedValueOnce(browserSession());
+    let open!: () => void;
+    routerPush.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        open = resolve;
+      }),
+    );
+    const c = login();
+    c.email.value = "a@b.c";
+    c.password.value = "pw";
+    const done = c.submit();
+    await vi.waitFor(() => expect(routerPush).toHaveBeenCalled());
+    expect(c.submitting.value).toBe(true);
+
+    open();
+    await done;
+    expect(c.submitting.value).toBe(false);
+  });
+
+  it("stops being busy when the next page fails to open", async () => {
+    vi.mocked(authApi.login).mockResolvedValueOnce(browserSession());
+    routerPush.mockRejectedValueOnce(new Error("offline"));
+    const c = login();
+    c.email.value = "a@b.c";
+    c.password.value = "pw";
+
+    await expect(c.submit()).resolves.toBeUndefined();
+    expect(c.submitting.value).toBe(false);
+    expect(c.formError.value).toBeNull();
+  });
+
   it.each(["/projects/p/acme/e/env_1", "/audit"])(
     "routes to the safe internal redirect target %s after sign-in",
     async (redirect) => {

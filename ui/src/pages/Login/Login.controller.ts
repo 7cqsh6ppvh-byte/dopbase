@@ -120,9 +120,18 @@ export function useLoginController() {
     submitting.value = true;
     try {
       await auth.login(email.value.trim().toLowerCase(), password.value);
-      router.push(safeRedirect() ?? { name: "projects" });
     } catch (error) {
       mapApiError(error);
+      submitting.value = false;
+      return;
+    }
+    // The button stays busy until the next page is on screen: over a slow
+    // network its file can take a moment to arrive.
+    try {
+      await router.push(safeRedirect() ?? { name: "projects" });
+    } catch {
+      // A page that didn't load is reported by the navigation progress
+      // dialog. The person is signed in either way.
     } finally {
       submitting.value = false;
     }
