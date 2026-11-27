@@ -53,7 +53,8 @@ test(
     await openSecrets(page, env);
     const add = dialog(page, "Add secret");
     const value = add.getByRole("textbox", { name: "Value" });
-    const suggestions = add.getByRole("listbox", { name: "Secrets in dev" });
+    // The list floats over the page, at the caret.
+    const suggestions = page.getByRole("listbox", { name: "Secrets in dev" });
 
     await step("Click Add secret and type the key DB_URL", async () => {
       await page.getByRole("button", { name: "Add secret" }).click();
@@ -68,7 +69,9 @@ test(
           "DB_PASS",
           "DB_USER",
         ]);
-        await expect(add).toContainText("Enter inserts ${DB_PASS}");
+        await expect(page.getByTestId("reference-suggestions")).toContainText(
+          "Enter inserts ${DB_PASS}",
+        );
       },
     );
     await step("Arrow down and Enter insert ${DB_USER}", async () => {
@@ -265,7 +268,7 @@ test(
       const value = add.getByRole("textbox", { name: "Value" });
       await value.click();
       await value.pressSequentially("${");
-      await expect(add.getByRole("option")).toHaveText(["DB_USER"]);
+      await expect(page.getByRole("option")).toHaveText(["DB_USER"]);
     });
     await step("Close it", async () => {
       await page.keyboard.press("Escape");

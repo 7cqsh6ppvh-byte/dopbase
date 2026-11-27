@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
 import ReferenceSuggestions from "./ReferenceSuggestions.vue";
+import { useAnchoredPopup } from "~/composable/anchored-popup";
 import { highlightEnvContent, type EnvTokenType } from "~/utils/env-highlight";
 import type { EnvFileIssue } from "~/utils/env-file";
 import {
@@ -161,7 +162,6 @@ function syncCaret(el: HTMLTextAreaElement): void {
 const focused = ref(false);
 const dismissed = ref(false);
 const active = ref(0);
-const rows = ref<HTMLElement[]>([]);
 const listId = `env-editor-${Math.random().toString(36).slice(2)}-suggestions`;
 
 const openReference = computed(() => {
@@ -180,25 +180,40 @@ const suggestions = computed(() => {
     [...draftKeys.value].filter((key) => key !== own),
   );
 });
-const listTop = computed(() => {
-  const row = rows.value[caretLine.value - 1];
-  return row ? row.offsetTop + row.offsetHeight : 0;
+
+// The list floats at the caret: a marker sits there in the caret's line.
+const marker = ref<HTMLElement | null>(null);
+// The marker sits inside the loop over lines, so it is set by a function.
+function setMarker(element: unknown): void {
+  marker.value = element instanceof HTMLElement ? element : null;
+}
+const popup = ref<HTMLElement | null>(null);
+const listOpen = computed(() => suggestions.value.length > 0);
+const { style: popupStyle, place } = useAnchoredPopup(marker, popup, listOpen);
+watch([listOpen, caretIndex, () => props.modelValue], () => place(), {
+  flush: "post",
 });
 
-// The list sits inside the editor's scroll area. Room is added under the
-// text while it is open, and it is scrolled into view, so a line near the
-// bottom never hides it.
-watch(
-  () => suggestions.value.length > 0,
-  async (open) => {
-    if (!open) return;
-    await nextTick();
-    document
-      .getElementById(listId)
-      ?.closest<HTMLElement>('[data-testid="reference-suggestions"]')
-      ?.scrollIntoView?.({ block: "nearest" });
-  },
-);
+/** The caret's line cut at the caret, while the list is open. */
+const caretLineParts = computed(() => {
+  if (!listOpen.value) return null;
+  const tokens = displayTokens.value[caretLine.value - 1] ?? [];
+  const before: Array<{ text: string; type: DisplayType }> = [];
+  const after: Array<{ text: string; type: DisplayType }> = [];
+  let at = 0;
+  const column = caretCol.value - 1;
+  for (const token of tokens) {
+    const end = at + token.text.length;
+    if (end <= column) before.push(token);
+    else if (at >= column) after.push(token);
+    else {
+      before.push({ ...token, text: token.text.slice(0, column - at) });
+      after.push({ ...token, text: token.text.slice(column - at) });
+    }
+    at = end;
+  }
+  return { before, after };
+});
 
 async function replaceText(text: string, caret: number): Promise<void> {
   emit("update:modelValue", text);
@@ -325,11 +340,7 @@ defineExpose({ focus });
         <div
           aria-hidden="true"
           class="block w-full py-3 font-mono text-xs leading-relaxed">
-          <div
-            v-for="(tokens, line) in displayTokens"
-            :key="line"
-            ref="rows"
-            class="flex">
+          <div v-for="(tokens, line) in displayTokens" :key="line" class="flex">
             <span
               aria-hidden="true"
               class="w-[6ch] shrink-0 select-none border-r border-line-soft bg-panel pr-[1ch] text-right"
@@ -344,22 +355,30 @@ defineExpose({ focus });
             ><span
               class="min-w-0 flex-1 whitespace-pre-wrap break-words pr-[1ch]"
               :class="line + 1 === caretLine ? 'bg-raised' : ''"
-              ><template v-if="tokens.length === 0">&#8203;</template
-              ><span
-                v-for="(token, tokenIndex) in tokens"
-                :key="tokenIndex"
-                :class="tokenClass[token.type]"
-                >{{ token.text }}</span
+              ><template v-if="caretLineParts && line + 1 === caretLine"
+                ><span
+                  v-for="(token, tokenIndex) in caretLineParts.before"
+                  :key="`b${tokenIndex}`"
+                  :class="tokenClass[token.type]"
+                  >{{ token.text }}</span
+                ><span :ref="setMarker" data-testid="caret-marker" /><span
+                  v-for="(token, tokenIndex) in caretLineParts.after"
+                  :key="`a${tokenIndex}`"
+                  :class="tokenClass[token.type]"
+                  >{{ token.text }}</span
+                ></template
+              ><template v-else
+                ><template v-if="tokens.length === 0">&#8203;</template
+                ><span
+                  v-for="(token, tokenIndex) in tokens"
+                  :key="tokenIndex"
+                  :class="tokenClass[token.type]"
+                  >{{ token.text }}</span
+                ></template
               ></span
             >
           </div>
         </div>
-        <!-- Room for the key list under the last lines while it is open. -->
-        <div
-          v-if="suggestions.length > 0"
-          aria-hidden="true"
-          class="h-56"
-          data-testid="env-editor-list-room" />
         <!-- Input layer: transparent text, visible caret. -->
         <textarea
           ref="textarea"
@@ -389,16 +408,21 @@ defineExpose({ focus });
             onCaretMove($event);
           "
           @blur="focused = false" />
-        <ReferenceSuggestions
-          v-if="suggestions.length > 0"
-          :id="listId"
-          class="absolute z-10"
-          :style="{ top: `${listTop}px`, left: `${GUTTER_CH}ch` }"
-          :keys="suggestions"
-          :active="active"
-          :environment-name="environmentName"
-          @hover="active = $event"
-          @pick="pickSuggestion" />
+        <Teleport to="body">
+          <div
+            v-if="listOpen"
+            ref="popup"
+            class="fixed z-[55] w-80 max-w-[calc(100vw-1rem)]"
+            :style="popupStyle">
+            <ReferenceSuggestions
+              :id="listId"
+              :keys="suggestions"
+              :active="active"
+              :environment-name="environmentName"
+              @hover="active = $event"
+              @pick="pickSuggestion" />
+          </div>
+        </Teleport>
       </div>
     </div>
 

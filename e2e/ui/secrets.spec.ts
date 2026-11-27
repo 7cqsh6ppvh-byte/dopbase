@@ -750,7 +750,7 @@ test(
       const value = add.getByRole("textbox", { name: "Value" });
       await value.click();
       await value.pressSequentially("${DB_");
-      await expect(add.getByRole("listbox")).toHaveCount(0);
+      await expect(page.getByRole("listbox")).toHaveCount(0);
       await expect(add.getByTestId("reference-hint")).toHaveCount(0);
       await add.getByRole("button", { name: "Cancel" }).click();
     });

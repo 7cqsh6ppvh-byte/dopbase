@@ -52,7 +52,7 @@ test(
         await add.getByLabel("Key").fill(key);
         await value.click();
         await value.pressSequentially("pgsql://${DB_U");
-        await add.getByRole("option", { name: "DB_USER" }).click();
+        await page.getByRole("option", { name: "DB_USER" }).click();
         await value.pressSequentially(":${DB_P");
         await value.press("Enter");
         await value.pressSequentially(`@${host}:5432/billing`);

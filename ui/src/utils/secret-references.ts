@@ -98,6 +98,30 @@ export function referenceSegments(
 }
 
 /**
+ * `segments` cut in two at `index`, a position in their joined text, so a
+ * marker can sit at the caret without changing how anything is coloured.
+ */
+export function splitSegmentsAt(
+  segments: readonly ReferenceSegment[],
+  index: number,
+): { before: ReferenceSegment[]; after: ReferenceSegment[] } {
+  const before: ReferenceSegment[] = [];
+  const after: ReferenceSegment[] = [];
+  let at = 0;
+  for (const segment of segments) {
+    const end = at + segment.text.length;
+    if (end <= index) before.push(segment);
+    else if (at >= index) after.push(segment);
+    else {
+      before.push({ ...segment, text: segment.text.slice(0, index - at) });
+      after.push({ ...segment, text: segment.text.slice(index - at) });
+    }
+    at = end;
+  }
+  return { before, after };
+}
+
+/**
  * Names in `text` written as `${NAME}`, without a fallback, that match no
  * key. Each name once, in the order they first appear.
  */

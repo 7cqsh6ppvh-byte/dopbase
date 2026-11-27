@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import ReferenceSuggestions from "./ReferenceSuggestions.vue";
+import { useAnchoredPopup } from "~/composable/anchored-popup";
 import {
   closestKey,
   insertReference,
   openReferenceAt,
   referenceSegments,
   renameReference,
+  splitSegmentsAt,
   suggestKeys,
   unknownReferences,
 } from "~/utils/secret-references";
@@ -73,6 +75,17 @@ const suggestions = computed(() =>
   open.value ? suggestKeys(open.value.typed, props.keys) : [],
 );
 const showList = computed(() => suggestions.value.length > 0);
+
+/* The list floats at the caret: a marker sits there in the coloured copy. */
+const marker = ref<HTMLElement | null>(null);
+const popup = ref<HTMLElement | null>(null);
+const { style: popupStyle, place } = useAnchoredPopup(marker, popup, showList);
+const split = computed(() =>
+  showList.value ? splitSegmentsAt(segments.value, caret.value) : null,
+);
+watch([showList, caret, () => props.modelValue], () => place(), {
+  flush: "post",
+});
 
 function track(): void {
   const el = textarea.value;
@@ -159,16 +172,38 @@ function useKey(from: string, to: string): void {
             aria-hidden="true"
             class="value-text min-h-[7.25rem] whitespace-pre-wrap break-words pb-2.5 pl-3.5 pr-3.5 pt-1 font-mono text-base leading-relaxed text-ink-strong sm:text-xs"
             data-testid="secret-value-overlay">
-            <span
-              v-for="(segment, index) in segments"
-              :key="index"
-              :class="
-                segment.kind === 'reference'
-                  ? 'text-accent-strong'
-                  : 'text-ink-strong'
-              "
-              :data-reference="segment.kind === 'reference' || undefined"
-              >{{ segment.text }}</span
+            <template v-if="split"
+              ><span
+                v-for="(segment, index) in split.before"
+                :key="`b${index}`"
+                :class="
+                  segment.kind === 'reference'
+                    ? 'text-accent-strong'
+                    : 'text-ink-strong'
+                "
+                >{{ segment.text }}</span
+              ><span ref="marker" data-testid="caret-marker" /><span
+                v-for="(segment, index) in split.after"
+                :key="`a${index}`"
+                :class="
+                  segment.kind === 'reference'
+                    ? 'text-accent-strong'
+                    : 'text-ink-strong'
+                "
+                >{{ segment.text }}</span
+              ></template
+            ><template v-else
+              ><span
+                v-for="(segment, index) in segments"
+                :key="index"
+                :class="
+                  segment.kind === 'reference'
+                    ? 'text-accent-strong'
+                    : 'text-ink-strong'
+                "
+                :data-reference="segment.kind === 'reference' || undefined"
+                >{{ segment.text }}</span
+              ></template
             >&#8203;
           </div>
           <textarea
@@ -202,14 +237,21 @@ function useKey(from: string, to: string): void {
       </div>
     </div>
 
-    <ReferenceSuggestions
-      v-if="showList"
-      :id="listId"
-      :keys="suggestions"
-      :active="active"
-      :environment-name="environmentName"
-      @hover="active = $event"
-      @pick="pick" />
+    <Teleport to="body">
+      <div
+        v-if="showList"
+        ref="popup"
+        class="fixed z-[55] w-80 max-w-[calc(100vw-1rem)]"
+        :style="popupStyle">
+        <ReferenceSuggestions
+          :id="listId"
+          :keys="suggestions"
+          :active="active"
+          :environment-name="environmentName"
+          @hover="active = $event"
+          @pick="pick" />
+      </div>
+    </Teleport>
 
     <template v-if="unknown.length > 0">
       <p

@@ -87,6 +87,19 @@ describe("SecretValueField", () => {
     mount();
     await type("pgsql://${DB_");
     expect(options()).toEqual(["DB_PASS", "DB_URL", "DB_USER"]);
+    // The list floats at the caret, outside the field and the dialog body.
+    const list = document.querySelector(
+      '[data-testid="reference-suggestions"]',
+    )!;
+    expect(list.parentElement?.className).toContain("fixed");
+    expect(
+      document
+        .querySelector('[data-testid="secret-value-field"]')
+        ?.contains(list),
+    ).toBe(false);
+    expect(
+      document.querySelector('[data-testid="caret-marker"]'),
+    ).not.toBeNull();
     expect(textarea().getAttribute("aria-controls")).toBeTruthy();
     expect(document.body.textContent).toContain("Secrets in prod");
 

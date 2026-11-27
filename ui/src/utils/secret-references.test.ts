@@ -7,6 +7,7 @@ import {
   referenceSegments,
   renameReference,
   scanReferences,
+  splitSegmentsAt,
   suggestKeys,
   unknownReferences,
 } from "./secret-references";
@@ -158,5 +159,26 @@ describe("renameReference", () => {
         "DB_PASS",
       ),
     ).toBe("${DB_PASS} ${DB_PASSWORD:-x} ${OTHER}");
+  });
+});
+
+describe("splitSegmentsAt", () => {
+  it("cuts the segments at an index and keeps each one's kind", () => {
+    const segments = referenceSegments(
+      "pg://${DB_USER}@db",
+      new Set(["DB_USER"]),
+    );
+    expect(splitSegmentsAt(segments, 9)).toEqual({
+      before: [
+        { text: "pg://", kind: "text" },
+        { text: "${DB", kind: "reference" },
+      ],
+      after: [
+        { text: "_USER}", kind: "reference" },
+        { text: "@db", kind: "text" },
+      ],
+    });
+    expect(splitSegmentsAt(segments, 0).before).toEqual([]);
+    expect(splitSegmentsAt(segments, 18).after).toEqual([]);
   });
 });
