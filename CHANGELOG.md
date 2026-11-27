@@ -27,10 +27,14 @@ All notable changes to Dopbase are documented in this file.
   **Keep references** box for the same.
 - With references on, typing `${` in a value or in the `.env` editor lists the
   keys of the environment, references are coloured, and a name that matches no
-  secret gets a note with the closest key.
+  secret gets a note with the closest key. A revealed value that has references
+  gets a **Show references** switch; turn it on to see the value apps get.
 
 ### Improvement
 
+- Hovering a hidden value says a click reveals it for 30 seconds and logs it.
+  The countdown on a revealed value now reads **Hide in 28s**, and clicking it
+  hides the value.
 - `dopbase run` skips a stored secret named `ZDOTDIR` unless `--only` names
   it, because zsh loads code from that folder.
 - With no terminal, `dopbase run --mount` sends a stop signal to the command's
