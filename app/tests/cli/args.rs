@@ -1150,7 +1150,8 @@ fn other_incomplete_commands_show_full_help() {
     &["dopbase", "env", "clone", "payment-service/local"],
     &["dopbase", "import"],
     &["dopbase", "export", "payment-service/production"],
-    &["dopbase", "token", "create", "payment-service/production"],
+    // The name is optional, so only the environment is missing here.
+    &["dopbase", "token", "create"],
     &["dopbase", "run"],
     &["dopbase", "run", "--"],
     &["dopbase", "run", "env_482731"],

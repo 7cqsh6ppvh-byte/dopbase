@@ -40,6 +40,8 @@ pub(crate) async fn execute(
         output::print_json(&data)?;
       } else {
         let token = data.get("token").unwrap_or(&serde_json::Value::Null);
+        // The server picks a name when none was given.
+        let name = output::string(token, "name");
         output::print_success(&format!("Created token {name} for {environment}."));
         output::print_fields(&[
           ("ID:", output::string(token, "id")),
@@ -172,6 +174,8 @@ async fn personal(
         output::print_json(&data)?;
       } else {
         let token = data.get("token").unwrap_or(&serde_json::Value::Null);
+        // The server picks a name when none was given.
+        let name = output::string(token, "name");
         output::print_success(&format!("Created personal token {name}."));
         output::print_fields(&[
           ("ID:", output::string(token, "id")),
