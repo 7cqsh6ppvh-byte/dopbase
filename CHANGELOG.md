@@ -29,6 +29,8 @@ All notable changes to Dopbase are documented in this file.
   keys of the environment, references are coloured, and a name that matches no
   secret gets a note with the closest key. A revealed value that has references
   gets a **Show references** switch; turn it on to see the value apps get.
+- Token names are optional. Leave the name empty in the web app, or leave out
+  `--name` in the CLI, and Dopbase picks one such as `token-7kq2mx`.
 
 ### Improvement
 
@@ -53,6 +55,15 @@ All notable changes to Dopbase are documented in this file.
   the documentation. Each one ends with where the server runs and its version,
   and **Dopbase** there links to dopbase.com.
 - The CLI approval code boxes fill the width of the form.
+- Token lists leave out tokens revoked or expired more than 30 days ago, so
+  they stay quick however often tokens rotate. The audit log keeps them.
+
+### Fixed
+
+- A revoked or expired token no longer keeps its name, so a new token can use
+  it. An AI agent's replacement token can also take the old token's name.
+- The sign-in page no longer jumps when the form appears. The placeholder
+  shown while it loads now has the form's shape.
 
 ## 0.2.1 - 2026-11-22
 
