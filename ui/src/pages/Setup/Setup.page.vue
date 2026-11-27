@@ -28,7 +28,6 @@ import type { PasswordStrength } from "./recovery-kit";
 const {
   mode,
   step,
-  hosting,
   setupToken,
   tokenFromLink,
   email,
@@ -88,7 +87,6 @@ const strengthText: Record<PasswordStrength, string> = {
   fair: "text-warn",
   strong: "text-ok",
 };
-const version = __APP_VERSION__;
 
 const fileInputRef = ref<HTMLInputElement | null>(null);
 const keyFileInputRef = ref<HTMLInputElement | null>(null);
@@ -391,10 +389,6 @@ function clearKeyFile(): void {
         </DbButton>
       </form>
     </div>
-
-    <template #footer>
-      <span>{{ hosting }}, Dopbase {{ version }}</span>
-    </template>
 
     <template #aside>
       <SetupSteps :current="step === 'recovery' ? 2 : 1" />

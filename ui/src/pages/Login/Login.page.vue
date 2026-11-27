@@ -20,7 +20,6 @@ const {
   ssoError,
   loadMethods,
   host,
-  hosting,
   version,
   capsLock,
   trackCapsLock,
@@ -49,7 +48,7 @@ const ssoOnly = computed(
 </script>
 
 <template>
-  <AuthLayout>
+  <AuthLayout :version="version">
     <h1 class="text-[28px] font-semibold leading-tight text-ink-strong">
       Sign in
     </h1>
@@ -172,7 +171,6 @@ const ssoOnly = computed(
         class="underline underline-offset-4 hover:text-ink">
         Trouble signing in?
       </RouterLink>
-      <span v-if="version">{{ hosting }}, Dopbase {{ version }}</span>
     </template>
   </AuthLayout>
 </template>
