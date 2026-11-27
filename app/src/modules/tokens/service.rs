@@ -8,7 +8,7 @@ use crate::utils::time::Stamp;
 use crate::{
   constants::{
     errors::TOKEN_SCOPE_INVALID,
-    limits::{RUNNER_TOKEN_DEFAULT_DAYS, RUNNER_TOKEN_MAX_DAYS},
+    limits::{DEAD_TOKEN_LIST_DAYS, RUNNER_TOKEN_DEFAULT_DAYS, RUNNER_TOKEN_MAX_DAYS},
     tokens::{RUNNER_TOKEN_ID_PREFIX, RUNNER_TOKEN_PREFIX},
   },
   extractors::{require_person, require_recent_auth},
@@ -26,7 +26,8 @@ pub async fn list(
 ) -> Result<Vec<TokenMetadata>, HttpError> {
   require_person(identity)?;
   authorize(state, identity, id, Level::Manage).await?;
-  Ok(repository::list(state.db.pool(), id).await?)
+  let cutoff = (Utc::now() - Duration::days(DEAD_TOKEN_LIST_DAYS)).stamp();
+  Ok(repository::list(state.db.pool(), id, &cutoff).await?)
 }
 /// How long a new runner token lives: 90 days unless asked otherwise, and
 /// never longer than a year.

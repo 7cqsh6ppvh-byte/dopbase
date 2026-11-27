@@ -4,7 +4,10 @@ use super::{
 };
 use crate::utils::time::Stamp;
 use crate::{
-  constants::tokens::{PERSONAL_TOKEN_ID_PREFIX, PERSONAL_TOKEN_PREFIX},
+  constants::{
+    limits::DEAD_TOKEN_LIST_DAYS,
+    tokens::{PERSONAL_TOKEN_ID_PREFIX, PERSONAL_TOKEN_PREFIX},
+  },
   extractors::{
     require_browser, require_capability, require_mutation, require_person,
     require_recent_browser_auth,
@@ -120,7 +123,8 @@ pub async fn list(
       require_capability(identity, Capability::UsersView)?;
     }
   }
-  Ok(repository::list(state.db.pool(), &target.id).await?)
+  let cutoff = (Utc::now() - Duration::days(DEAD_TOKEN_LIST_DAYS)).stamp();
+  Ok(repository::list(state.db.pool(), &target.id, &cutoff).await?)
 }
 
 /// Who may create the token: the account for itself, the owner of an AI

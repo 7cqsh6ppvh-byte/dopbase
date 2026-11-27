@@ -24,9 +24,12 @@ impl Siblings<'_> {
     now: &str,
   ) -> Result<bool, sqlx::Error> {
     let (sql, holder) = match self {
-      // Tokens brought over from 0.1.x may never expire.
+      // A runner token's expiry may be empty, meaning never. That case is
+      // its own EXISTS so each one seeks runner_tokens_live_name_idx
+      // instead of reading every unrevoked token with the name.
       Self::Environment(id) => (
-        "SELECT EXISTS(SELECT 1 FROM runner_tokens WHERE environment_id = $1 AND name = $2 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > $3))",
+        "SELECT EXISTS(SELECT 1 FROM runner_tokens WHERE environment_id = $1 AND name = $2 AND revoked_at IS NULL AND expires_at > $3) \
+          OR EXISTS(SELECT 1 FROM runner_tokens WHERE environment_id = $1 AND name = $2 AND revoked_at IS NULL AND expires_at IS NULL)",
         id,
       ),
       Self::Account(id) => (

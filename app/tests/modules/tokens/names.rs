@@ -112,15 +112,85 @@ async fn a_runner_token_name_is_taken_only_while_its_token_is_live() {
   let (status, body, _) = call(&router, "POST", &path, Some(&admin), deploy).await;
   assert_eq!(status, 201, "{body}");
 
+  let third = body["data"]["token"]["id"].as_str().unwrap().to_owned();
+
+  // The list keeps the token revoked just now; the one that expired long
+  // ago has left it.
   let (status, list, _) = call(&router, "GET", &path, Some(&admin), None).await;
   assert_eq!(status, 200, "{list}");
-  let named = list["data"]
+  let listed: Vec<&str> = list["data"]
     .as_array()
     .unwrap()
     .iter()
     .filter(|token| token["name"] == "deploy")
-    .count();
-  assert_eq!(named, 3, "{list}");
+    .map(|token| token["id"].as_str().unwrap())
+    .collect();
+  assert_eq!(listed.len(), 2, "{list}");
+  assert!(
+    listed.contains(&first.as_str()) && listed.contains(&third.as_str()),
+    "{list}"
+  );
+  state.db.close().await;
+}
+
+#[tokio::test]
+async fn a_runner_token_list_drops_tokens_dead_for_over_30_days() {
+  use app::utils::time::Stamp;
+  use chrono::{Duration, Utc};
+  let (_directory, state, router, admin, environment_id) = admin_environment().await;
+  let path = format!("/api/v1/environments/{environment_id}/tokens");
+  let mut ids = Vec::new();
+  for name in [
+    "revoked-long-ago",
+    "revoked-lately",
+    "expired-long-ago",
+    "live",
+  ] {
+    let (status, body, _) = call(
+      &router,
+      "POST",
+      &path,
+      Some(&admin),
+      Some(json!({"name": name, "role": "runner"})),
+    )
+    .await;
+    assert_eq!(status, 201, "{body}");
+    ids.push(body["data"]["token"]["id"].as_str().unwrap().to_owned());
+  }
+  let days_ago = |days: i64| (Utc::now() - Duration::days(days)).stamp();
+  for (sql, when, id) in [
+    (
+      "UPDATE runner_tokens SET revoked_at = ? WHERE id = ?",
+      days_ago(31),
+      &ids[0],
+    ),
+    (
+      "UPDATE runner_tokens SET revoked_at = ? WHERE id = ?",
+      days_ago(29),
+      &ids[1],
+    ),
+    (
+      "UPDATE runner_tokens SET expires_at = ? WHERE id = ?",
+      days_ago(31),
+      &ids[2],
+    ),
+  ] {
+    sqlx::query(sql)
+      .bind(when)
+      .bind(id)
+      .execute(state.db.pool())
+      .await
+      .unwrap();
+  }
+  let (status, list, _) = call(&router, "GET", &path, Some(&admin), None).await;
+  assert_eq!(status, 200, "{list}");
+  let names: Vec<&str> = list["data"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .map(|token| token["name"].as_str().unwrap())
+    .collect();
+  assert_eq!(names, ["live", "revoked-lately"], "{list}");
   state.db.close().await;
 }
 

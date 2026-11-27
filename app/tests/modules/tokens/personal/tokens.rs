@@ -559,6 +559,47 @@ async fn a_personal_token_name_is_taken_only_while_its_token_is_live() {
     let name = created["data"]["token"]["name"].as_str().unwrap();
     assert!(name.starts_with("token-"), "{name}");
   }
+
+  // The revoked laptop token stays listed for 30 days, then only the audit
+  // log has it.
+  let ids = |list: &Value| -> Vec<String> {
+    list["data"]
+      .as_array()
+      .unwrap()
+      .iter()
+      .map(|token| token["id"].as_str().unwrap().to_owned())
+      .collect()
+  };
+  let (status, list) = send(
+    &router,
+    "GET",
+    "/api/v1/users/me/tokens",
+    member.browser(),
+    None,
+  )
+  .await;
+  assert_eq!(status, 200, "{list}");
+  assert!(ids(&list).contains(&first), "{list}");
+  sqlx::query("UPDATE personal_tokens SET revoked_at = ? WHERE id = ?")
+    .bind(app::utils::time::Stamp::stamp(
+      &(chrono::Utc::now() - chrono::Duration::days(31)),
+    ))
+    .bind(&first)
+    .execute(state.db.pool())
+    .await
+    .unwrap();
+  let (status, list) = send(
+    &router,
+    "GET",
+    "/api/v1/users/me/tokens",
+    member.browser(),
+    None,
+  )
+  .await;
+  assert_eq!(status, 200, "{list}");
+  let after = ids(&list);
+  assert!(!after.contains(&first), "{after:?}");
+  assert_eq!(after.len(), 3, "{after:?}");
   state.db.close().await;
 }
 
