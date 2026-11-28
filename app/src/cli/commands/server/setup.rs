@@ -78,15 +78,15 @@ pub(super) async fn execute(
       prompt::email("Root email:", CliCancelled::Setup)?
     }
   };
-  let password = Zeroizing::new(if generated {
-    token::generate("")?
+  let password = if generated {
+    Zeroizing::new(token::generate("")?)
   } else {
     prompt::new_password(
       "Root password:",
       "Confirm root password:",
       CliCancelled::Setup,
     )?
-  });
+  };
   let credentials = service::prepare_root(&email, password.to_string())
     .await
     .map_err(cli_error)?;

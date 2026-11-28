@@ -71,7 +71,7 @@ pub fn load_any(server: &ResolvedServer) -> Result<Option<SavedLogin>> {
   })?;
   let nonce_start = MAGIC.len() + 1;
   let nonce_end = nonce_start + NONCE_LENGTH;
-  let cipher = XChaCha20Poly1305::new_from_slice(&key).expect("validated 32-byte session key");
+  let cipher = XChaCha20Poly1305::new((&*key).into());
   let clear = cipher
     .decrypt(
       XNonce::from_slice(&stored[nonce_start..nonce_end]),
@@ -122,7 +122,7 @@ pub fn save(
   })?);
   let mut nonce = [0_u8; NONCE_LENGTH];
   getrandom::fill(&mut nonce)?;
-  let cipher = XChaCha20Poly1305::new_from_slice(&key).expect("validated 32-byte session key");
+  let cipher = XChaCha20Poly1305::new((&*key).into());
   let ciphertext = cipher
     .encrypt(
       XNonce::from_slice(&nonce),
@@ -180,16 +180,16 @@ fn secure_directory(path: &Path) -> Result<()> {
 fn load_or_create_key(
   path: &Path,
   session_exists: bool,
-) -> Result<Zeroizing<Vec<u8>>> {
+) -> Result<Zeroizing<[u8; KEY_LENGTH]>> {
   if path.exists() {
     return read_key(path);
   }
   if session_exists {
     bail!("saved Dopbase session key is missing. Run dopbase logout and dopbase login");
   }
-  let mut generated = Zeroizing::new(vec![0_u8; KEY_LENGTH]);
-  getrandom::fill(&mut generated)?;
-  if let Err(error) = private_file::write(path, &generated, false) {
+  let mut generated = Zeroizing::new([0_u8; KEY_LENGTH]);
+  getrandom::fill(generated.as_mut_slice())?;
+  if let Err(error) = private_file::write(path, generated.as_slice(), false) {
     if path.exists() {
       return read_key(path);
     }
@@ -198,11 +198,15 @@ fn load_or_create_key(
   Ok(generated)
 }
 
-fn read_key(path: &Path) -> Result<Zeroizing<Vec<u8>>> {
-  let key = Zeroizing::new(fs::read(path)?);
-  if key.len() != KEY_LENGTH {
+/// The key as the 32 bytes the cipher takes, so nothing after this has to
+/// check its length again.
+fn read_key(path: &Path) -> Result<Zeroizing<[u8; KEY_LENGTH]>> {
+  let stored = Zeroizing::new(fs::read(path)?);
+  let mut key = Zeroizing::new([0_u8; KEY_LENGTH]);
+  if stored.len() != KEY_LENGTH {
     bail!("session key must contain exactly {KEY_LENGTH} bytes");
   }
+  key.copy_from_slice(&stored);
   Ok(key)
 }
 

@@ -190,7 +190,8 @@ pub struct Credential {
 pub struct ApiClient {
   pub base_url: String,
   client: reqwest::Client,
-  token: Option<String>,
+  /// Wiped when the client is dropped.
+  token: Option<Zeroizing<String>>,
 }
 
 const MAX_RUNTIME_RESPONSE_BYTES: u64 = 4 * 1024 * 1024;
@@ -214,7 +215,8 @@ impl ApiClient {
         .https_only(https_only)
         .tls_built_in_root_certs(https_only)
         .build()?,
-      token,
+      // Moved in, so the buffer wiped on drop is the caller's own.
+      token: token.map(Zeroizing::new),
     })
   }
   pub async fn request(
@@ -272,7 +274,7 @@ impl ApiClient {
   ) -> Result<reqwest::RequestBuilder> {
     let request = self.client.request(method, self.url(path)?);
     Ok(if let Some(token) = &self.token {
-      request.bearer_auth(token)
+      request.bearer_auth(token.as_str())
     } else {
       request
     })
@@ -310,7 +312,7 @@ impl ApiClient {
     let response = request
       .send()
       .await
-      .map_err(|error| transport_error(error, &self.base_url, classify_availability))?;
+      .map_err(|error| transport_error(&error, &self.base_url, classify_availability))?;
     version_check::note(response.headers());
     Ok(response)
   }
@@ -330,11 +332,14 @@ impl ApiClient {
     let bytes = if classify_availability {
       read_limited_response(response, MAX_RUNTIME_RESPONSE_BYTES).await?
     } else {
-      response
-        .bytes()
-        .await
-        .context("failed to read server response body")?
-        .to_vec()
+      // Takes the buffer over when this is its only owner, so the wipe
+      // below reaches the body itself. A shared buffer is still copied.
+      Vec::from(
+        response
+          .bytes()
+          .await
+          .context("failed to read server response body")?,
+      )
     };
     let bytes = Zeroizing::new(bytes);
     let mut value: Value = match serde_json::from_slice(&bytes) {
@@ -407,8 +412,8 @@ impl ApiClient {
         .unwrap_or_else(|| format!("server returned {status}"));
       bail!(errors);
     }
-    let bytes = response.bytes().await?.to_vec();
-    Ok(bytes)
+    // No copy of a download that can be hundreds of megabytes.
+    Ok(Vec::from(response.bytes().await?))
   }
 
   pub async fn upload_multipart(
@@ -485,7 +490,7 @@ impl ApiClient {
       request = request.header(api::bootstrap::SETUP_TOKEN_HEADER, setup_token);
     }
     if let Some(token) = &self.token {
-      request = request.bearer_auth(token);
+      request = request.bearer_auth(token.as_str());
     }
     let response = self.send(request, false).await?;
     let status = response.status();
@@ -515,13 +520,14 @@ impl ApiClient {
   pub(crate) fn credential_token(&self) -> Result<&str> {
     self
       .token
-      .as_deref()
+      .as_ref()
+      .map(|token| token.as_str())
       .context("Dopbase authentication is required")
   }
 }
 
 fn transport_error(
-  error: reqwest::Error,
+  error: &reqwest::Error,
   base_url: &str,
   classify_availability: bool,
 ) -> anyhow::Error {
@@ -544,7 +550,7 @@ Check DNS, TLS, proxy, and network settings, then try again."
   if classify_availability {
     return AvailabilityError::new(message).into();
   }
-  if connection_refused(&error) {
+  if connection_refused(error) {
     return UnreachableError { message }.into();
   }
   anyhow::anyhow!(message)
@@ -679,7 +685,7 @@ pub async fn login(
   let request = client.request(
     Method::POST,
     api::auth::LOGIN,
-    Some(json!({"email":email,"password":password,"sessionKind":"cli"})),
+    Some(json!({"email":email,"password":password.as_str(),"sessionKind":"cli"})),
   );
   let data = tokio::select! {
     result = request => result?,
@@ -912,7 +918,7 @@ pub(crate) fn local_hostname() -> Option<String> {
   }
 }
 
-async fn prompt_login(server: &ResolvedServer) -> Result<(String, String)> {
+async fn prompt_login(server: &ResolvedServer) -> Result<(String, Zeroizing<String>)> {
   let server_url = server.url.clone();
   let mut prompt = tokio::task::spawn_blocking(move || prompt_credentials(&server_url));
   tokio::select! {
@@ -925,7 +931,7 @@ async fn prompt_login(server: &ResolvedServer) -> Result<(String, String)> {
   }
 }
 
-fn prompt_credentials(server_url: &str) -> Result<(String, String)> {
+fn prompt_credentials(server_url: &str) -> Result<(String, Zeroizing<String>)> {
   eprintln!("Dopbase login\nServer: {server_url}\n");
   let email = prompt::email("Email:", CliCancelled::Login)?;
   let password = prompt::password("Password:", false, CliCancelled::Login)?;
@@ -1038,7 +1044,7 @@ impl HumanClient {
         let request = client.request(
           Method::POST,
           api::auth::REAUTHENTICATE,
-          Some(json!({"password":password})),
+          Some(json!({"password":password.as_str()})),
         );
         tokio::select! {
           result = request => { result?; }
@@ -1112,13 +1118,13 @@ pub(crate) async fn ensure_recent_authentication(client: &ApiClient) -> Result<(
     .request(
       Method::POST,
       api::auth::REAUTHENTICATE,
-      Some(json!({"password":password})),
+      Some(json!({"password":password.as_str()})),
     )
     .await?;
   Ok(())
 }
 
-async fn prompt_password_confirmation() -> Result<String> {
+async fn prompt_password_confirmation() -> Result<Zeroizing<String>> {
   eprintln!("Password confirmation required.");
   let mut prompt = tokio::task::spawn_blocking(|| {
     prompt::password("Password:", false, CliCancelled::PasswordConfirmation)

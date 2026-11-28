@@ -158,11 +158,11 @@ pub(crate) async fn execute(
           if !io::stdin().is_terminal() {
             bail!("use --stdin or --file when setting a secret non-interactively");
           }
-          Some(Zeroizing::new(prompt::password(
+          Some(prompt::password(
             "Secret value:",
             true,
             client::CliCancelled::SecretInput,
-          )?))
+          )?)
         }
       };
       let value: &str = match (&local, &typed) {

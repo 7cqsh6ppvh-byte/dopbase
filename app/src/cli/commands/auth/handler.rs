@@ -56,13 +56,13 @@ pub(crate) async fn login(
   Ok(0)
 }
 
-fn read_runner_token() -> Result<String> {
+fn read_runner_token() -> Result<zeroize::Zeroizing<String>> {
   let token = if io::stdin().is_terminal() {
     prompt::password("Runner token:", false, client::CliCancelled::TokenInput)?
   } else {
-    let mut token = String::new();
-    io::stdin().read_to_string(&mut token)?;
-    token.trim().to_owned()
+    let mut piped = zeroize::Zeroizing::new(String::new());
+    io::stdin().read_to_string(&mut piped)?;
+    zeroize::Zeroizing::new(piped.trim().to_owned())
   };
   if token.is_empty() {
     bail!("Runner token cannot be empty.");
