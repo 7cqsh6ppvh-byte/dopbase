@@ -391,13 +391,13 @@ pub async fn delete(
 }
 
 /// How many AI agents this person owns.
-pub async fn owned_count(
-  pool: &SqlitePool,
+pub async fn owned_count<'e>(
+  executor: impl sqlx::SqliteExecutor<'e>,
   id: &str,
 ) -> Result<i64, sqlx::Error> {
   sqlx::query_scalar("SELECT COUNT(*) FROM agents WHERE owner_id=$1")
     .bind(id)
-    .fetch_one(pool)
+    .fetch_one(executor)
     .await
 }
 

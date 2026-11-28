@@ -66,7 +66,11 @@ pub async fn create(
   if let Some(name) = requested {
     common::validate_slug(name, "TOKEN_NAME_INVALID", "Token name")?;
   }
-  let env = authorize(state, identity, id, Level::Manage).await?;
+  let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
+  // Checked under the write lock, so a grant revoked a moment ago is seen.
+  let (env, _) =
+    crate::modules::environments::service::authorize_in(&mut tx, identity, id, Level::Manage)
+      .await?;
   // A runner token reads every secret in the environment, so a stolen CLI
   // session alone can't mint one.
   require_recent_auth(identity)?;
@@ -75,7 +79,6 @@ pub async fn create(
   let token_id = token::public_id(RUNNER_TOKEN_ID_PREFIX);
   let raw = token::generate(RUNNER_TOKEN_PREFIX).map_err(|_| HttpError::internal())?;
   let now = now.stamp();
-  let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
   let name = names::claim(&mut tx, Siblings::Environment(id), requested, &now).await?;
   sqlx::query(
     "INSERT INTO runner_tokens(id, environment_id, name, token_hash, created_by, created_at, expires_at) VALUES($1, $2, $3, $4, $5, $6, $7)",

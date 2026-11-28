@@ -1,6 +1,6 @@
 use std::fs;
 
-use app::services::db::{DbClient, MIGRATOR};
+use app::services::db::{DbClient, MIGRATOR, is_unique_violation};
 use app::services::legacy_schema::LEGACY_MIGRATOR;
 
 #[tokio::test]
@@ -138,6 +138,57 @@ async fn migrations_apply_rollback_and_reapply() {
   assert_schema_objects(&db, "table", &TABLES, true).await;
   assert_schema_objects(&db, "index", &INDEXES, true).await;
   assert_schema_objects(&db, "trigger", &TRIGGERS, true).await;
+  db.close().await;
+}
+
+/// What the SQLite that sqlx bundles reports for the refusals the services
+/// tell apart: a taken name and a repeated id are both unique violations,
+/// and a delete stopped by `ON DELETE RESTRICT` is neither that nor what
+/// sqlx calls a foreign key violation.
+#[tokio::test]
+async fn constraint_refusals_are_reported_by_kind() {
+  let db = DbClient::connect("sqlite::memory:").await.unwrap();
+  MIGRATOR.run(db.pool()).await.unwrap();
+  let insert_project = |id: &'static str, name: &'static str| {
+    sqlx::query("INSERT INTO projects(id,name,created_at,updated_at) VALUES($1,$2,'now','now')")
+      .bind(id)
+      .bind(name)
+  };
+  insert_project("prj_one", "payments")
+    .execute(db.pool())
+    .await
+    .unwrap();
+
+  let taken_name = insert_project("prj_two", "payments")
+    .execute(db.pool())
+    .await
+    .unwrap_err();
+  assert!(is_unique_violation(&taken_name), "{taken_name}");
+
+  let repeated_id = insert_project("prj_one", "billing")
+    .execute(db.pool())
+    .await
+    .unwrap_err();
+  assert!(is_unique_violation(&repeated_id), "{repeated_id}");
+
+  for statement in [
+    "INSERT INTO accounts(id,kind,is_root,role_id,created_at,updated_at) VALUES('usr_owner','user',0,'rol_member','now','now')",
+    "INSERT INTO users(id,email,password_hash) VALUES('usr_owner','owner@dopbase.com','hash')",
+    "INSERT INTO accounts(id,kind,is_root,role_id,created_at,updated_at) VALUES('agt_one','agent',0,'rol_member','now','now')",
+    "INSERT INTO agents(id,name,owner_id) VALUES('agt_one','deploy-bot','usr_owner')",
+  ] {
+    sqlx::query(statement).execute(db.pool()).await.unwrap();
+  }
+  let restricted = sqlx::query("DELETE FROM accounts WHERE id = 'usr_owner'")
+    .execute(db.pool())
+    .await
+    .unwrap_err();
+  assert!(!is_unique_violation(&restricted), "{restricted}");
+  assert_ne!(
+    restricted.as_database_error().map(|error| error.kind()),
+    Some(sqlx::error::ErrorKind::ForeignKeyViolation),
+    "{restricted}"
+  );
   db.close().await;
 }
 
