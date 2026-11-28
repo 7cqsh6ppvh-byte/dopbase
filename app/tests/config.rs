@@ -454,6 +454,26 @@ fn creates_owner_only_data_directory() {
   );
 }
 
+// sqlx decodes `%XX` in a database URL and reads `?` as the start of
+// options, so a data directory holding either used to open another file.
+#[tokio::test]
+async fn database_url_round_trips_a_path_with_url_characters() {
+  let directory = tempfile::TempDir::new().unwrap();
+  for name in ["what?", "tag#1", "a%20b", "50% off", "plain"] {
+    let data_dir = directory.path().join(name);
+    let database = data_dir.join(DATABASE_FILENAME);
+    let url = sqlite_url(&database);
+    assert_eq!(
+      app::config::database_path(&url).unwrap(),
+      database,
+      "{name}"
+    );
+    let db = app::services::db::DbClient::connect(&url).await.unwrap();
+    db.close().await;
+    assert!(database.is_file(), "{name}: the database opened elsewhere");
+  }
+}
+
 fn uncomment_server_examples(reference: &str) -> String {
   reference
     .lines()

@@ -274,7 +274,11 @@ impl ServerConfig {
     // listener address.
     config.select_bind_address(
       overrides.port.or(environment_port).or(file_port),
-      overrides.host.clone().or(environment_host).or(file_host),
+      overrides
+        .host
+        .as_deref()
+        .or(environment_host.as_deref())
+        .or(file_host.as_deref()),
     )?;
     config.derive_public_url()?;
     config.master_key.path = resolve_path_from(&config.master_key.path, working_directory)?;
@@ -458,12 +462,12 @@ impl ServerConfig {
   fn select_bind_address(
     &mut self,
     port: Option<u16>,
-    host: Option<String>,
+    host: Option<&str>,
   ) -> Result<()> {
     if port.is_none() && host.is_none() {
       return Ok(());
     }
-    let host = host.as_deref().unwrap_or("127.0.0.1");
+    let host = host.unwrap_or("127.0.0.1");
     let ip = match host {
       "localhost" => IpAddr::from([127, 0, 0, 1]),
       other => other.parse::<IpAddr>().with_context(|| {
@@ -645,7 +649,15 @@ pub fn ensure_data_dir(path: &Path) -> Result<()> {
 }
 
 pub fn sqlite_url(path: &Path) -> String {
-  format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"))
+  // sqlx decodes `%XX` in the path and reads `?` as the start of options,
+  // so those characters are escaped. `%` goes first.
+  let path = path
+    .to_string_lossy()
+    .replace('\\', "/")
+    .replace('%', "%25")
+    .replace('?', "%3F")
+    .replace('#', "%23");
+  format!("sqlite://{path}")
 }
 
 pub fn database_path(url: &str) -> Result<PathBuf> {
@@ -653,7 +665,36 @@ pub fn database_path(url: &str) -> Result<PathBuf> {
     .strip_prefix("sqlite://")
     .or_else(|| url.strip_prefix("sqlite:"))
     .context("database URL is not SQLite")?;
-  Ok(PathBuf::from(path.split('?').next().unwrap_or(path)))
+  let path = path.split('?').next().unwrap_or(path);
+  // The same decoding sqlx applies, so both read one file.
+  Ok(PathBuf::from(percent_decode(path)?))
+}
+
+/// Turns each `%XX` into its byte, as sqlx does when it opens the URL. A
+/// `%` that is not followed by two hex digits stays as it is.
+fn percent_decode(path: &str) -> Result<String> {
+  let bytes = path.as_bytes();
+  let mut decoded = Vec::with_capacity(bytes.len());
+  let mut index = 0;
+  while let Some(&byte) = bytes.get(index) {
+    let escaped = (byte == b'%')
+      .then(|| bytes.get(index + 1..index + 3))
+      .flatten()
+      .filter(|hex| hex.iter().all(u8::is_ascii_hexdigit))
+      .and_then(|hex| std::str::from_utf8(hex).ok())
+      .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+    match escaped {
+      Some(value) => {
+        decoded.push(value);
+        index += 3;
+      }
+      None => {
+        decoded.push(byte);
+        index += 1;
+      }
+    }
+  }
+  String::from_utf8(decoded).context("the database URL path is not valid UTF-8")
 }
 
 fn resolve_path(path: &Path) -> Result<PathBuf> {
