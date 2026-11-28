@@ -22,13 +22,14 @@ use chrono::Utc;
 use regex::Regex;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::OnceLock;
+use std::sync::LazyLock;
 use zeroize::Zeroizing;
 pub fn validate_entry(entry: &SecretInput) -> Result<(), HttpError> {
-  static KEY: OnceLock<Regex> = OnceLock::new();
-  let valid = KEY.get_or_init(|| Regex::new(r"^[A-Za-z_][A-Za-z0-9_]*$").unwrap());
+  static KEY: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^[A-Za-z_][A-Za-z0-9_]*$").expect("the pattern is a literal that compiles")
+  });
   let mut errors = BTreeMap::new();
-  if entry.key.len() > 128 || !valid.is_match(&entry.key) {
+  if entry.key.len() > 128 || !KEY.is_match(&entry.key) {
     errors.insert(
       "SECRET_KEY_INVALID".into(),
       "Secret keys must use letters, digits, and underscores and may not begin with a digit."

@@ -1,6 +1,6 @@
 use std::{
   collections::BTreeMap,
-  sync::{Arc, OnceLock},
+  sync::{Arc, LazyLock, OnceLock},
 };
 
 use argon2::{
@@ -30,10 +30,11 @@ pub fn validate_slug(
 }
 
 pub fn validate_email(value: &str) -> Result<String, HttpError> {
-  static EMAIL: OnceLock<Regex> = OnceLock::new();
+  static EMAIL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^[^\s@]+@[^\s@]+\.[^\s@]+$").expect("the pattern is a literal that compiles")
+  });
   let normalized = value.trim().to_lowercase();
-  let valid = EMAIL.get_or_init(|| Regex::new(r"^[^\s@]+@[^\s@]+\.[^\s@]+$").unwrap());
-  if normalized.len() > 254 || !valid.is_match(&normalized) {
+  if normalized.len() > 254 || !EMAIL.is_match(&normalized) {
     return Err(HttpError::validation(BTreeMap::from([(
       EMAIL_INVALID.into(),
       EMAIL_INVALID_MESSAGE.into(),
