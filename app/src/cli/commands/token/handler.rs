@@ -15,10 +15,8 @@ pub(crate) async fn execute(
   json_output: bool,
 ) -> Result<i32> {
   let api = client::human_client(server).await?;
-  if let TokenCommand::Personal { command } = command {
-    return personal(&api, command, json_output).await;
-  }
   match command {
+    TokenCommand::Personal { command } => return personal(&api, command, json_output).await,
     TokenCommand::Create {
       environment,
       name,
@@ -106,7 +104,6 @@ pub(crate) async fn execute(
         );
       }
     }
-    TokenCommand::Personal { .. } => unreachable!("handled above"),
     TokenCommand::Revoke { token_id } => {
       let data = api
         .request(Method::POST, &api_paths::tokens::revoke(&token_id), None)

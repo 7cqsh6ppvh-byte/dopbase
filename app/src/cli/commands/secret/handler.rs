@@ -521,7 +521,9 @@ async fn find_version(
   let page = api
     .request(
       Method::GET,
-      &versions_path(env_id, key, 1, Some(version + 1)),
+      // Nothing is above `i64::MAX`, so there `None` asks for the newest
+      // version, which is the right page.
+      &versions_path(env_id, key, 1, version.checked_add(1)),
       None,
     )
     .await?;
