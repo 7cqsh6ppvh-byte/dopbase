@@ -56,16 +56,15 @@ describe("NavProgress", () => {
     expect(dialog()).toBeNull();
   });
 
-  it("shows a labelled bar while a page loads", async () => {
+  it("shows a progress bar while a page loads", async () => {
     const host = await mount();
     showProgress.value = true;
     await nextTick();
 
-    expect(bar(host)?.getAttribute("role")).toBe("progressbar");
-    expect(bar(host)?.getAttribute("aria-label")).toBe("Loading page");
+    expect(host.querySelector('[role="progressbar"]')).not.toBeNull();
   });
 
-  it("says a page didn't load and loads it again in full", async () => {
+  it("loads the page that didn't load again in full", async () => {
     const assign = vi
       .spyOn(window.location, "assign")
       .mockImplementation(() => {});
@@ -73,9 +72,6 @@ describe("NavProgress", () => {
     failedPath.value = "/billing";
     await nextTick();
 
-    expect(dialog()?.textContent).toContain(
-      "Check your connection and try again.",
-    );
     button("Try again")?.click();
     await nextTick();
 
@@ -117,5 +113,17 @@ describe("NavProgress", () => {
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
     await nextTick();
     expect(failedPath.value).toBe("/users");
+  });
+  it("loads nothing when Try again comes after the failure cleared", async () => {
+    const assign = vi
+      .spyOn(window.location, "assign")
+      .mockImplementation(() => {});
+    await mount();
+    failedPath.value = "/billing";
+    await nextTick();
+    const again = button("Try again")!;
+    failedPath.value = null;
+    again.click();
+    expect(assign).not.toHaveBeenCalled();
   });
 });

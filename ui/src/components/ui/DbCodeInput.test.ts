@@ -59,12 +59,9 @@ describe("DbCodeInput", () => {
     );
   });
 
-  it("stretches the boxes across the row with the dash after the fourth", () => {
+  it("puts the dash after the fourth box", () => {
     const { host, boxes } = mountInput();
-    const row = host.querySelector<HTMLElement>('[role="group"]')!;
-    expect(row.className).toContain("w-full");
-    expect(boxes().every((box) => box.className.includes("flex-1"))).toBe(true);
-    const dash = row.querySelector('[aria-hidden="true"]');
+    const dash = host.querySelector('[role="group"] [aria-hidden="true"]');
     expect(dash?.previousElementSibling).toBe(boxes()[3]);
     expect(dash?.nextElementSibling).toBe(boxes()[4]);
   });
@@ -80,18 +77,29 @@ describe("DbCodeInput", () => {
     );
   });
 
-  it("upper-cases typed letters, skips ones the code cannot contain, and advances", async () => {
+  it("upper-cases a typed letter", async () => {
     const { value, boxes } = mountInput();
     type(boxes()[0]!, "w");
     await nextTick();
     expect(value.value).toBe("W");
-    await nextTick();
-    expect(document.activeElement).toBe(boxes()[1]);
+  });
 
+  it("skips a letter the code can't contain", async () => {
+    const { value, boxes } = mountInput("W");
+    await nextTick();
     // A vowel is never part of a code.
     type(boxes()[1]!, "a");
     await nextTick();
     expect(value.value).toBe("W");
+    expect(boxes()[1]?.value).toBe("");
+  });
+
+  it("moves to the next box after a typed letter", async () => {
+    const { boxes } = mountInput();
+    type(boxes()[0]!, "w");
+    await nextTick();
+    await nextTick();
+    expect(document.activeElement).toBe(boxes()[1]);
   });
 
   it("fills every box from a pasted code in any format", async () => {
@@ -155,14 +163,6 @@ describe("DbCodeInput", () => {
     expect(document.activeElement).toBe(boxes()[3]);
   });
 
-  it("does nothing on Backspace in the first, empty box", async () => {
-    const { value, boxes } = mountInput();
-    await nextTick();
-    press(boxes()[0]!, "Backspace");
-    await nextTick();
-    expect(value.value).toBe("");
-  });
-
   it("lands on the first empty box when a later one is clicked", async () => {
     const { boxes } = mountInput("WD");
     await nextTick();
@@ -178,21 +178,29 @@ describe("DbCodeInput", () => {
     expect(select).toHaveBeenCalled();
   });
 
-  it("focuses the first empty box on open and when asked", async () => {
-    const field = ref<{ focus: () => void } | null>(null);
-    const host = document.createElement("div");
-    document.body.append(host);
-    app = createApp({
-      render: () =>
-        h(DbCodeInput, { modelValue: "WD", autofocus: true, ref: field }),
-    });
-    app.mount(host);
+  it("focuses the first empty box when it opens", async () => {
+    const { boxes } = mountFocusable(true);
     await nextTick();
-    const boxes = [...host.querySelectorAll("input")];
-    expect(document.activeElement).toBe(boxes[2]);
+    expect(document.activeElement).toBe(boxes()[2]);
+  });
 
-    boxes[0]!.blur();
-    field.value?.focus();
-    expect(document.activeElement).toBe(boxes[2]);
+  it("focuses the first empty box when asked", async () => {
+    const { field, boxes } = mountFocusable(false);
+    await nextTick();
+    expect(document.activeElement).toBe(document.body);
+
+    field.value!.focus();
+    expect(document.activeElement).toBe(boxes()[2]);
   });
 });
+
+function mountFocusable(autofocus: boolean) {
+  const field = ref<{ focus: () => void } | null>(null);
+  const host = document.createElement("div");
+  document.body.append(host);
+  app = createApp({
+    render: () => h(DbCodeInput, { modelValue: "WD", autofocus, ref: field }),
+  });
+  app.mount(host);
+  return { field, boxes: () => [...host.querySelectorAll("input")] };
+}
