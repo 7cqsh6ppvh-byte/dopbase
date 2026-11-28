@@ -94,7 +94,7 @@ async fn reference_write_failure_stops_startup_with_the_affected_path() {
 
 #[cfg(unix)]
 #[test]
-fn foreground_and_background_start_create_references_in_the_selected_locations() {
+fn start_creates_references_in_the_selected_locations() {
   use std::{
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
@@ -114,35 +114,21 @@ fn foreground_and_background_start_create_references_in_the_selected_locations()
     command
   }
 
-  struct RunningServer {
-    child: Option<Child>,
-    background: bool,
-    data_dir: PathBuf,
-  }
+  struct RunningServer(Child);
   impl Drop for RunningServer {
     fn drop(&mut self) {
-      if let Some(child) = &mut self.child {
-        let _ = child.kill();
-        let _ = child.wait();
-      }
-      if self.background {
-        let _ = command(&self.data_dir).args(["server", "stop"]).status();
-      }
+      let _ = self.0.kill();
+      let _ = self.0.wait();
     }
   }
 
-  for background in [false, true] {
+  for custom_config in [false, true] {
     let directory = tempfile::TempDir::new().unwrap();
-    let data_dir = directory.path().join("data");
-    let config_path = if background {
+    let data_dir: PathBuf = directory.path().join("data");
+    let config_path = if custom_config {
       directory.path().join("custom/server.toml")
     } else {
       data_dir.join("server.toml")
-    };
-    let mut running = RunningServer {
-      child: None,
-      background,
-      data_dir: data_dir.clone(),
     };
     assert!(
       command(&data_dir)
@@ -156,33 +142,21 @@ fn foreground_and_background_start_create_references_in_the_selected_locations()
     std::fs::remove_file(data_dir.join("config.toml")).unwrap();
     let mut launch = command(&data_dir);
     launch.args(["server", "start", "--port", "0"]);
-    if background {
-      launch.arg("--background");
+    if custom_config {
       launch.arg("--config").arg(&config_path);
+    }
+    let mut running = RunningServer(launch.spawn().unwrap());
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !data_dir.join("config.toml").exists() || !config_path.exists() {
       assert!(
-        launch.status().unwrap().success(),
-        "background startup failed"
+        running.0.try_wait().unwrap().is_none(),
+        "the server exited before creating references"
       );
-    } else {
-      running.child = Some(launch.spawn().unwrap());
-      let deadline = Instant::now() + Duration::from_secs(10);
-      while !data_dir.join("config.toml").exists() {
-        assert!(
-          running
-            .child
-            .as_mut()
-            .unwrap()
-            .try_wait()
-            .unwrap()
-            .is_none(),
-          "foreground server exited before creating references"
-        );
-        assert!(
-          Instant::now() < deadline,
-          "startup did not create references"
-        );
-        std::thread::sleep(Duration::from_millis(20));
-      }
+      assert!(
+        Instant::now() < deadline,
+        "startup did not create references"
+      );
+      std::thread::sleep(Duration::from_millis(20));
     }
     assert!(
       std::fs::read_to_string(&config_path)
@@ -194,7 +168,7 @@ fn foreground_and_background_start_create_references_in_the_selected_locations()
         .unwrap()
         .starts_with("# Dopbase client configuration\n")
     );
-    if background {
+    if custom_config {
       assert!(!data_dir.join("server.toml").exists());
     }
     drop(running);

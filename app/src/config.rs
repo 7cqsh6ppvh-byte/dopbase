@@ -71,12 +71,6 @@ pub struct ServerConfig {
   /// many people RBAC allows. All off by default.
   #[serde(skip)]
   pub features: crate::services::features::Features,
-  /// True when this process runs as a supervised background server and must
-  /// manage the PID file.
-  #[serde(skip)]
-  pub daemonized: bool,
-  #[serde(skip)]
-  pub daemon_launch: Option<crate::daemon::LaunchDescriptor>,
   pub master_key: MasterKeyConfig,
   /// Records whether the public URL was configured or derived at startup.
   #[serde(skip)]
@@ -100,8 +94,6 @@ pub struct ServerOverrides {
   pub shutdown_grace_seconds: Option<u64>,
   pub docs: Option<bool>,
   pub web_ui: Option<bool>,
-  pub background: bool,
-  pub supervised: bool,
   pub master_key_path: Option<PathBuf>,
 }
 
@@ -218,8 +210,6 @@ impl ServerConfig {
       web_ui_enabled: true,
       update_check: false,
       features: crate::services::features::Features::default(),
-      daemonized: false,
-      daemon_launch: None,
       public_url_source: PublicUrlSource::LoopbackDefault,
     }
   }
@@ -437,7 +427,6 @@ impl ServerConfig {
     if let Some(value) = overrides.docs {
       self.docs_enabled = value;
     }
-    self.daemonized = overrides.background || overrides.supervised;
     if let Some(value) = &overrides.master_key_path {
       self.master_key.path.clone_from(value);
     }

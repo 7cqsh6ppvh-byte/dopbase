@@ -61,7 +61,7 @@ pub(super) async fn execute(
       );
     }
   }
-  let config = load_server_config(args.launch, data_dir, false, false)?;
+  let config = load_server_config(args.launch, data_dir)?;
   if args.web {
     crate::server::serve_setup(config, email.as_deref()).await?;
     return Ok(0);

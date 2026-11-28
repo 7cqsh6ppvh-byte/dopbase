@@ -125,7 +125,7 @@ impl Cli {
 
 #[derive(Subcommand, Debug)]
 pub enum Command {
-  /// Set up, start, stop, inspect, and read logs from a local Dopbase server.
+  /// Set up, start and inspect a local Dopbase server.
   #[command(after_help = server::HELP)]
   Server {
     #[command(subcommand)]
