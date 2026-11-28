@@ -40,6 +40,7 @@ function onDrop(event: DragEvent): void {
     :class="
       dragging ? 'border-accent/60 bg-accent-soft' : 'border-line bg-panel'
     "
+    :data-dragging="dragging || undefined"
     data-testid="env-drop-zone"
     @dragover.prevent="dragging = true"
     @dragleave.prevent="dragging = false"

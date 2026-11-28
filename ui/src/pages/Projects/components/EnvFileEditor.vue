@@ -324,7 +324,8 @@ defineExpose({ focus });
         <span
           v-if="dirty"
           class="h-2 w-2 rounded-full bg-accent"
-          aria-hidden="true" />
+          aria-hidden="true"
+          data-testid="env-editor-dirty" />
         {{ filename }}
       </span>
       <span v-if="subtitle" class="truncate text-xs text-ink-faint">
