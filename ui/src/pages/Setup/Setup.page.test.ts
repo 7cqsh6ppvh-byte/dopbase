@@ -1,9 +1,22 @@
 import { createApp, h, nextTick } from "vue";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
+import * as bootstrapApi from "~/services/bootstrap.api";
+import * as backupsApi from "~/services/backups.api";
+import { settle } from "~/tests/people";
 
-const { controller } = await vi.hoisted(async () => {
+const { controller, state, router } = await vi.hoisted(async () => {
   const { ref } = await import("vue");
   return {
+    state: { real: false },
+    router: { push: vi.fn(), replace: vi.fn() },
     controller: {
       mode: ref<"setup" | "restore">("setup"),
       step: ref<"account" | "recovery">("account"),
@@ -43,9 +56,21 @@ const { controller } = await vi.hoisted(async () => {
   };
 });
 
-vi.mock("./Setup.controller", () => ({
-  useSetupController: () => controller,
+vi.mock("./Setup.controller", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./Setup.controller")>();
+  return {
+    ...actual,
+    useSetupController: () =>
+      state.real ? actual.useSetupController() : controller,
+  };
+});
+vi.mock("vue-router", () => ({
+  useRouter: () => router,
+  useRoute: () => ({ query: {} }),
 }));
+vi.mock("~/services/bootstrap.api");
+vi.mock("~/services/backups.api");
+vi.mock("~/services/auth.api");
 
 import SetupPage from "./Setup.page.vue";
 
@@ -61,6 +86,8 @@ function mount(): HTMLElement {
 
 const byId = (host: HTMLElement, id: string) =>
   host.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+const byName = (host: HTMLElement, name: string) =>
+  host.querySelector<HTMLInputElement>(`input[name="${name}"]`);
 const button = (host: HTMLElement, text: string) =>
   [...host.querySelectorAll<HTMLButtonElement>("button")].find((element) =>
     element.textContent?.trim().startsWith(text),
@@ -76,6 +103,13 @@ function pick(input: HTMLInputElement, file: File | null): void {
   });
   input.dispatchEvent(new Event("change"));
 }
+const backupPicker = (host: HTMLElement) =>
+  host.querySelector<HTMLInputElement>('input[type="file"][accept=".dop"]')!;
+const keyPicker = (host: HTMLElement) =>
+  host.querySelector<HTMLInputElement>('input[type="file"]:not([accept])')!;
+function submitForm(host: HTMLElement, id: string): void {
+  byId(host, id)!.dispatchEvent(new Event("submit", { cancelable: true }));
+}
 
 afterEach(() => {
   app?.unmount();
@@ -83,155 +117,402 @@ afterEach(() => {
   document.body.innerHTML = "";
   controller.mode.value = "setup";
   controller.step.value = "account";
+  controller.setupToken.value = "";
   controller.tokenFromLink.value = false;
+  controller.fieldErrors.value = {};
   controller.strength.value = "empty";
+  controller.strengthLabel.value = "";
   controller.formError.value = null;
   controller.restoreError.value = null;
   controller.selectedFile.value = null;
   controller.masterKeyFile.value = null;
+  controller.masterKeyHex.value = "";
   controller.masterKey.value = null;
   controller.keyLoading.value = false;
   controller.keyError.value = null;
   controller.keyRevealed.value = false;
+  controller.keyCopied.value = false;
+  controller.kitDownloaded.value = false;
+  controller.kitStored.value = false;
+  controller.shownKey.value = "";
   controller.canContinue.value = false;
   vi.clearAllMocks();
 });
 
 describe("Setup page", () => {
-  it("ends with the version footer and shows its steps over a dimmed dial", () => {
+  it("puts its own steps in the aside instead of the headline", () => {
     const host = mount();
-
-    expect(byId(host, "auth-version")?.textContent).toContain(
-      `Dopbase ${__APP_VERSION__}`,
-    );
-    expect(host.textContent).toContain("Root account");
-    expect(byId(host, "auth-artwork-layer")?.className).toContain("opacity-40");
+    expect(byId(host, "auth-headline")).toBeNull();
+    expect(host.querySelector('ol[aria-label="Setup steps"]')).not.toBeNull();
   });
 
-  it("creates root from the setup form", async () => {
-    controller.strength.value = "fair";
-    controller.strengthLabel.value = "Fair";
-    controller.formError.value = "The setup token is wrong.";
+  it.each([
+    { step: "account" as const, current: 0 },
+    { step: "recovery" as const, current: 1 },
+  ])(
+    "marks step $current as current on the $step step",
+    ({ step, current }) => {
+      controller.step.value = step;
+      const host = mount();
+      const steps = [
+        ...host.querySelectorAll('ol[aria-label="Setup steps"] > li'),
+      ];
+      expect(
+        steps.findIndex((item) => item.getAttribute("aria-current") === "step"),
+      ).toBe(current);
+    },
+  );
+
+  it("binds every setup field to the controller", () => {
     const host = mount();
-    const form = byId(host, "setup-form")!;
-    const inputs = [...form.querySelectorAll<HTMLInputElement>("input")];
-
-    typeInto(inputs[0]!, "setup_abc");
-    typeInto(inputs[1]!, "root@dopbase.com");
-    typeInto(inputs[2]!, "long-password-1");
-    typeInto(inputs[3]!, "long-password-1");
-    form.dispatchEvent(new Event("submit", { cancelable: true }));
-    await nextTick();
-
+    typeInto(byName(host, "setupToken")!, "setup_abc");
+    typeInto(byName(host, "email")!, "root@dopbase.com");
+    typeInto(byName(host, "password")!, "long-password-1");
+    typeInto(byName(host, "confirmPassword")!, "long-password-2");
     expect(controller.setupToken.value).toBe("setup_abc");
     expect(controller.email.value).toBe("root@dopbase.com");
     expect(controller.password.value).toBe("long-password-1");
-    expect(controller.confirmPassword.value).toBe("long-password-1");
-    expect(controller.submit).toHaveBeenCalled();
-    expect(byId(host, "password-strength")?.textContent).toContain("Fair");
-    expect(host.textContent).toContain("The setup token is wrong.");
+    expect(controller.confirmPassword.value).toBe("long-password-2");
   });
 
-  it("leaves out the token field when the setup link filled it in", () => {
+  it("submits the setup form through the controller", () => {
+    const host = mount();
+    submitForm(host, "setup-form");
+    expect(controller.submit).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { strength: "empty" as const, shown: false },
+    { strength: "fair" as const, shown: true },
+  ])(
+    "shows the strength meter only once a password is typed ($strength)",
+    ({ strength, shown }) => {
+      controller.strength.value = strength;
+      controller.strengthLabel.value = "Fair";
+      const host = mount();
+      expect(byId(host, "password-strength") !== null).toBe(shown);
+    },
+  );
+
+  it("shows why the setup failed", () => {
+    controller.formError.value = "The setup token is wrong.";
+    const host = mount();
+    expect(byId(host, "setup-form")!.textContent).toContain(
+      "The setup token is wrong.",
+    );
+  });
+
+  it.each([
+    { tokenFromLink: false, asked: true },
+    { tokenFromLink: true, asked: false },
+  ])(
+    "asks for the setup token only without one from the link (from link: $tokenFromLink)",
+    ({ tokenFromLink, asked }) => {
+      controller.tokenFromLink.value = tokenFromLink;
+      const host = mount();
+      expect(byName(host, "setupToken") !== null).toBe(asked);
+    },
+  );
+
+  it("asks for the setup token again when the restore refused the one from the link", () => {
+    controller.mode.value = "restore";
     controller.tokenFromLink.value = true;
+    controller.fieldErrors.value = {
+      setupToken: "The setup token is invalid or already used.",
+    };
     const host = mount();
-    expect(host.textContent).not.toContain("Setup token");
+    const form = byId(host, "restore-form")!;
+    const token = form.querySelector<HTMLInputElement>(
+      'input[name="setupToken"]',
+    );
+    expect(token).not.toBeNull();
+    expect(token!.getAttribute("aria-invalid")).toBe("true");
   });
 
-  it("restores a backup with a key file or a typed key", async () => {
+  it("switches to the restore form from the mode picker", async () => {
     const host = mount();
-    button(host, "Restore a backup")!.click();
+    host
+      .querySelector<HTMLButtonElement>('[role="radio"][aria-checked="false"]')!
+      .click();
     await nextTick();
     expect(controller.mode.value).toBe("restore");
-    const form = byId(host, "restore-form")!;
-    const files = [
-      ...form.querySelectorAll<HTMLInputElement>('input[type="file"]'),
-    ];
+    expect(byId(host, "restore-form")).not.toBeNull();
+  });
 
-    const backup = new File(["x"], "vault.dop");
-    pick(files[0]!, backup);
-    pick(files[1]!, null);
-    expect(controller.onFileSelected).toHaveBeenCalledWith(backup);
-    expect(controller.onMasterKeyFileSelected).toHaveBeenCalledWith(null);
+  describe("restore form", () => {
+    beforeEach(() => {
+      controller.mode.value = "restore";
+    });
 
-    typeInto(
-      [...form.querySelectorAll<HTMLInputElement>("input")].find(
-        (input) =>
-          input.type !== "file" &&
-          input.closest("label")?.textContent?.includes("Master key"),
-      ) ??
-        form.querySelectorAll<HTMLInputElement>('input:not([type="file"])')[1]!,
-      "ab12",
+    it("hands the chosen backup to the controller", () => {
+      const host = mount();
+      const backup = new File(["x"], "vault.dop");
+      pick(backupPicker(host), backup);
+      expect(controller.onFileSelected).toHaveBeenCalledWith(backup);
+    });
+
+    it("tells the controller when the key picker is emptied", () => {
+      const host = mount();
+      pick(keyPicker(host), null);
+      expect(controller.onMasterKeyFileSelected).toHaveBeenCalledWith(null);
+    });
+
+    it("binds the typed master key", () => {
+      const host = mount();
+      typeInto(byName(host, "masterKeyHex")!, "ab12");
+      expect(controller.masterKeyHex.value).toBe("ab12");
+    });
+
+    it("binds the setup token", () => {
+      const host = mount();
+      typeInto(byName(host, "setupToken")!, "setup_1");
+      expect(controller.setupToken.value).toBe("setup_1");
+    });
+
+    it("submits the restore form through the controller", () => {
+      const host = mount();
+      submitForm(host, "restore-form");
+      expect(controller.submitRestore).toHaveBeenCalledTimes(1);
+    });
+
+    it("names the chosen backup on the picker", () => {
+      controller.selectedFile.value = new File(["x"], "vault.dop");
+      const host = mount();
+      expect(byId(host, "restore-form")!.textContent).toContain("vault.dop");
+    });
+
+    it("shows why the restore failed", () => {
+      controller.restoreError.value = "That backup is damaged.";
+      const host = mount();
+      expect(byId(host, "restore-form")!.textContent).toContain(
+        "That backup is damaged.",
+      );
+    });
+
+    it("removes a chosen key file", async () => {
+      controller.masterKeyFile.value = new File(["k"], "master.key");
+      const host = mount();
+
+      host
+        .querySelector<HTMLButtonElement>(
+          'button[aria-label="Remove key file"]',
+        )!
+        .click();
+      await nextTick();
+      expect(controller.onMasterKeyFileSelected).toHaveBeenCalledWith(null);
+    });
+
+    it.each([
+      { control: "Choose a .dop backup", picker: backupPicker },
+      { control: "Use a master.key file", picker: keyPicker },
+    ])("opens its own file picker from $control", ({ control, picker }) => {
+      const host = mount();
+      const opened: HTMLInputElement[] = [];
+      const click = vi
+        .spyOn(HTMLInputElement.prototype, "click")
+        .mockImplementation(function (this: HTMLInputElement) {
+          opened.push(this);
+        });
+      onTestFinished(() => click.mockRestore());
+      button(host, control)!.click();
+      expect(opened).toEqual([picker(host)]);
+    });
+  });
+
+  describe("recovery kit", () => {
+    beforeEach(() => {
+      controller.step.value = "recovery";
+      controller.masterKey.value = "ab".repeat(32);
+    });
+
+    it("reveals the key", () => {
+      const host = mount();
+      host
+        .querySelector<HTMLButtonElement>(
+          'button[aria-label="Show master key"]',
+        )!
+        .click();
+      expect(controller.keyRevealed.value).toBe(true);
+    });
+
+    it("copies the key", () => {
+      const host = mount();
+      host
+        .querySelector<HTMLButtonElement>(
+          'button[aria-label="Copy master key"]',
+        )!
+        .click();
+      expect(controller.copyKey).toHaveBeenCalledTimes(1);
+    });
+
+    it("downloads the kit", () => {
+      const host = mount();
+      byId(host, "download-kit")!.click();
+      expect(controller.downloadKit).toHaveBeenCalledTimes(1);
+    });
+
+    it("records that the kit is stored", () => {
+      const host = mount();
+      const stored = host.querySelector<HTMLInputElement>(
+        'input[type="checkbox"]',
+      )!;
+      stored.checked = true;
+      stored.dispatchEvent(new Event("change"));
+      expect(controller.kitStored.value).toBe(true);
+    });
+
+    it("continues once the controller allows it", () => {
+      controller.canContinue.value = true;
+      const host = mount();
+      byId(host, "setup-continue")!.click();
+      expect(controller.finish).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps Continue off until the controller allows it", () => {
+      const host = mount();
+      const next = byId(host, "setup-continue") as HTMLButtonElement;
+      expect(next.disabled).toBe(true);
+    });
+
+    it("says the key is shown", () => {
+      controller.keyRevealed.value = true;
+      const host = mount();
+      const toggle = host.querySelector('button[aria-label="Hide master key"]');
+      expect(toggle?.getAttribute("aria-pressed")).toBe("true");
+    });
+
+    it("says the key was copied", () => {
+      controller.keyCopied.value = true;
+      const host = mount();
+      expect(
+        host.querySelector('button[aria-label="Master key copied"]'),
+      ).not.toBeNull();
+    });
+
+    it("says the kit was downloaded", () => {
+      controller.kitDownloaded.value = true;
+      const host = mount();
+      expect(byId(host, "download-kit")?.textContent).toContain("Downloaded");
+    });
+
+    it("shows a placeholder instead of the key while the key loads", () => {
+      controller.keyLoading.value = true;
+      const host = mount();
+      expect(byId(host, "master-key")).toBeNull();
+      expect(
+        byId(host, "recovery-kit")!.querySelector(".animate-pulse"),
+      ).not.toBeNull();
+    });
+  });
+
+  describe("when the key can't be read", () => {
+    beforeEach(() => {
+      controller.step.value = "recovery";
+      controller.keyError.value = "Could not read the master key.";
+    });
+
+    it("lets root try again", () => {
+      const host = mount();
+      button(host, "Try again")!.click();
+      expect(controller.loadRecoveryKey).toHaveBeenCalledTimes(1);
+    });
+
+    it("lets root skip the kit", () => {
+      const host = mount();
+      button(host, "Skip for now")!.click();
+      expect(controller.finish).toHaveBeenCalledTimes(1);
+    });
+  });
+});
+
+describe("Setup page with the real controller", () => {
+  beforeEach(() => {
+    state.real = true;
+    vi.mocked(bootstrapApi.bootstrapAdmin).mockResolvedValue({
+      adminId: "usr_1",
+      email: "root@dopbase.com",
+      csrfToken: "csrf_1",
+    });
+    vi.mocked(backupsApi.downloadMasterKeyBlob).mockResolvedValue(
+      new Blob([new Uint8Array(32).fill(0xab)]),
     );
-    controller.selectedFile.value = backup;
-    controller.restoreError.value = "That backup is damaged.";
-    await nextTick();
-    form.dispatchEvent(new Event("submit", { cancelable: true }));
-
-    expect(controller.masterKeyHex.value).toBe("ab12");
-    expect(controller.submitRestore).toHaveBeenCalled();
-    expect(host.textContent).toContain("vault.dop");
-    expect(host.textContent).toContain("That backup is damaged.");
+  });
+  afterEach(() => {
+    state.real = false;
+    vi.mocked(bootstrapApi.bootstrapAdmin).mockReset();
+    vi.mocked(backupsApi.downloadMasterKeyBlob).mockReset();
   });
 
-  it("removes a chosen key file", async () => {
-    controller.mode.value = "restore";
-    controller.masterKeyFile.value = new File(["k"], "master.key");
+  async function createRoot(): Promise<HTMLElement> {
     const host = mount();
+    typeInto(byName(host, "setupToken")!, "setup_abc");
+    typeInto(byName(host, "email")!, " Root@Dopbase.com ");
+    typeInto(byName(host, "password")!, "long-password-1");
+    typeInto(byName(host, "confirmPassword")!, "long-password-1");
+    submitForm(host, "setup-form");
+    await settle();
+    await settle();
+    return host;
+  }
 
-    host
-      .querySelector<HTMLButtonElement>('button[aria-label="Remove key file"]')!
-      .click();
-    await nextTick();
-    expect(controller.onMasterKeyFileSelected).toHaveBeenCalledWith(null);
+  it("sends the typed account to the server", async () => {
+    await createRoot();
+    expect(bootstrapApi.bootstrapAdmin).toHaveBeenCalledWith({
+      setupToken: "setup_abc",
+      email: "root@dopbase.com",
+      password: "long-password-1",
+    });
   });
 
-  it("hands over the recovery kit before finishing", async () => {
-    controller.step.value = "recovery";
-    controller.masterKey.value = "ab".repeat(32);
-    controller.shownKey.value = "••••";
-    controller.canContinue.value = true;
-    const host = mount();
+  it("moves on to the recovery kit with the key hidden", async () => {
+    const host = await createRoot();
+    expect(byId(host, "setup-form")).toBeNull();
+    expect(byId(host, "master-key")!.textContent!.trim()).toBe(
+      Array(8).fill("••••••••").join("-"),
+    );
+  });
 
-    expect(byId(host, "recovery-kit")).not.toBeNull();
-    expect(byId(host, "master-key")?.textContent).toContain("••••");
-    host
-      .querySelector<HTMLButtonElement>('button[aria-label="Show master key"]')!
-      .click();
-    host
-      .querySelector<HTMLButtonElement>('button[aria-label="Copy master key"]')!
-      .click();
-    byId(host, "download-kit")!.click();
+  it("opens the console once root says the kit is stored", async () => {
+    const host = await createRoot();
     const stored = host.querySelector<HTMLInputElement>(
       'input[type="checkbox"]',
     )!;
     stored.checked = true;
     stored.dispatchEvent(new Event("change"));
-    byId(host, "setup-continue")!.click();
     await nextTick();
-
-    expect(controller.keyRevealed.value).toBe(true);
-    expect(controller.copyKey).toHaveBeenCalled();
-    expect(controller.downloadKit).toHaveBeenCalled();
-    expect(controller.kitStored.value).toBe(true);
-    expect(controller.finish).toHaveBeenCalled();
+    byId(host, "setup-continue")!.click();
+    await settle();
+    expect(router.push).toHaveBeenCalledWith({ name: "projects" });
   });
 
-  it("lets root retry or skip when the key can't be read", () => {
-    controller.step.value = "recovery";
-    controller.keyError.value = "Could not read the master key.";
+  it("restores a backup and sends root to sign in", async () => {
+    vi.mocked(bootstrapApi.bootstrapRestore).mockResolvedValueOnce({
+      message: "Backup restored successfully.",
+      restored: true,
+      key: "vault.dop",
+      size: 1,
+    });
+    vi.mocked(bootstrapApi.fetchBootstrapStatus).mockResolvedValueOnce({
+      state: "ready",
+    });
     const host = mount();
-
-    button(host, "Try again")!.click();
-    button(host, "Skip for now")!.click();
-    expect(controller.loadRecoveryKey).toHaveBeenCalled();
-    expect(controller.finish).toHaveBeenCalled();
-  });
-
-  it("shows a placeholder while the key loads", () => {
-    controller.step.value = "recovery";
-    controller.keyLoading.value = true;
-    const host = mount();
-    expect(byId(host, "master-key")).toBeNull();
+    host
+      .querySelector<HTMLButtonElement>('[role="radio"][aria-checked="false"]')!
+      .click();
+    await nextTick();
+    const backup = new File(["x"], "vault.dop");
+    pick(backupPicker(host), backup);
+    typeInto(byName(host, "setupToken")!, "setup_1");
+    await nextTick();
+    submitForm(host, "restore-form");
+    await settle();
+    expect(bootstrapApi.bootstrapRestore).toHaveBeenCalledWith(
+      backup,
+      "setup_1",
+    );
+    expect(router.push).toHaveBeenCalledWith({
+      name: "login",
+      query: { notice: "backup-restored" },
+    });
   });
 });

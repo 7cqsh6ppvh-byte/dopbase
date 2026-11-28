@@ -308,14 +308,17 @@ function clearKeyFile(): void {
         novalidate
         data-testid="restore-form"
         @submit.prevent="submitRestore">
+        <!-- Same rule as the setup form: ask only without a link token or
+             when the server turned it down. -->
         <DbInput
-          v-if="!tokenFromLink"
+          v-if="!tokenFromLink || fieldErrors.setupToken"
           v-model="setupToken"
           label="Setup token"
           name="setupToken"
           placeholder="setup_..."
           mono
-          hint="Printed by the server when it started." />
+          hint="Printed by the server when it started."
+          :error="fieldErrors.setupToken" />
 
         <input
           ref="fileInputRef"
