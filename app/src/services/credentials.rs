@@ -225,7 +225,7 @@ pub async fn resolve(
       kind: session_kind,
       recent_auth_at,
       created_at,
-      csrf_hash: session.csrf_hash,
+      csrf_hash: session.csrf_hash.map(crate::models::CsrfHash::new),
     });
   }
 

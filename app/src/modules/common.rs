@@ -135,8 +135,7 @@ fn password_workers() -> &'static Arc<tokio::sync::Semaphore> {
 
 pub async fn hash_password_async(value: String) -> Result<String, HttpError> {
   let value = zeroize::Zeroizing::new(value);
-  let permit = password_workers()
-    .clone()
+  let permit = Arc::clone(password_workers())
     .acquire_owned()
     .await
     .map_err(|_| HttpError::internal())?;
@@ -155,8 +154,9 @@ pub async fn verify_password_async(
   value: String,
   encoded: String,
 ) -> Result<bool, HttpError> {
-  let permit = password_workers()
-    .clone()
+  // Wiped when the worker is done with it, as in `hash_password_async`.
+  let value = zeroize::Zeroizing::new(value);
+  let permit = Arc::clone(password_workers())
     .acquire_owned()
     .await
     .map_err(|_| HttpError::internal())?;

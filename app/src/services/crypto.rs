@@ -96,7 +96,7 @@ impl KeyFileState {
   }
 }
 
-#[derive(Debug)]
+#[derive(Debug, sqlx::FromRow)]
 pub struct EncryptedValue {
   pub ciphertext: Vec<u8>,
   pub value_nonce: Vec<u8>,
