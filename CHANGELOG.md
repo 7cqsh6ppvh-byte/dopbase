@@ -100,6 +100,8 @@ All notable changes to Dopbase are documented in this file.
 - Deleting a backup keeps the file when the deletion can't be recorded.
 - A secret with a damaged stored nonce answers `500`. Before, the request
   was dropped.
+- `--help` for `dopbase import`, `export` and `secret get` matches what they do:
+  an import updates existing keys, and a token that reads values isn't prompted.
 - Shutdown waits for open requests for `shutdown_grace_seconds` at most, as the
   setting says. Before, one stuck request held the server until it was killed.
 - A data directory with `?`, `#` or `%` in its path opened the wrong database
