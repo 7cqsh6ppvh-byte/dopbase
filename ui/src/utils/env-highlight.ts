@@ -6,7 +6,7 @@
  * Authoritative validation comes from `parseEnvFileLines`. Malformed lines
  * here merely collapse into a single "error" token.
  */
-import { scanEnvFile } from "./env-file";
+import { readQuotedLine, scanEnvFile } from "./env-file";
 
 export type EnvTokenType =
   | "plain"
@@ -41,20 +41,23 @@ function tokenizeValue(rawValue: string): EnvToken[] {
 
   const quote = rest[0];
   if (quote === '"' || quote === "'") {
-    const closing = rest.lastIndexOf(quote);
-    if (
-      closing > 0 &&
-      (closing === rest.length - 1 ||
-        rest.slice(closing).trimStart().startsWith("#"))
-    ) {
-      tokens.push({ text: rest.slice(0, closing + 1), type: "quote" });
-      const trailing = rest.slice(closing + 1);
-      if (trailing.trimStart().startsWith("#")) {
-        tokens.push({ text: trailing, type: "comment" });
+    // Close the quote where the parser does, so a quote inside a trailing
+    // comment never counts as the closing one.
+    const read = readQuotedLine(rest.slice(1), quote);
+    const trailing = read.end === -1 ? "" : rest.slice(read.end + 1);
+    const after = trailing.trimStart();
+    if (read.end !== -1 && (after === "" || after.startsWith("#"))) {
+      tokens.push({ text: rest.slice(0, read.end + 1), type: "quote" });
+      if (trailing !== "") {
+        tokens.push({
+          text: trailing,
+          type: after === "" ? "plain" : "comment",
+        });
       }
       return tokens;
     }
-    // Unterminated quote — the whole value is flagged for the error line.
+    // An unclosed quote, or text after the closing one: the parser refuses
+    // the line, so the whole value is flagged.
     tokens.push({ text: rest, type: "error" });
     return tokens;
   }
