@@ -88,10 +88,12 @@ useSingleKeyShortcut("e", () => contextBar.value?.openEnvironmentMenu());
         :meter="meter"
         :show-run="environment !== null"
         :can-create-environment="managesProject && project !== null"
+        :projects-failed="projectsError !== null"
         @run="runOpen = true"
         @new-environment="showCreateEnvironment = true"
         @switch-project="controller.switchProject"
-        @switch-environment="controller.switchEnvironment" />
+        @switch-environment="controller.switchEnvironment"
+        @retry-projects="controller.reloadProjects" />
       <ProjectTabs v-if="tabs.length > 0" :tabs="tabs" :active="activeTab" />
 
       <div class="page-width flex-1 py-6">
