@@ -43,9 +43,9 @@ In a new project, where no environment has secrets yet, anyone who can write
 sees the setup timeline from **Projects** carried on: the project is done,
 adding secrets is the current step, and running the app waits until there's a
 secret. One box takes a `.env` file you drop or pick, opens the **Editor**
-view with **Paste .env**, or starts **Add secret**. Below it is the
-`dopbase import` command for this environment, and the last step shows
-`dopbase login` and `dopbase run`.
+view with **Paste .env** when the server has it on, or starts **Add secret**.
+Below it is the `dopbase import` command for this environment, and the last
+step shows `dopbase login` and `dopbase run`.
 
 When another environment in the project already has secrets, the page offers
 to start from it instead. **Copy from another environment** picks the one with
@@ -159,6 +159,10 @@ after previewing, you must confirm your password again before saving. A
 successful preview creates an audit event without changing secrets or layout.
 
 ## Editing a whole environment as `.env`
+
+The **Editor** view is off until the server sets `DOPBASE_SECRET_EDITOR=true`
+(see [optional features](/self-hosting/operations#optional-features)). While
+it's off, the Secrets page shows the table only.
 
 Switch the view from **Table** to **Editor** to edit several values together.
 The editor loads every secret in the environment as `.env` text:
