@@ -410,11 +410,13 @@ file secret comes back as the original file, decoded if it was binary, and any
 other secret is written as its value. An existing file is kept unless you
 pass `--force`. See [Files](/guide/projects-environments-secrets#files).
 
-Dopbase does not provide a plaintext `--value` argument. `--reveal` requires
-interactive password confirmation on every invocation and cannot be bypassed
-with `--json`, stdin, or a confirmation flag. Reveal and deletion operations
-are explicit, permission-controlled, and audited. Normal human and JSON output
-never contains a value.
+Dopbase does not provide a plaintext `--value` argument. With a saved login,
+`--reveal` requires interactive password confirmation on every invocation and
+cannot be bypassed with `--json`, stdin, or a confirmation flag. A personal
+token reveals without a prompt when it reaches read on the environment; a
+names-only token is refused, and so is a runner token. Reveal and deletion
+operations are explicit, permission-controlled, and audited. Normal human and
+JSON output never contains a value.
 
 ### History and rollback
 

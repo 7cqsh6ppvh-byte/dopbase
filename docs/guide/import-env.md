@@ -119,8 +119,11 @@ afterward.
 
 Export refuses to overwrite an existing file without `--force` and uses
 restrictive permissions where supported. Export reveals plaintext values, so
-it is permission-controlled and audited. Every CLI export requires an
-interactive password confirmation. There is no non-interactive bypass.
+it is permission-controlled and audited. With a saved login, every CLI export
+asks you to confirm your password in a terminal, and no flag skips that. A
+runner token exports its own environment without a prompt, and so does a
+[personal token](/reference/identity#personal-tokens) with read on the
+environment.
 
 Prefer [`dopbase run`](./run-an-application) when an application only needs
 secrets in its process environment.
