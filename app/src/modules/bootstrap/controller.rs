@@ -130,7 +130,7 @@ pub async fn restore(
             "Failed to read uploaded file data.",
           )
         })?;
-        file_bytes = Some(data.to_vec());
+        file_bytes = Some(Vec::from(data));
       }
       Some("key") | Some("master_key") => {
         if setup_token.is_none() {

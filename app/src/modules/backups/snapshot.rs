@@ -664,7 +664,9 @@ pub struct RestoreRecord<'a> {
 /// transaction. With `preserve`, that administrator's account and session
 /// survive and the backup's root is left out; the `backup.restored` record
 /// names them. Without it (restore during setup) every account comes back
-/// and the caller records the event.
+/// and the record is `backup.restored.bootstrap`, with `details` as its
+/// metadata. Either record is written in the restore's own transaction, so
+/// a restore that can't be recorded doesn't land.
 pub async fn apply(
   state: &AppState,
   prepared: &Prepared,
@@ -796,6 +798,20 @@ pub async fn apply(
         Some("backup"),
         Some(record.key),
         metadata,
+      )
+      .await?;
+    } else {
+      common::audit(
+        &mut tx,
+        "bootstrap",
+        None,
+        None,
+        crate::services::events::Action::BackupRestoredBootstrap,
+        None,
+        None,
+        Some("backup"),
+        Some(record.key),
+        record.details,
       )
       .await?;
     }
