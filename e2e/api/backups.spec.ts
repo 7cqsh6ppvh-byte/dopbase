@@ -107,9 +107,14 @@ test(
     });
     await step("An Admin gets 403 for backups and the master key", async () => {
       expect((await admin.get("/backups")).status).toBe(403);
-      // The role is checked before the file is read.
+      // The controller refuses before it reads the upload. Keep the file
+      // small: a large body races that early 403, and the socket can reset
+      // before the answer arrives.
       const form = multipart({
-        file: { filename: "big.dop", data: Buffer.alloc(4 * 1024 * 1024) },
+        file: {
+          filename: "not-a-backup.dop",
+          data: Buffer.from("not a backup"),
+        },
       });
       expectError(
         await admin.send("POST", "/backups/upload", form.body, {
