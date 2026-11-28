@@ -76,12 +76,12 @@ the endpoint is a compatible server. The new server is saved only after
 validation succeeds. A failed connection leaves the previous configuration and
 credential unchanged.
 
-After validation, Dopbase asks for confirmation. A successful switch stops the
-current managed background server when present, removes the previous encrypted
-CLI session and key, and clears the previous default environment. When the
-current endpoint is a local foreground server, stop it with Ctrl+C first;
-connecting to a running foreground server needs no such step. Remote and
-unrelated local servers are not stopped. Authenticate separately against the
+After validation, Dopbase asks for confirmation. A successful switch removes
+the previous encrypted CLI session and key, and clears the previous default
+environment. When the current endpoint is a local server running from the same
+data directory, `connect` refuses to switch away from it until you stop that
+server. Connecting to a running local server needs no such step. `connect`
+never stops a server. Authenticate separately against the
 new endpoint:
 
 ```bash

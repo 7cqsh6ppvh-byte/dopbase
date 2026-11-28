@@ -114,8 +114,10 @@ operational state. If the server is stopped or disconnected, the CLI halts and g
 to start the server:
 
 ```bash
-dopbase server start --background
+dopbase server start
 ```
+
+Run it in another terminal, or have Docker or systemd run it.
 
 ---
 

@@ -250,7 +250,7 @@ Default environment cleared:  no
 Run `dopbase login` to authenticate with the new server.
 ```
 
-The client uses a different data directory from both servers, so neither foreground server is stopped. If a foreground server shares your client data directory, stop it before switching. A matching managed background server can be stopped after confirmation.
+The client uses a different data directory from both servers, so neither foreground server is stopped. If a foreground server shares your client data directory, stop it before switching. Releases after 0.2.1 leave out the `Background server stopped` line.
 
 ```bash
 dopbase client status

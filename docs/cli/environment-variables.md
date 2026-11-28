@@ -17,7 +17,7 @@ precedence over values in `server.toml`.
 | `DOPBASE_VERSION_WARNING`         | `false`                       | Warns once per command when the server is a minor or major release ahead of the CLI. Only `false` turns the warning off; any other value keeps it on.                                                                            |
 | `DOPBASE_ROOT_EMAIL`              | `ops@dopbase.com`             | Bootstrap root email for fresh `server start` or CLI setup; generates a password once. Initialized startup ignores it. Explicit `setup --email` overrides it; `setup --web` only prefills the form.                              |
 | `DOPBASE_DATA_DIR`                | `/srv/dopbase`                | Changes the directory used for server data and local CLI configuration. The default is `~/.dopbase`.                                                                                                                             |
-| `DOPBASE_HOST`                    | `0.0.0.0`                     | Sets the network interface used by `dopbase server start`, `dopbase server start --background`, and `dopbase server setup --web`. The default is `127.0.0.1`.                                                                    |
+| `DOPBASE_HOST`                    | `0.0.0.0`                     | Sets the network interface used by `dopbase server start` and `dopbase server setup --web`. The default is `127.0.0.1`.                                                                                                          |
 | `DOPBASE_PORT`                    | `9000`                        | Sets the server port. The default is `8840`.                                                                                                                                                                                     |
 | `DOPBASE_PUBLIC_URL`              | `https://dopbase.example.com` | Sets the URL shown to clients and used in generated links. Without it, a network bind uses a detected HTTP address and prints a warning.                                                                                         |
 | `DOPBASE_DOCS`                    | `true`                        | Enables or disables Swagger UI and the OpenAPI document. Accepted values are `true` and `false`. The default is `false`.                                                                                                         |
@@ -66,7 +66,7 @@ closing the terminal. Initialized startup ignores the bootstrap email and never
 changes credentials. Blank values select web setup when the UI is enabled.
 Invalid nonempty values fail before creating files on fresh storage. With a
 disabled UI and no email, complete explicit setup first. See
-[server setup](./setup) for background JSON output, recovery, and web prefilling.
+[server setup](./setup) for JSON output, recovery, and web prefilling.
 
 Do not commit `DOPBASE_TOKEN` or a master key to source control. Supply them
 through your shell, process manager, CI secret store, or deployment platform.
