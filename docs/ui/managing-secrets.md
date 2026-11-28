@@ -65,7 +65,11 @@ has access** takes them there to find one.
 
 - **Set a secret** by key name. Dopbase encrypts the value on the server before
   it is stored. Setting an existing key replaces its value, and **Add secret**
-  tells you when the key already exists before you save.
+  tells you when the key already exists before you save. **Trim whitespace**
+  is on by default. Like `.trim()`, it removes spaces and line breaks at the
+  start and end of a typed value when you save, so a stray space from a paste
+  doesn't end up in the secret. Spaces inside the value stay: `Hello World` is
+  saved as is. Turn it off when the spaces at the ends belong to the value.
 - **Delete** a secret from its row menu, after a confirmation.
 
 Every change is an individual record. Replacing `STRIPE_SECRET_KEY` does not
