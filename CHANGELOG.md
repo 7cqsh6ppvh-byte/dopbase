@@ -111,6 +111,49 @@ All notable changes to Dopbase are documented in this file.
 - `dopbase cache list` and `cache clean` say why a cache could not be read.
 - `dopbase env edit` no longer blames an old server for every reply it can't
   read.
+- The `.env` editor marked a quoted value with a comment after it, as in
+  `A="x" # note` or `A='a' # don't`, or with spaces after it, as an error,
+  though it saves fine.
+- A wrong password in the **Confirm your password** dialog closed the dialog
+  and dropped what you were doing. It now stays open and says the password is
+  incorrect. When the server can't be reached or is rate limiting, it says
+  that instead of calling the password wrong, and one failed check no longer
+  ends the wait for single sign-on.
+- A link with `?sso_error=toString`, or an old project link ending in
+  `/constructor`, broke the page. Old environment links also keep the `#` part
+  of the address now.
+- **Edit value** refuses an empty value unless **Use empty value** is ticked,
+  as **Add secret** does, and the **Key** hint no longer says `-` is allowed.
+- Revoking a token on an AI agent's own page asks first, as the list does. On
+  a phone, a filter that matches no agent says so instead of showing nothing.
+- A role's real token level shows on its page, and **Write** can be picked.
+  Saving a role keeps a token lifetime set outside the editor, such as 7 days,
+  and one day reads "1 day".
+- The **Users** list stays when a refresh fails, and "Could not reload" on a
+  person's or a group's page clears once **Try again** works.
+- On the **Audit** page, a chain check that fails replaces the earlier
+  "Chain verified" line, and events newer than the last check no longer read
+  as verified.
+- **Import** shows why **Validate** failed, and asks for a new preview when
+  the secrets changed. A file that couldn't open the review no longer stays
+  waiting for the next import. The project switcher says when the project list failed
+  to load and offers **Try again**.
+- The environment and project name errors state the real rule: lowercase
+  letters, numbers and single hyphens.
+- Before deleting a project or environment, a count that failed to load is
+  left out instead of reading as 0.
+- **Give access** can pick the same person again after their role failed to
+  load.
+- Setup accepts a backup named `BACKUP.DOP`, and asks for the setup token
+  again when the server refuses the one from the link.
+- The upgrade summary after a restore says "1 row" and "1 value", and a file
+  just over the size limit no longer reads as the limit itself.
+- Exporting without files, and paging through a secret's versions, work in
+  browsers older than Safari 17.
+- On the **Audit** page, when the next page of events fails to load, the
+  message now says so and the events already shown stay.
+- **Give access** named two or more protected environments and then said to
+  give access to them "on its own". It now says "each one on its own".
 
 ### Security
 
