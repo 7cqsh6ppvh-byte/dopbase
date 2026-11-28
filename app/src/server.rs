@@ -693,7 +693,13 @@ fn embedded_asset(path: &str) -> Option<Response> {
   let key = if key.is_empty() { "index.html" } else { key };
   let asset = AdminAssets::get(key)?;
   let mime = mime_guess::from_path(key).first_or_octet_stream();
-  let mut response = asset.data.into_owned().into_response();
+  // A release build embeds the files, so this is a pointer into the binary
+  // and nothing is copied per request.
+  let body = match asset.data {
+    std::borrow::Cow::Borrowed(bytes) => axum::body::Bytes::from_static(bytes),
+    std::borrow::Cow::Owned(bytes) => axum::body::Bytes::from(bytes),
+  };
+  let mut response = body.into_response();
   response.headers_mut().insert(
     header::CONTENT_TYPE,
     HeaderValue::from_str(mime.as_ref()).ok()?,
