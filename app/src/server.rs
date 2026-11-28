@@ -483,13 +483,37 @@ async fn serve_instance(
       AUDIT_RETENTION_INTERVAL,
     )
   });
+  // Tells the timer below when the stop signal arrived.
+  let (draining, drain_started) = tokio::sync::oneshot::channel::<()>();
   // Connection info carries the peer address the audit log records.
-  let serve_result = axum::serve(
+  let serve = axum::serve(
     listener,
     router(state.clone()).into_make_service_with_connect_info::<std::net::SocketAddr>(),
   )
-  .with_graceful_shutdown(shutdown_signal())
-  .await;
+  .with_graceful_shutdown(async move {
+    shutdown_signal().await;
+    // The receiver is gone only when serving has already ended, and then
+    // nobody is left to tell.
+    let _ = draining.send(());
+  })
+  .into_future();
+  let grace_over = async {
+    match drain_started.await {
+      Ok(()) => tokio::time::sleep(Duration::from_secs(grace)).await,
+      // Serving ended without a signal, so there is nothing to time.
+      Err(_) => std::future::pending::<()>().await,
+    }
+  };
+  // `shutdown_grace_seconds` bounds the wait for open requests. Past it the
+  // server stops accepting and goes on to close; a request still open ends
+  // with the process.
+  let (serve_result, drained) = tokio::select! {
+    result = serve => (result, true),
+    () = grace_over => {
+      tracing::warn!(grace, "requests were still open after the shutdown grace period");
+      (Ok(()), false)
+    }
+  };
   if let Some(task) = retention_task {
     task.abort();
   }
@@ -498,22 +522,44 @@ async fn serve_instance(
   if let Err(error) = state.db.checkpoint().await {
     tracing::warn!(%error, "failed to checkpoint SQLite WAL during shutdown");
   }
-  let _ = tokio::time::timeout(Duration::from_secs(grace), state.db.close()).await;
+  // Requests cut off above may still hold connections, so the close gets a
+  // short wait in that case.
+  let close_wait = if drained {
+    Duration::from_secs(grace)
+  } else {
+    CLOSE_AFTER_FORCED_DRAIN
+  };
+  if tokio::time::timeout(close_wait, state.db.close())
+    .await
+    .is_err()
+  {
+    tracing::warn!("the database was still in use when the server exited");
+  }
   Ok(())
 }
 
+/// How long closing the database may take once the grace period has
+/// already run out on open requests.
+const CLOSE_AFTER_FORCED_DRAIN: Duration = Duration::from_secs(2);
+
 async fn shutdown_signal() {
   let ctrl_c = async {
-    let _ = tokio::signal::ctrl_c().await;
+    if let Err(error) = tokio::signal::ctrl_c().await {
+      // No listener means no Ctrl+C. It does not mean "stop now".
+      tracing::error!(%error, "could not listen for Ctrl+C; stop the server with SIGTERM");
+      std::future::pending::<()>().await;
+    }
   };
   #[cfg(unix)]
   let terminate = async {
-    if let Ok(mut signal) =
-      tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-    {
-      signal.recv().await;
-    } else {
-      std::future::pending::<()>().await;
+    match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+      Ok(mut signal) => {
+        signal.recv().await;
+      }
+      Err(error) => {
+        tracing::error!(%error, "could not listen for SIGTERM; stop the server with Ctrl+C");
+        std::future::pending::<()>().await;
+      }
     }
   };
   #[cfg(not(unix))]

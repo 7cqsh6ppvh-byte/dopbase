@@ -207,3 +207,54 @@ async fn failed_automatic_credential_delivery_preserves_initialization_and_stops
     !app::server::InstanceLock::is_held(&sqlite_url(&directory.path().join("dopbase.db"))).unwrap()
   );
 }
+
+// `shutdown_grace_seconds` bounds the wait for open requests. A client that
+// sends half a request and stalls must not hold the server past it.
+#[tokio::test]
+async fn shutdown_stops_waiting_for_a_stalled_request_after_the_grace_period() {
+  use std::io::Write;
+
+  let directory = TempDir::new().unwrap();
+  let data = directory.path().join("data");
+  let port = port().to_string();
+  let mut running = Running(
+    command(&data)
+      .env("DOPBASE_ROOT_EMAIL", "root@dopbase.com")
+      .env("DOPBASE_SHUTDOWN_GRACE_SECONDS", "1")
+      .args(["server", "start", "--port", &port])
+      .stdout(Stdio::null())
+      .stderr(Stdio::null())
+      .spawn()
+      .unwrap(),
+  );
+  let base = format!("http://127.0.0.1:{port}");
+  healthy(&base, &mut running).await;
+
+  // The whole head and one byte of a 64-byte body, then nothing.
+  let mut stalled = std::net::TcpStream::connect(format!("127.0.0.1:{port}")).unwrap();
+  stalled
+    .write_all(
+      b"POST /api/v1/auth/login HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 64\r\n\r\n{",
+    )
+    .unwrap();
+  tokio::time::sleep(Duration::from_millis(200)).await;
+
+  nix::sys::signal::kill(
+    nix::unistd::Pid::from_raw(running.0.id() as i32),
+    nix::sys::signal::Signal::SIGTERM,
+  )
+  .unwrap();
+  let deadline = Instant::now() + Duration::from_secs(8);
+  let status = loop {
+    if let Some(status) = running.0.try_wait().unwrap() {
+      break status;
+    }
+    assert!(
+      Instant::now() < deadline,
+      "the server was still waiting for the stalled request"
+    );
+    tokio::time::sleep(Duration::from_millis(50)).await;
+  };
+  assert!(status.success(), "{status}");
+  drop(stalled);
+}
