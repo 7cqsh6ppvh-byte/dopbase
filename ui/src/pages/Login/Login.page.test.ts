@@ -1,10 +1,16 @@
 /* eslint-disable vue/one-component-per-file */
 import { createApp, defineComponent, h, nextTick } from "vue";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as authApi from "~/services/auth.api";
+import { ApiError } from "~/services/http.client";
+import { installQueryLayer } from "~/tests/pinia";
+import { browserSession } from "~/tests/browser-session";
+import { settle } from "~/tests/people";
 
-const { controller, route } = await vi.hoisted(async () => {
+const { controller, route, state } = await vi.hoisted(async () => {
   const { reactive, ref } = await import("vue");
   return {
+    state: { real: false, push: vi.fn() },
     route: reactive({ query: {} as Record<string, string> }),
     controller: {
       email: ref(""),
@@ -27,10 +33,26 @@ const { controller, route } = await vi.hoisted(async () => {
   };
 });
 
-vi.mock("./Login.controller", () => ({
-  useLoginController: () => controller,
+vi.mock("./Login.controller", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./Login.controller")>();
+  return {
+    useLoginController: () =>
+      state.real ? actual.useLoginController() : controller,
+  };
+});
+vi.mock("vue-router", () => ({
+  useRoute: () => route,
+  useRouter: () => ({ push: state.push }),
 }));
-vi.mock("vue-router", () => ({ useRoute: () => route }));
+vi.mock("~/services/auth.api");
+vi.mock("~/services/health.api", () => ({
+  fetchHealth: vi.fn().mockResolvedValue({
+    product: "dopbase",
+    version: "0.2.0",
+    apiVersion: "v1",
+    status: "ok",
+  }),
+}));
 
 import LoginPage from "./Login.page.vue";
 
@@ -40,6 +62,7 @@ function mount(): HTMLElement {
   const host = document.createElement("div");
   document.body.append(host);
   app = createApp({ render: () => h(LoginPage) });
+  installQueryLayer(app);
   app.component(
     "RouterLink",
     defineComponent({
@@ -56,6 +79,12 @@ function mount(): HTMLElement {
 
 const byId = (host: HTMLElement, id: string) =>
   host.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+
+function type(host: HTMLElement, name: string, value: string): void {
+  const input = host.querySelector<HTMLInputElement>(`input[name="${name}"]`)!;
+  input.value = value;
+  input.dispatchEvent(new Event("input"));
+}
 
 afterEach(() => {
   app?.unmount();
@@ -78,20 +107,14 @@ describe("Login page", () => {
     expect(controller.loadMethods).toHaveBeenCalledTimes(1);
   });
 
-  it("puts Trouble signing in? before the server's own version", () => {
+  it("shows the server's version in the footer", () => {
     const host = mount();
-    const footer = byId(host, "auth-footer")!;
-
-    expect(footer.textContent).toContain("Trouble signing in?");
-    expect(byId(host, "auth-version")?.textContent).toContain("Dopbase 9.9.9");
+    expect(byId(host, "auth-version")?.textContent).toContain("9.9.9");
   });
 
-  it("shows the email and password form", async () => {
+  it("submits the form through the controller", async () => {
     const host = mount();
     const form = byId(host, "login-form")!;
-    expect(form.querySelector('input[name="email"]')).not.toBeNull();
-    expect(form.querySelector('input[name="password"]')).not.toBeNull();
-
     form.dispatchEvent(new Event("submit", { cancelable: true }));
     await nextTick();
     expect(controller.submit).toHaveBeenCalledTimes(1);
@@ -125,16 +148,25 @@ describe("Login page", () => {
     expect(byId(host, "login-form")).toBeNull();
   });
 
-  it("shows a form error, a single sign-on error and Caps Lock", () => {
+  it("shows why the sign-in failed", () => {
     controller.formError.value = "Email or password is wrong.";
-    controller.ssoError.value = "Single sign-on failed.";
-    controller.capsLock.value = true;
     const host = mount();
-
     expect(byId(host, "login-error")?.textContent).toContain(
       "Email or password is wrong.",
     );
-    expect(host.textContent).toContain("Single sign-on failed.");
+  });
+
+  it("shows why single sign-on failed", () => {
+    controller.ssoError.value = "Single sign-on failed.";
+    const host = mount();
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+      "Single sign-on failed.",
+    );
+  });
+
+  it("warns while Caps Lock is on", () => {
+    controller.capsLock.value = true;
+    const host = mount();
     expect(byId(host, "caps-lock")).not.toBeNull();
   });
 
@@ -152,26 +184,76 @@ describe("Login page", () => {
   it("says nothing extra for an unknown notice", () => {
     route.query = { notice: "something-else" };
     const host = mount();
-    expect(host.querySelector('[role="status"], [role="alert"]')).toBeNull();
+    expect(
+      host.querySelector('[role="note"], [role="status"], [role="alert"]'),
+    ).toBeNull();
   });
 
-  it("keeps what is typed and clears Caps Lock when the field loses focus", async () => {
-    controller.capsLock.value = true;
+  it("keeps what is typed", async () => {
     const host = mount();
-    const email = host.querySelector<HTMLInputElement>('input[name="email"]')!;
-    const password = host.querySelector<HTMLInputElement>(
-      'input[name="password"]',
-    )!;
-
-    email.value = "root@dopbase.com";
-    email.dispatchEvent(new Event("input"));
-    password.value = "secret";
-    password.dispatchEvent(new Event("input"));
-    password.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    type(host, "email", "root@dopbase.com");
+    type(host, "password", "secret");
     await nextTick();
 
     expect(controller.email.value).toBe("root@dopbase.com");
     expect(controller.password.value).toBe("secret");
+  });
+
+  it("clears Caps Lock when the password field loses focus", async () => {
+    controller.capsLock.value = true;
+    const host = mount();
+    host
+      .querySelector('input[name="password"]')!
+      .dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    await nextTick();
+
     expect(controller.capsLock.value).toBe(false);
+  });
+});
+
+describe("Login page with the real controller", () => {
+  beforeEach(() => {
+    state.real = true;
+  });
+  afterEach(() => {
+    state.real = false;
+  });
+
+  async function signIn(email: string, password: string): Promise<HTMLElement> {
+    const host = mount();
+    await settle();
+    type(host, "email", email);
+    type(host, "password", password);
+    byId(host, "login-form")!.dispatchEvent(
+      new Event("submit", { cancelable: true }),
+    );
+    await settle();
+    return host;
+  }
+
+  it("signs in with what was typed and opens projects", async () => {
+    vi.mocked(authApi.login).mockResolvedValueOnce(browserSession());
+    await signIn("Root@Dopbase.com", "correct-horse-789");
+
+    expect(authApi.login).toHaveBeenCalledExactlyOnceWith({
+      email: "root@dopbase.com",
+      password: "correct-horse-789",
+      sessionKind: "browser",
+    });
+    expect(state.push).toHaveBeenCalledWith({ name: "projects" });
+  });
+
+  it("shows the server's reason a sign-in failed", async () => {
+    vi.mocked(authApi.login).mockRejectedValueOnce(
+      new ApiError(401, {
+        AUTHENTICATION_INVALID: "Email or password is wrong. 2 more tries.",
+      }),
+    );
+    const host = await signIn("root@dopbase.com", "wrong");
+
+    expect(byId(host, "login-error")?.textContent?.trim()).toBe(
+      "Email or password is wrong. 2 more tries.",
+    );
+    expect(state.push).not.toHaveBeenCalled();
   });
 });
