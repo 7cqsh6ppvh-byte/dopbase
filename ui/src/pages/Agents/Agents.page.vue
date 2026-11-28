@@ -80,7 +80,7 @@ const tokenUsage = computed(() =>
   <DashboardLayout>
     <div class="page-width flex flex-col gap-5 py-6 lg:py-8">
       <PageHeader
-        title="AI agents"
+        title="AI agents and machine account"
         subtitle="Token-only accounts for bots and CI. Each has an owner and never reaches more than that person.">
         <template v-if="canAdd" #actions>
           <DbButton
@@ -119,7 +119,7 @@ const tokenUsage = computed(() =>
       <template v-else>
         <DbEmptyState
           v-if="agents.length === 0"
-          title="No AI agents yet"
+          title="No AI agents or machine yet"
           description="Add one for a bot or CI job that needs its own token and access.">
           <template #art><AgentsEmptyArt /></template>
         </DbEmptyState>
