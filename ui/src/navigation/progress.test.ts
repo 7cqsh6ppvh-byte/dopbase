@@ -57,6 +57,8 @@ beforeEach(async () => {
   });
   installNavigationProgress(router);
   await router.push("/");
+  // The setup push opened a page too; only the test's own clicks count.
+  vi.mocked(forgetReload).mockClear();
 });
 
 afterEach(() => {
@@ -86,7 +88,7 @@ describe("navigation progress", () => {
     expect(showProgress.value).toBe(true);
   });
 
-  it("clears everything once the page opens", async () => {
+  it("clears the mark and the bar once the page opens", async () => {
     const done = router.push("/billing");
     await vi.advanceTimersByTimeAsync(SHOW_AFTER);
     billing.arrive();
@@ -95,7 +97,20 @@ describe("navigation progress", () => {
     expect(router.currentRoute.value.fullPath).toBe("/billing");
     expect(pendingRoute.value).toBeNull();
     expect(showProgress.value).toBe(false);
-    expect(forgetReload).toHaveBeenCalled();
+  });
+
+  it("forgets the reload mark once the page opens", async () => {
+    const done = router.push("/billing");
+    billing.arrive();
+    await done;
+
+    expect(forgetReload).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the reload mark when a guard stops the navigation", async () => {
+    await router.push("/closed");
+
+    expect(forgetReload).not.toHaveBeenCalled();
   });
 
   it("never shows the bar for a page that opens at once", async () => {

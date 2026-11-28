@@ -58,8 +58,14 @@ describe("handleLoadError", () => {
 
     expect(await handleLoadError(missing, to("/billing"))).toBe("failed");
     expect(assign).not.toHaveBeenCalled();
-    // Another page still gets its reload.
+  });
+
+  it("still reloads another address after one reload", async () => {
+    await handleLoadError(missing, to("/billing"));
+    assign.mockClear();
+
     expect(await handleLoadError(missing, to("/account"))).toBe("reloading");
+    expect(assign).toHaveBeenCalledWith("/account");
   });
 
   it("may reload again once a page has opened", async () => {
