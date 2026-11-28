@@ -267,6 +267,8 @@ type FormState =
       value: string;
       useEmptyValue: boolean;
       valueDraft: string;
+      /** Remove spaces and line breaks around a typed value on save. */
+      trimSpaces: boolean;
       file: SecretFileDraft | null;
       error: string | null;
     }
@@ -275,6 +277,7 @@ type FormState =
       secret: SecretMetadata;
       kind: SecretValueKind;
       value: string;
+      trimSpaces: boolean;
       file: SecretFileDraft | null;
       error: string | null;
     }
@@ -433,6 +436,7 @@ function openCreate(): void {
     value: "",
     useEmptyValue: false,
     valueDraft: "",
+    trimSpaces: true,
     file: null,
     error: null,
   };
@@ -446,6 +450,7 @@ function openEdit(secret: SecretMetadata): void {
     // A file secret most likely gets a new file.
     kind: secret.file ? "file" : "text",
     value: "",
+    trimSpaces: true,
     file: null,
     error: null,
   };
@@ -568,11 +573,14 @@ async function submitForm(): Promise<void> {
     form.value.error = "Choose a file to upload.";
     return;
   }
+  const value = form.value.trimSpaces
+    ? form.value.value.trim()
+    : form.value.value;
   if (
     form.value.mode === "create" &&
     form.value.kind === "text" &&
     !form.value.useEmptyValue &&
-    form.value.value.length === 0
+    value.length === 0
   ) {
     form.value.error = "Enter a value or select Use empty value.";
     return;
@@ -589,7 +597,7 @@ async function submitForm(): Promise<void> {
         name: file.name,
         encoding: file.encoding,
       });
-    else await controller.setSecret(key, form.value.value);
+    else await controller.setSecret(key, value);
     form.value = null;
   } catch (cause) {
     if (form.value) {
@@ -1282,12 +1290,23 @@ async function confirmDelete(): Promise<void> {
           </p>
         </DbExpand>
         <DbExpand gap="1rem">
-          <DbCheckbox
-            v-if="form.mode === 'create' && form.kind === 'text'"
-            :model-value="form.useEmptyValue"
-            label="Use empty value"
-            :disabled="saving"
-            @update:model-value="setUseEmptyValue" />
+          <div
+            v-if="form.kind === 'text'"
+            class="flex flex-wrap items-center gap-x-6 gap-y-2">
+            <DbCheckbox
+              v-model="form.trimSpaces"
+              label="Trim whitespace"
+              :disabled="
+                saving || (form.mode === 'create' && form.useEmptyValue)
+              "
+              data-testid="secret-trim-spaces" />
+            <DbCheckbox
+              v-if="form.mode === 'create'"
+              :model-value="form.useEmptyValue"
+              label="Use empty value"
+              :disabled="saving"
+              @update:model-value="setUseEmptyValue" />
+          </div>
         </DbExpand>
         <DbExpand gap="1rem">
           <p v-if="form.error" class="text-xs text-crit">
