@@ -1701,6 +1701,8 @@ mod audit_scope;
 mod auth_cli_device;
 #[path = "modules/auth/launch.rs"]
 mod auth_launch;
+#[path = "modules/auth/sessions.rs"]
+mod auth_sessions;
 #[path = "modules/bootstrap/setup_token.rs"]
 mod bootstrap_setup_token;
 #[path = "modules/grants/access.rs"]
