@@ -277,6 +277,8 @@ type FormState =
       secret: SecretMetadata;
       kind: SecretValueKind;
       value: string;
+      useEmptyValue: boolean;
+      valueDraft: string;
       trimSpaces: boolean;
       file: SecretFileDraft | null;
       error: string | null;
@@ -456,6 +458,8 @@ function openEdit(secret: SecretMetadata): void {
     // A file secret most likely gets a new file.
     kind: secret.file ? "file" : "text",
     value: "",
+    useEmptyValue: false,
+    valueDraft: "",
     trimSpaces: true,
     file: null,
     error: null,
@@ -508,7 +512,7 @@ const existingSecret = computed(() => {
   return secrets.value?.find((secret) => secret.key === key) ?? null;
 });
 
-/** Typing a value over a file secret turns it back into a plain value. */
+/** A typed or empty value over a file secret turns it back into a plain value. */
 const typedOverFile = computed(() => {
   const current = form.value;
   return (
@@ -516,7 +520,7 @@ const typedOverFile = computed(() => {
     current.mode === "edit" &&
     current.secret.file !== undefined &&
     current.kind === "text" &&
-    current.value !== ""
+    (current.value !== "" || current.useEmptyValue)
   );
 });
 
@@ -550,7 +554,7 @@ function closeForm(): void {
 
 function setUseEmptyValue(enabled: boolean): void {
   const current = form.value;
-  if (!current || current.mode !== "create") return;
+  if (!current) return;
   if (enabled === current.useEmptyValue) return;
   if (enabled) {
     current.valueDraft = current.value;
@@ -581,7 +585,6 @@ async function submitForm(): Promise<void> {
     ? form.value.value.trim()
     : form.value.value;
   if (
-    form.value.mode === "create" &&
     form.value.kind === "text" &&
     !form.value.useEmptyValue &&
     value.length === 0
@@ -1227,7 +1230,7 @@ async function confirmDelete(): Promise<void> {
           name="key"
           placeholder="DATABASE_URL"
           mono
-          hint="Use letters, numbers, '_', and '-'. The first character cannot be a number." />
+          hint="Use letters, numbers, and '_'. The first character cannot be a number." />
         <div v-else class="flex flex-col gap-1.5">
           <!-- Read-only: outlined, not filled, like DbInput's readonly. -->
           <div
@@ -1274,10 +1277,10 @@ async function confirmDelete(): Promise<void> {
           :kind="form.kind"
           :model-value="form.value"
           :file="form.file"
-          :disabled="form.mode === 'create' && form.useEmptyValue"
-          :required="form.mode === 'create' && !form.useEmptyValue"
+          :disabled="form.useEmptyValue"
+          :required="!form.useEmptyValue"
           :hint="
-            form.mode === 'create' && form.useEmptyValue
+            form.useEmptyValue
               ? 'This secret will be saved with an empty value.'
               : 'Sent over HTTPS and stored encrypted, it is never shown in listings.'
           "
@@ -1291,7 +1294,7 @@ async function confirmDelete(): Promise<void> {
             v-if="typedOverFile && form.mode === 'edit'"
             class="text-xs text-warn"
             data-testid="secret-file-tag-warning">
-            Saving a typed value removes the file tag from
+            Saving this as text removes the file tag from
             {{ form.secret.key }}.
           </p>
         </DbExpand>
@@ -1302,12 +1305,9 @@ async function confirmDelete(): Promise<void> {
             <DbCheckbox
               v-model="form.trimSpaces"
               label="Trim whitespace"
-              :disabled="
-                saving || (form.mode === 'create' && form.useEmptyValue)
-              "
+              :disabled="saving || form.useEmptyValue"
               data-testid="secret-trim-spaces" />
             <DbCheckbox
-              v-if="form.mode === 'create'"
               :model-value="form.useEmptyValue"
               label="Use empty value"
               :disabled="saving"
