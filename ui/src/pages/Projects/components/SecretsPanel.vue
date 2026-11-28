@@ -320,8 +320,13 @@ function showsUnderKey(secret: SecretMetadata): boolean {
   );
 }
 
+const auth = useAuthStore();
+
+/** Editor needs write access and the server's `secret_editor` feature. */
+const editorAvailable = computed(() => canWrite.value && auth.secretEditor);
+
 const viewOptions = computed(() =>
-  canWrite.value
+  editorAvailable.value
     ? [
         { value: "table", label: "Table" },
         { value: "editor", label: "Editor" },
@@ -376,6 +381,7 @@ watch(environmentIdRef, () => {
 
 function switchView(next: PanelView): void {
   if (next === view.value) return;
+  if (next === "editor" && !editorAvailable.value) return;
   if (view.value === "editor" && editorDirty.value) {
     discardTarget.value = next;
     return;
@@ -474,8 +480,6 @@ const hiddenFilesNote = computed(() => {
       : keys;
   return `${formatList(named)} are left out and stay as they are when you save.`;
 });
-
-const auth = useAuthStore();
 
 /** Text secrets a `${KEY}` reference can name, while references are on. */
 const referenceKeys = computed<string[] | null>(() => {
@@ -643,7 +647,9 @@ async function confirmDelete(): Promise<void> {
         class="w-full sm:w-[220px]"
         placeholder="Filter keys" />
       <div class="ml-auto flex flex-wrap items-center gap-2">
+        <!-- With only the table to show, there is nothing to switch. -->
         <DbSegment
+          v-if="viewOptions.length > 1"
           :model-value="view"
           :options="viewOptions"
           label="Show secrets as"

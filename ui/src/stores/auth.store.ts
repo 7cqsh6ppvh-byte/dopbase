@@ -134,6 +134,14 @@ export const useAuthStore = defineStore("auth", () => {
     () => session.value?.features?.includes("secret_references") === true,
   );
 
+  /**
+   * Whether the Secrets page offers the Editor view. Off unless the server
+   * lists it, like references.
+   */
+  const secretEditor = computed(
+    () => session.value?.features?.includes("secret_editor") === true,
+  );
+
   function setCsrf(token: string | null): void {
     csrfToken.value = token;
     persistCsrf(token);
@@ -322,6 +330,7 @@ export const useAuthStore = defineStore("auth", () => {
     can,
     hasFeature,
     secretReferences,
+    secretEditor,
     setCsrf,
     loadBootstrapStatus,
     completeSso,

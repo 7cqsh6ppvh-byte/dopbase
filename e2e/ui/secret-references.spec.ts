@@ -12,7 +12,9 @@ import {
 import { confirmPasswordWhenAsked, dialog, setCheckbox } from "./support.ts";
 
 // References are off unless the server turns them on.
-const app = useServer({ env: { DOPBASE_SECRET_REFERENCES: "true" } });
+const app = useServer({
+  env: { DOPBASE_SECRET_REFERENCES: "true", DOPBASE_SECRET_EDITOR: "true" },
+});
 
 const secretsUrl = (env: Environment) =>
   `/projects/${env.projectName}/${env.name}/secrets`;

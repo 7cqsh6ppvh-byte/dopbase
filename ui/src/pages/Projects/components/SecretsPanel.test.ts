@@ -222,6 +222,12 @@ function render(level?: Level, canOpenAccess = false) {
   return host;
 }
 
+// Most tests use the Editor view, which the server turns on with
+// DOPBASE_SECRET_EDITOR. The tests for the flag turn it off.
+beforeEach(() => {
+  useAuthStore().session = { features: ["secret_editor"] } as never;
+});
+
 function button(text: string): HTMLButtonElement | undefined {
   return Array.from(document.querySelectorAll("button")).find(
     (candidate) => candidate.textContent?.trim() === text,
@@ -2007,6 +2013,35 @@ describe("SecretsPanel dialogs and events", () => {
       )!
       .click();
     expect(controller.hideRevealed).toHaveBeenCalled();
+  });
+});
+
+describe("SecretsPanel without the editor", () => {
+  function editorOff(): void {
+    useAuthStore().session = { features: [] } as never;
+  }
+
+  it("shows the table with no Table and Editor switch", async () => {
+    editorOff();
+    controller.secrets.value = [API_KEY] as never;
+    render();
+    await nextTick();
+
+    expect(row("API_KEY")).not.toBeNull();
+    expect(
+      document.querySelector(
+        '[role="radiogroup"][aria-label="Show secrets as"]',
+      ),
+    ).toBeNull();
+  });
+
+  it("leaves Paste .env out of an empty environment", async () => {
+    editorOff();
+    render();
+    await nextTick();
+
+    expect(button("Choose a file")).toBeDefined();
+    expect(button("Paste .env")).toBeUndefined();
   });
 });
 

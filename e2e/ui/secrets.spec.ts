@@ -17,7 +17,8 @@ import type { Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { auditEvents } from "../api/support.ts";
 
-const app = useServer();
+// The Editor view steps need DOPBASE_SECRET_EDITOR.
+const app = useServer({ env: { DOPBASE_SECRET_EDITOR: "true" } });
 
 const secretsUrl = (env: Environment) =>
   `/projects/${env.projectName}/${env.name}/secrets`;

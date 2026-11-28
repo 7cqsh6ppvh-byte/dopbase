@@ -886,7 +886,9 @@ fn features_are_off_unless_the_file_or_environment_turns_them_on() {
   assert!(off.features.list().is_empty());
 
   let file = load(
-    Some("sso = true\nrbac = true\nrbac_roles = true\nsecret_references = true\n"),
+    Some(
+      "sso = true\nrbac = true\nrbac_roles = true\nsecret_references = true\nsecret_editor = true\n",
+    ),
     EnvironmentOverrides::default(),
   )
   .unwrap();
@@ -897,7 +899,8 @@ fn features_are_off_unless_the_file_or_environment_turns_them_on() {
       Feature::Sso,
       Feature::Rbac,
       Feature::RbacRoles,
-      Feature::SecretReferences
+      Feature::SecretReferences,
+      Feature::SecretEditor
     ]
   );
 
@@ -925,6 +928,15 @@ fn features_are_off_unless_the_file_or_environment_turns_them_on() {
   )
   .unwrap();
   assert_eq!(references.features.list(), [Feature::SecretReferences]);
+  let editor = load(
+    Some("secret_editor = false\n"),
+    EnvironmentOverrides {
+      secret_editor: Some("true".into()),
+      ..Default::default()
+    },
+  )
+  .unwrap();
+  assert_eq!(editor.features.list(), [Feature::SecretEditor]);
 
   for (name, environment) in [
     (
@@ -952,6 +964,13 @@ fn features_are_off_unless_the_file_or_environment_turns_them_on() {
       "invalid DOPBASE_SECRET_REFERENCES",
       EnvironmentOverrides {
         secret_references: Some("yes".into()),
+        ..Default::default()
+      },
+    ),
+    (
+      "invalid DOPBASE_SECRET_EDITOR",
+      EnvironmentOverrides {
+        secret_editor: Some("on".into()),
         ..Default::default()
       },
     ),
@@ -1090,6 +1109,7 @@ fn disabled_features_block_their_capabilities() {
     rbac_roles: false,
     max_users: 0,
     secret_references: true,
+    secret_editor: true,
   };
   let blocked: Vec<_> = gated
     .into_iter()

@@ -528,7 +528,7 @@ async fn without_rbac_people_stay_as_they_are_but_can_be_offboarded() {
   assert_eq!(session["data"]["roleName"], "Admin");
   assert_eq!(
     session["data"]["features"],
-    json!(["sso", "secret_references"])
+    json!(["sso", "secret_references", "secret_editor"])
   );
   let capabilities = session["data"]["capabilities"].as_array().unwrap();
   assert!(!capabilities.contains(&json!("groups.manage")), "{session}");

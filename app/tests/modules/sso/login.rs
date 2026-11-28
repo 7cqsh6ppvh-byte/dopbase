@@ -1275,7 +1275,7 @@ async fn turning_sso_off_hides_it_and_brings_password_sign_in_back() {
   assert_eq!(status, 200, "{session}");
   assert_eq!(
     session["data"]["features"],
-    json!(["rbac", "rbac.roles", "secret_references"])
+    json!(["rbac", "rbac.roles", "secret_references", "secret_editor"])
   );
   assert_eq!(session["data"]["ssoConfirmation"], Value::Null);
   let capabilities = session["data"]["capabilities"].as_array().unwrap();
