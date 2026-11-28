@@ -128,7 +128,9 @@ fn provider_settings(
   Ok(ProviderSettings {
     issuer: row.issuer.clone(),
     client_id: row.client_id.clone(),
-    client_secret: String::from_utf8(secret).map_err(|_| HttpError::internal())?,
+    client_secret: std::str::from_utf8(&secret)
+      .map_err(|_| HttpError::internal())?
+      .to_owned(),
   })
 }
 

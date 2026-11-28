@@ -210,7 +210,7 @@ pub async fn upload(
   identity: &AuthIdentity,
   file_name: &str,
   bytes: Vec<u8>,
-  provided_master_key: Option<&[u8]>,
+  provided_master_key: Option<&crate::services::crypto::MasterKey>,
 ) -> Result<BackupItem, HttpError> {
   let (admin_id, email) = require_capability(identity, Capability::InstanceBackup)?;
 
@@ -244,7 +244,7 @@ pub async fn upload(
   // 2. Check it the way a restore would: unpack, upgrade a 0.1.x backup,
   // migrate, check integrity, and re-key it to this server. A backup that
   // needed none of that is kept byte for byte.
-  let prepared = snapshot::prepare(state, opened.archive, opened.rekey_from.as_deref()).await?;
+  let prepared = snapshot::prepare(state, opened.archive, opened.rekey_from.as_ref()).await?;
   let upgrade = prepared.upgrade.clone();
   let final_bytes = if needs_rekey || upgrade.is_some() {
     snapshot::seal(state, &prepared, file_name).await?
@@ -313,7 +313,7 @@ pub async fn restore(
   state: &AppState,
   identity: &AuthIdentity,
   key: &str,
-  provided_master_key: Option<&[u8]>,
+  provided_master_key: Option<&crate::services::crypto::MasterKey>,
 ) -> Result<Option<UpgradeReport>, HttpError> {
   require_recent_auth(identity)?;
   let (admin_id, email) = require_capability(identity, Capability::InstanceBackup)?;
@@ -346,7 +346,7 @@ pub async fn restore(
     }
   };
 
-  let prepared = snapshot::prepare(state, opened.archive, opened.rekey_from.as_deref()).await?;
+  let prepared = snapshot::prepare(state, opened.archive, opened.rekey_from.as_ref()).await?;
   let details = match &prepared.upgrade {
     Some(report) => serde_json::json!({
       "upgradedFrom": report.upgraded_from,

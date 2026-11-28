@@ -801,7 +801,8 @@ async fn bootstrap_restore_with_different_master_key() {
         &sso_nonce,
         &app::services::crypto::sso_client_secret_aad("sso_backup"),
       )
-      .unwrap(),
+      .unwrap()
+      .as_slice(),
     b"sso-client-secret"
   );
   let linked: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM user_identities")

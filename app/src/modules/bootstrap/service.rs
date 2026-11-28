@@ -203,7 +203,7 @@ pub async fn restore_bootstrap(
   filename: &str,
   bytes: Vec<u8>,
   setup_token: &str,
-  provided_master_key: Option<&[u8]>,
+  provided_master_key: Option<&crate::services::crypto::MasterKey>,
 ) -> Result<BootstrapRestoreResponse, HttpError> {
   let attempt = reserve_setup_attempt(state).await?;
 
@@ -259,7 +259,7 @@ pub async fn restore_bootstrap(
     .unwrap_or_else(|_| format!("restore_{}.dop", chrono::Utc::now().format("%Y%m%d_%H%M%S")));
 
   // 2. The same checks, upgrade and re-key as any other restore.
-  let prepared = snapshot::prepare(state, opened.archive, opened.rekey_from.as_deref()).await?;
+  let prepared = snapshot::prepare(state, opened.archive, opened.rekey_from.as_ref()).await?;
   let upgrade = prepared.upgrade.clone();
   // Keep a copy in the backup folder, keyed to this server.
   let final_bytes = if needs_rekey || upgrade.is_some() {
