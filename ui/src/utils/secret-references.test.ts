@@ -182,3 +182,9 @@ describe("splitSegmentsAt", () => {
     expect(splitSegmentsAt(segments, 18).after).toEqual([]);
   });
 });
+
+describe("closestKey with the name itself listed", () => {
+  it("skips an exact match and suggests the near one", () => {
+    expect(closestKey("API_KEY", ["API_KEY", "API_KEYS"])).toBe("API_KEYS");
+  });
+});
