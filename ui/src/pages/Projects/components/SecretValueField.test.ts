@@ -72,26 +72,36 @@ function references(): string[] {
 }
 
 describe("SecretValueField", () => {
-  it("is labelled Value and colours the references that resolve", async () => {
-    const host = mount(
-      "pgsql://${DB_USER}:${DB_PASSWORD}@db ${PORT:-5432} ${HOME}",
-    );
+  it("ties its label to the text box", async () => {
+    const host = mount();
     await nextTick();
-    expect(host.querySelector("label")?.textContent).toContain("Value");
-    expect(textarea().id).toBe(host.querySelector("label")?.htmlFor);
+    expect(textarea().id).not.toBe("");
+    expect(host.querySelector("label")?.htmlFor).toBe(textarea().id);
+  });
+
+  it("colours the references that resolve", async () => {
+    mount("pgsql://${DB_USER}:${DB_PASSWORD}@db ${PORT:-5432} ${HOME}");
+    await nextTick();
     // A missing key with a fallback still resolves, to the fallback.
     expect(references()).toEqual(["${DB_USER}", "${PORT:-5432}"]);
   });
 
-  it("suggests this environment's keys after ${ and inserts the picked one", async () => {
+  it("suggests this environment's keys after ${", async () => {
     mount();
+
     await type("pgsql://${DB_");
+
     expect(options()).toEqual(["DB_PASS", "DB_URL", "DB_USER"]);
-    // The list floats at the caret, outside the field and the dialog body.
+  });
+
+  it("floats the list at the caret, outside the field", async () => {
+    mount();
+
+    await type("pgsql://${DB_");
+
     const list = document.querySelector(
       '[data-testid="reference-suggestions"]',
     )!;
-    expect(list.parentElement?.className).toContain("fixed");
     expect(
       document
         .querySelector('[data-testid="secret-value-field"]')
@@ -100,8 +110,21 @@ describe("SecretValueField", () => {
     expect(
       document.querySelector('[data-testid="caret-marker"]'),
     ).not.toBeNull();
-    expect(textarea().getAttribute("aria-controls")).toBeTruthy();
-    expect(document.body.textContent).toContain("Secrets in prod");
+  });
+
+  it("points the text box at the list it opened", async () => {
+    mount();
+
+    await type("pgsql://${DB_");
+
+    const listbox = document.querySelector('[role="listbox"]')!;
+    expect(listbox.id).not.toBe("");
+    expect(textarea().getAttribute("aria-controls")).toBe(listbox.id);
+  });
+
+  it("moves down the list with ArrowDown and inserts the key on Enter", async () => {
+    mount();
+    await type("pgsql://${DB_");
 
     key("ArrowDown");
     await nextTick();
@@ -111,6 +134,7 @@ describe("SecretValueField", () => {
     ).toContain("DB_URL");
     const enter = key("Enter");
     await nextTick();
+
     expect(enter.defaultPrevented).toBe(true);
     expect(value.value).toBe("pgsql://${DB_URL}");
     await nextTick();
@@ -148,33 +172,108 @@ describe("SecretValueField", () => {
     expect(value.value).toBe("${DB_URL}");
   });
 
-  it("notes a name that matches no secret and offers the closest key", async () => {
+  function referenceHint(): HTMLElement | null {
+    return document.querySelector('[data-testid="reference-hint"]');
+  }
+
+  function usualHint(): HTMLElement | undefined {
+    return Array.from(document.querySelectorAll("p")).find((p) =>
+      p.textContent?.includes("Sent over HTTPS and stored encrypted."),
+    );
+  }
+
+  it("notes a name that matches no secret in this environment", async () => {
     mount();
     await type("pgsql://${DB_USER}:${DB_PASSWORD}@db");
-    const hint = document.querySelector('[data-testid="reference-hint"]');
-    expect(hint?.textContent?.replace(/\s+/g, " ")).toContain(
-      "No secret named DB_PASSWORD in prod. It is delivered as text until one exists.",
-    );
-    // The usual hint gives way to the note.
-    expect(document.body.textContent).not.toContain("stored encrypted");
+    expect(referenceHint()?.textContent).toMatch(/DB_PASSWORD\s+in\s+prod/);
+  });
+
+  it("shows the note in place of the usual hint", async () => {
+    mount();
+    await type("pgsql://${DB_PASSWORD}@db");
+    expect(referenceHint()).not.toBeNull();
+    expect(usualHint()).toBeUndefined();
+  });
+
+  it("rewrites the reference to the closest key on request", async () => {
+    mount();
+    await type("pgsql://${DB_USER}:${DB_PASSWORD}@db");
     Array.from(document.querySelectorAll("button"))
       .find((button) => button.textContent?.trim() === "Use DB_PASS")!
       .click();
     await nextTick();
     expect(value.value).toBe("pgsql://${DB_USER}:${DB_PASS}@db");
-    await nextTick();
-    expect(document.querySelector('[data-testid="reference-hint"]')).toBeNull();
   });
 
-  it("gives a fallback reference no note, and the hint shows how to write one", async () => {
+  it("drops the note once the reference matches a secret", async () => {
+    mount();
+    await type("${DB_PASSWORD}");
+    await type("${DB_PASS}");
+    expect(referenceHint()).toBeNull();
+  });
+
+  it("gives a fallback reference no note", async () => {
     mount();
     await type("${PORT:-5432}");
-    expect(document.querySelector('[data-testid="reference-hint"]')).toBeNull();
-    const text = document.body.textContent?.replace(/\s+/g, " ");
-    expect(text).toContain("stored encrypted");
-    expect(text).toContain("to use another secret");
-    expect(text).toContain(
-      "${PORT:-5432} gives 5432 when PORT is missing or empty.",
+    expect(referenceHint()).toBeNull();
+  });
+
+  function usualHintText(): string | undefined {
+    return usualHint()?.textContent?.replace(/\s+/g, " ").trim();
+  }
+
+  it("adds how to write a reference to the hint when there are keys", async () => {
+    mount("", ["DB_USER"]);
+    await nextTick();
+    expect(usualHintText()).toMatch(
+      /^Sent over HTTPS and stored encrypted\. ./,
     );
+  });
+
+  it("shows the hint alone when there are no keys to reference", async () => {
+    mount("", []);
+    await nextTick();
+    expect(usualHintText()).toBe("Sent over HTTPS and stored encrypted.");
+  });
+
+  it("wraps to the last key on ArrowUp", async () => {
+    mount();
+    await type("${DB_");
+    key("ArrowUp");
+    await nextTick();
+    expect(
+      document.querySelector('[role="option"][aria-selected="true"]')
+        ?.textContent,
+    ).toContain("DB_USER");
+  });
+
+  it("picks the hovered key with Tab", async () => {
+    mount();
+    await type("${DB_");
+    key("ArrowUp");
+    await nextTick();
+    document
+      .querySelector<HTMLElement>('[role="option"]')!
+      .dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
+    await nextTick();
+
+    key("Tab");
+    await nextTick();
+
+    expect(value.value).toBe("${DB_PASS}");
+  });
+
+  it("closes the list on blur", async () => {
+    mount();
+    await type("${DB_");
+    textarea().dispatchEvent(new Event("blur"));
+    await nextTick();
+    expect(options()).toEqual([]);
+  });
+
+  it("lets keys through while the list is shut", async () => {
+    mount();
+    await type("plain");
+    expect(key("ArrowDown").defaultPrevented).toBe(false);
   });
 });

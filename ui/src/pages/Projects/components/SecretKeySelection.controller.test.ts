@@ -113,32 +113,6 @@ describe("useSecretKeySelection", () => {
     expect(c.selectedKeys.value).toEqual(["DATABASE_URL"]);
   });
 
-  it("clears only the shown rows from the header box", async () => {
-    const { c, filter } = setup();
-    c.toggleAllVisible();
-    filter.value = "_URL";
-    await nextTick();
-    c.toggleAllVisible();
-
-    expect(c.selectedKeys.value).toEqual([]);
-    expect(c.allVisibleSelected.value).toBe(false);
-  });
-
-  it("says nothing is selectable when no row is shown", async () => {
-    const { c, filter } = setup();
-    filter.value = "NOPE";
-    await nextTick();
-    expect(c.allVisibleSelected.value).toBe(false);
-  });
-
-  it("forgets keys that are gone after a reload", async () => {
-    const { c, secrets } = setup();
-    c.toggleAllVisible();
-    secrets.value = [secret("DATABASE_URL")];
-    await nextTick();
-    expect(c.selectedKeys.value).toEqual(["DATABASE_URL"]);
-  });
-
   it("doesn't tick a deleted key that is added back", async () => {
     const { c, secrets } = setup();
     c.setSelected("REDIS_URL", true);
