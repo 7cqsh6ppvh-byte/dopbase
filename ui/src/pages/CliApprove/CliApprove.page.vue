@@ -14,6 +14,7 @@ import {
   DbButton,
   DbCode,
   DbCodeInput,
+  DbExpand,
   DbSpinner,
 } from "~/components/ui";
 import {
@@ -238,7 +239,9 @@ const approveLabel = computed(() =>
         </p>
       </div>
 
-      <DbAlert v-if="formError">{{ formError }}</DbAlert>
+      <DbExpand gap="1.25rem">
+        <DbAlert v-if="formError">{{ formError }}</DbAlert>
+      </DbExpand>
 
       <div class="grid grid-cols-2 gap-2">
         <DbButton

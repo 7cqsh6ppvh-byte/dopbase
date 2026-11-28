@@ -7,6 +7,7 @@ import {
   DbAlert,
   DbButton,
   DbConfirmDialog,
+  DbExpand,
   DbInput,
   DbMenu,
   DbMenuItem,
@@ -74,7 +75,9 @@ const card = "rounded-card border border-line bg-panel p-4 sm:p-5";
 
 <template>
   <div class="flex flex-col gap-5">
-    <DbAlert v-if="actionError">{{ actionError }}</DbAlert>
+    <DbExpand gap="1.25rem">
+      <DbAlert v-if="actionError">{{ actionError }}</DbAlert>
+    </DbExpand>
 
     <!-- General -->
     <section :class="card" aria-labelledby="settings-general">

@@ -12,6 +12,7 @@ import {
   suggestKeys,
   unknownReferences,
 } from "~/utils/secret-references";
+import { DbExpand } from "~/components/ui";
 
 /**
  * SecretValueField — the Value box of Add secret and Edit value while the
@@ -253,32 +254,36 @@ function useKey(from: string, to: string): void {
       </div>
     </Teleport>
 
-    <template v-if="unknown.length > 0">
-      <p
-        v-for="entry in unknown"
-        :key="entry.name"
-        class="text-xs text-ink-muted"
-        data-testid="reference-hint">
-        No secret named <span class="font-mono">{{ entry.name }}</span> in
-        <span class="font-mono">{{ environmentName }}</span
-        >. It is delivered as text until one exists.
-        <button
-          v-if="entry.closest"
-          type="button"
-          class="cursor-pointer text-accent-strong underline underline-offset-2"
-          @click="useKey(entry.name, entry.closest)">
-          Use {{ entry.closest }}
-        </button>
-      </p>
-    </template>
-    <p v-else-if="hint" class="text-xs text-ink-muted">
-      {{ hint }}
-      <template v-if="keys.length > 0">
-        Type <span class="font-mono">${</span> to use another secret.
-        <span class="font-mono">${PORT:-5432}</span> gives 5432 when PORT is
-        missing or empty.
-      </template>
-    </p>
+    <DbExpand gap="0.375rem">
+      <div class="flex flex-col gap-1.5">
+        <template v-if="unknown.length > 0">
+          <p
+            v-for="entry in unknown"
+            :key="entry.name"
+            class="text-xs text-ink-muted"
+            data-testid="reference-hint">
+            No secret named <span class="font-mono">{{ entry.name }}</span> in
+            <span class="font-mono">{{ environmentName }}</span
+            >. It is delivered as text until one exists.
+            <button
+              v-if="entry.closest"
+              type="button"
+              class="cursor-pointer text-accent-strong underline underline-offset-2"
+              @click="useKey(entry.name, entry.closest)">
+              Use {{ entry.closest }}
+            </button>
+          </p>
+        </template>
+        <p v-else-if="hint" class="text-xs text-ink-muted">
+          {{ hint }}
+          <template v-if="keys.length > 0">
+            Type <span class="font-mono">${</span> to use another secret.
+            <span class="font-mono">${PORT:-5432}</span> gives 5432 when PORT is
+            missing or empty.
+          </template>
+        </p>
+      </div>
+    </DbExpand>
   </div>
 </template>
 

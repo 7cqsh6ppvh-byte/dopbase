@@ -1,6 +1,12 @@
 <script setup lang="ts">
 import { ref, watch } from "vue";
-import { DbAlert, DbButton, DbCheckbox, DbModal } from "~/components/ui";
+import {
+  DbAlert,
+  DbButton,
+  DbCheckbox,
+  DbExpand,
+  DbModal,
+} from "~/components/ui";
 import { errorMessage, isAbortError } from "~/services/api-errors";
 import { DownloadIcon } from "~/assets/icons";
 
@@ -113,7 +119,9 @@ async function confirmExport(): Promise<void> {
           values apps get.
         </p>
       </div>
-      <DbAlert v-if="error">{{ error }}</DbAlert>
+      <DbExpand gap="1rem">
+        <DbAlert v-if="error">{{ error }}</DbAlert>
+      </DbExpand>
       <div class="flex items-center justify-end gap-2">
         <DbButton variant="ghost" :disabled="working" @click="emit('close')">
           Cancel

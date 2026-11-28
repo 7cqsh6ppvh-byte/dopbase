@@ -13,6 +13,7 @@ import {
   DbBadge,
   DbButton,
   DbConfirmDialog,
+  DbExpand,
   DbLevelBadge,
   DbSkeleton,
   DbTabNav,
@@ -142,7 +143,9 @@ const usage = computed(() =>
               New token
             </DbButton>
           </div>
-          <DbAlert v-if="tokensError">{{ tokensError }}</DbAlert>
+          <DbExpand gap="1rem">
+            <DbAlert v-if="tokensError">{{ tokensError }}</DbAlert>
+          </DbExpand>
           <div
             v-if="!tokenRows.length"
             class="rounded-card border border-dashed border-line px-6 py-10 text-center text-sm text-ink-muted">
