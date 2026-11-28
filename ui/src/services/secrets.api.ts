@@ -206,9 +206,9 @@ export async function exportSecrets(
   const query = new URLSearchParams();
   if (files) query.set("files", files);
   if (references) query.set("references", references);
-  const search = query.size > 0 ? `?${query.toString()}` : "";
+  const search = query.toString();
   const { data } = await apiRequest<ExportSecretsResponse>(
-    `${base(environmentId)}/export${search}`,
+    `${base(environmentId)}/export${search ? `?${search}` : ""}`,
     { method: "POST" },
   );
   return data;
@@ -260,9 +260,9 @@ export async function listSecretVersions(
   if (options.limit !== undefined) params.set("limit", String(options.limit));
   if (options.before !== undefined)
     params.set("before", String(options.before));
-  const query = params.size > 0 ? `?${params.toString()}` : "";
+  const search = params.toString();
   const { data } = await apiRequest<SecretVersionPage>(
-    `${base(environmentId)}/${encodeURIComponent(key)}/versions${query}`,
+    `${base(environmentId)}/${encodeURIComponent(key)}/versions${search ? `?${search}` : ""}`,
     { signal: options.signal },
   );
   return data;
