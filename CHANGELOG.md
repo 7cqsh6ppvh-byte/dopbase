@@ -31,6 +31,14 @@ All notable changes to Dopbase are documented in this file.
   gets a **Show references** switch; turn it on to see the value apps get.
 - Token names are optional. Leave the name empty in the web app, or leave out
   `--name` in the CLI, and Dopbase picks one such as `token-7kq2mx`.
+- **Add secret** and **Edit value** have a **Trim whitespace** box, on by
+  default. It removes spaces and line breaks at the start and end of a typed
+  value when you save and leaves the spaces inside it alone. Untick it to keep
+  them.
+- `DOPBASE_SECRET_EDITOR` (or `secret_editor` in `server.toml`) turns on the
+  **Editor** view of an environment's secrets. While it's off, the page shows
+  the table only, with no **Table** and **Editor** switch and no **Paste .env**.
+  See [optional features](docs/self-hosting/operations.md#optional-features).
 
 ### Improvement
 
@@ -57,13 +65,26 @@ All notable changes to Dopbase are documented in this file.
 - The CLI approval code boxes fill the width of the form.
 - Token lists leave out tokens revoked or expired more than 30 days ago, so
   they stay quick however often tokens rotate. The audit log keeps them.
+- Hints, warnings, errors and extra fields that appear while you type or
+  click now slide open and shut, so the content below moves smoothly. This
+  includes the password strength meter on setup, the **Secrets** selection
+  bar and revealed values, the `.env` editor's problem list, token expiry
+  fields, role settings, and the errors under fields and forms. With reduced
+  motion turned on in your system, they appear at once.
 
 ### Fixed
 
 - A revoked or expired token no longer keeps its name, so a new token can use
   it. An AI agent's replacement token can also take the old token's name.
 - The sign-in page no longer jumps when the form appears. The placeholder
-  shown while it loads now has the form's shape.
+  shown while it loads now has the form's shape, and so does the recovery
+  key's placeholder on setup.
+
+### Note
+
+- **Breaking:** The **Editor** view is off by default. If your team edits
+  secrets as a `.env` file in the web app, set `DOPBASE_SECRET_EDITOR=true`
+  before upgrading.
 
 ## 0.2.1 - 2026-11-22
 
