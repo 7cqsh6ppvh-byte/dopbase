@@ -154,6 +154,45 @@ exists by the time the write runs, the request is refused with `409`
 set is kept. The Compare tab sends it when you type a value for a missing key.
 Without `createOnly`, `PUT` creates the key or stores a new version as before.
 
+## File secrets
+
+A secret's value is always text. A value can carry a file tag that says which
+file it came from.
+
+`PUT /api/v1/environments/{id}/secrets/{key}` takes an optional
+`file: { "name": "release.jks", "encoding": "base64" }`. `encoding` is `text`
+when the value is the file's text, or `base64` when the value is the file's
+bytes in standard base64. The server keeps only the file's own name, in lower
+case with anything but letters, digits, `.` and `_` turned into `-`, works out
+its size, and answers `422` `SECRET_FILE_INVALID` for an empty file, a name it
+cannot use, or base64 that does not decode. A `PUT` without `file` stores a
+plain value and removes the tag from a secret that had one.
+
+Wherever a secret or a version is returned, a file adds
+`file: { "name", "encoding", "size" }`: the list, a single secret, both
+reveal routes, the versions list and the answer to `PUT`. `size` is the file's
+size in bytes before any base64. A plain secret has no `file` field. Copying a
+secret to another environment and rolling back to a file version carry the
+tag along.
+
+The export answer adds `files`, a map from key to file tag for the entries
+that are files. `POST …/secrets/export?files=exclude` leaves file secrets out
+of `entries`, without decrypting them, so the rest can be edited as `.env`
+text.
+
+The import request takes two optional fields:
+
+| Field       | Effect                                                                                                                                                              |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `keepFiles` | A `replace` import keeps the file secrets its entries do not name, and an entry that names one is refused with `422` `SECRET_IS_FILE`. The `.env` editors send it.  |
+| `files`     | A map from key to `{ "name", "encoding" }` for entries of this import. A tag is stored when its entry is added or updated. A key that is not in `entries` is `422`. |
+
+The import answer adds `fileKeys`: the updated or deleted keys that held a
+file before the import. Both runtime routes add the same `files` map as the
+export, so a client can tell which values to decode.
+
+Older clients can ignore every added field.
+
 ## Secret versions
 
 `GET /api/v1/environments/{id}/secrets/{key}/versions` lists a secret's
@@ -275,8 +314,11 @@ is refused with `422` `TOKEN_REPLACE_INVALID`.
 - `POST /api/v1/auth/login` answers a wrong email or password with `401`
   `AUTHENTICATION_INVALID`, worded the same either way. When 1 to 3 tries are
   left before a pause, the message says so, for example
-  `Email or password is wrong. 2 more tries, then a 15-minute pause.` During
-  the pause it answers `429` `RATE_LIMITED` with how many minutes to wait.
+  `Email or password is wrong. 2 more tries, then a 5-minute pause.` During
+  the pause it answers `429` `RATE_LIMITED` with how many minutes to wait, and
+  a `Retry-After` header with the same wait in seconds. Tries are counted per
+  email and client address, so the pause holds for the address that made
+  them. See [Failed attempt limits](security.md#failed-attempt-limits).
 - A personal token acts for its account within its own scope and level. It
   never holds the account's capabilities, so it can't manage people, grants,
   projects, or tokens.
@@ -289,6 +331,10 @@ is refused with `422` `TOKEN_REPLACE_INVALID`.
   `entries`, `revision`, and `envLayout` response fields and records the runner
   token ID in the audit log. Browser exports still require recent password
   authentication and a valid CSRF header.
+- `GET /api/v1/environments/{id}/secrets/runtime` asks a browser session for
+  the same recent password confirmation as reveal and export, and answers
+  `403` `RECENT_AUTHENTICATION_REQUIRED` without it. CLI sessions, personal
+  tokens and runner tokens are not asked, so `dopbase run` works as before.
 
 Runner exports require server support for runner access to the export endpoint.
 Update the server before or alongside the CLI; older servers reject the request.

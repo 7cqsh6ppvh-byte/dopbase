@@ -1,0 +1,119 @@
+<script setup lang="ts">
+import { computed } from "vue";
+import SecretFileChip from "./SecretFileChip.vue";
+import { DbBadge } from "~/components/ui";
+import type { SecretFile } from "~/services/secrets.api";
+import { lineCount } from "~/utils/file-secret";
+
+/**
+ * RevealedValue — a revealed secret, shown where its dots were.
+ *
+ * The top line says what the value is (its length, or the file it came
+ * from), counts down to when it hides, and holds the buttons from the
+ * `actions` slot (copy, download). The value sits under it. A value on one
+ * line stays on one line and scrolls sideways when it is longer than its
+ * cell. A value with several lines, typed or from a text file, shows them
+ * in a box that scrolls after {@link MAX_LINES}, so a long one never
+ * stretches the page. A binary file has nothing readable to show, so it
+ * says so. With `hideLabel`, the countdown is a button that hides the value
+ * early. Presentation-only.
+ */
+const props = defineProps<{
+  value: string;
+  /** Set when the value was stored from a file. */
+  file?: SecretFile | null;
+  /** Time left before the value hides, e.g. `28s`. */
+  countdown: string;
+  /**
+   * Names the countdown as a hide button, e.g. `Hide API_KEY`. Leave it out
+   * where something else already hides the value.
+   */
+  hideLabel?: string;
+}>();
+
+const emit = defineEmits<{ hide: [] }>();
+
+const MAX_LINES = 8;
+const lines = computed(() => lineCount(props.value));
+
+/** Whether the value goes in the box of lines, not on a single line. */
+const multiline = computed(
+  () => props.file?.encoding === "text" || props.value.includes("\n"),
+);
+
+/** How long a plain value is, counted the way people count characters. */
+const length = computed(() => {
+  const count = [...props.value].length;
+  return count === 1 ? "1 character" : `${count} characters`;
+});
+</script>
+
+<template>
+  <div
+    class="flex min-w-0 flex-col gap-2"
+    data-testid="secret-revealed-value"
+    role="status">
+    <div class="flex min-h-8 min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+      <SecretFileChip v-if="file" :file="file" />
+      <span
+        v-else
+        class="whitespace-nowrap text-[13px] leading-[22px] text-ink-muted"
+        data-testid="secret-revealed-length">
+        {{ length }}
+      </span>
+      <button
+        v-if="hideLabel"
+        type="button"
+        class="shrink-0 cursor-pointer rounded-control"
+        :aria-label="hideLabel"
+        title="Hide"
+        @click="emit('hide')">
+        <DbBadge tone="warn">{{ countdown }}</DbBadge>
+      </button>
+      <DbBadge v-else tone="warn" class="shrink-0">{{ countdown }}</DbBadge>
+      <div
+        v-if="$slots.actions"
+        class="ml-auto flex flex-wrap items-center gap-2">
+        <slot name="actions" />
+      </div>
+    </div>
+    <p
+      v-if="file?.encoding === 'base64'"
+      class="text-[13px] leading-[22px] text-ink-faint">
+      Binary file, nothing to preview.
+    </p>
+    <template v-else-if="multiline">
+      <!-- Eight 20px lines plus the padding, then it scrolls. -->
+      <pre
+        class="max-h-[182px] overflow-auto rounded-control border border-accent/50 bg-canvas px-3 py-2.5 font-mono text-xs leading-5 text-accent-strong"
+        tabindex="0"
+        :aria-label="file ? `Content of ${file.name}` : 'Revealed value'"
+        :data-testid="file ? undefined : 'secret-revealed-text'"
+        >{{ value }}</pre>
+      <p
+        v-if="lines > MAX_LINES"
+        class="text-[13px] leading-[22px] text-ink-faint"
+        data-testid="secret-revealed-lines">
+        Showing {{ MAX_LINES }} of {{ lines }} lines. Scroll for the rest.
+      </p>
+    </template>
+    <div
+      v-else
+      class="flex min-h-8 min-w-0 items-center rounded-control border border-accent/50 bg-canvas px-2.5">
+      <!-- One line, never cut: a long value scrolls inside its box. A 19px
+           line and the 11px thin scrollbar fill the box, so it keeps its
+           height. -->
+      <code
+        v-if="value !== ''"
+        class="min-w-0 flex-1 overflow-x-auto overflow-y-hidden whitespace-pre font-mono text-[13px] leading-[19px] text-accent-strong"
+        tabindex="0"
+        aria-label="Revealed value"
+        data-testid="secret-revealed-text"
+        >{{ value }}</code
+      >
+      <span v-else class="min-w-0 flex-1 truncate text-[13px] text-ink-faint">
+        Empty value
+      </span>
+    </div>
+  </div>
+</template>

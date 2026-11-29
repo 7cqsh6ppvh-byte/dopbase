@@ -1,6 +1,6 @@
 [package]
 name = "app"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 license = "Apache-2.0"
 
@@ -31,8 +31,8 @@ axum = { version = "0.8", default-features = false, features = [
 zip = { version = "9", default-features = false, features = ["deflate"] }
 tower-http = { version = "0.7", features = ["request-id", "timeout", "trace"] }
 # API Documentation
-utoipa = { version = "5", features = ["axum_extras"] }
-utoipa-swagger-ui = { version = "9", features = ["axum"] }
+utoipa = { version = "6", features = ["axum_extras"] }
+utoipa-swagger-ui = { version = "10", features = ["axum"] }
 # SQLite driver, connection pool, and runtime migrations
 sqlx = { version = "0.8", default-features = false, features = [
   "sqlite",
@@ -89,7 +89,7 @@ openidconnect = { version = "4", default-features = false, features = [
 tempfile = "3"
 
 [target.'cfg(unix)'.dependencies]
-nix = { version = "0.30", features = ["signal", "process", "fs", "hostname"] }
+nix = { version = "0.30", features = ["signal", "process", "fs", "hostname", "user"] }
 
 [target.'cfg(unix)'.dev-dependencies]
 nix = { version = "0.30", features = ["term"] }

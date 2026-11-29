@@ -327,6 +327,8 @@ pub async fn layout(
 /// Export all secrets
 ///
 /// Decrypt and return every secret with layout and revision from one snapshot.
+/// `files` says which entries are files. With `?files=exclude` file secrets
+/// are left out and never decrypted.
 /// Browser sessions require recent password authentication and the CSRF header.
 /// Runner tokens may export only their assigned environment.
 /// Every successful export is recorded in the audit log.
@@ -335,7 +337,7 @@ pub async fn layout(
   path = crate::constants::api::secrets::EXPORT,
   tag = "secrets",
   security(("bearerAuth" = []), ("cookieAuth" = [])),
-  params(("environment_id" = String, Path, description = "Environment id")),
+  params(("environment_id" = String, Path, description = "Environment id"), ExportQuery),
   responses(
     (status = 200, description = "Secrets, layout, and collection revision exported from one snapshot", body = inline(HttpResponseFormat<ExportSecretsResponse>)),
     (status = 401, description = "Authentication is required", body = crate::http::ErrorBody),
@@ -348,12 +350,13 @@ pub async fn export(
   headers: HeaderMap,
   identity: AuthIdentity,
   Path(id): Path<String>,
+  Query(query): Query<ExportQuery>,
 ) -> Result<HttpResponse<ExportSecretsResponse>, SecretError> {
   if !matches!(identity, AuthIdentity::Runner { .. }) {
     require_mutation(&identity, &headers)?;
   }
   Ok(HttpResponse::ok(
-    service::export(&state, &identity, &id).await?,
+    service::export(&state, &identity, &id, query.files).await?,
     "SECRETS_EXPORTED",
   ))
 }
@@ -362,8 +365,9 @@ pub async fn export(
 ///
 /// Return every decrypted secret of an environment for use by a runner.
 /// Administrators may fetch any environment. Runner tokens are restricted
-/// to the environment their token belongs to. The access is recorded in
-/// the audit log.
+/// to the environment their token belongs to. A browser session needs a
+/// recent password confirmation, as for reveal and export; CLI sessions and
+/// tokens do not. The access is recorded in the audit log.
 #[utoipa::path(
   get,
   path = crate::constants::api::secrets::RUNTIME,
@@ -373,7 +377,7 @@ pub async fn export(
   responses(
     (status = 200, description = "Runtime secrets fetched", body = inline(HttpResponseFormat<RuntimeSecretsResponse>)),
     (status = 401, description = "Authentication is required", body = crate::http::ErrorBody),
-    (status = 403, description = "A runner token names an environment other than its own, whether or not it exists", body = crate::http::ErrorBody),
+    (status = 403, description = "A runner token names an environment other than its own, whether or not it exists, or a browser session has no recent password confirmation", body = crate::http::ErrorBody),
     (status = 404, description = "The environment was not found (not returned to runner tokens)", body = crate::http::ErrorBody),
   ),
 )]

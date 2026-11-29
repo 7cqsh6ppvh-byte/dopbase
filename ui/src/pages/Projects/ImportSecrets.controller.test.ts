@@ -179,3 +179,37 @@ describe("import password confirmation", () => {
     expect(navigation.push).not.toHaveBeenCalled();
   });
 });
+
+describe("import review", () => {
+  it("marks the file secrets an import would overwrite or delete", async () => {
+    vi.mocked(secretsApi.importSecrets).mockResolvedValue({
+      addedKeys: ["NEW_KEY"],
+      updatedKeys: ["APP_SECRETS", "TLS_CERT"],
+      unchangedKeys: ["PORT"],
+      deletedKeys: ["ANDROID_KEYSTORE", "OLD_KEY"],
+      dryRun: true,
+      revision: "revision-1",
+      fileKeys: ["ANDROID_KEYSTORE", "TLS_CERT"],
+    });
+    const { controller: c } = mountController(useImportSecretsController);
+
+    await c.validate();
+
+    expect(c.effectGroups.value).toEqual([
+      { label: "added", keys: ["NEW_KEY"] },
+      { label: "updated", keys: ["APP_SECRETS", "TLS_CERT (file)"] },
+      { label: "unchanged", keys: ["PORT"] },
+      { label: "deleted", keys: ["ANDROID_KEYSTORE (file)", "OLD_KEY"] },
+    ]);
+  });
+
+  it("lists plain keys when an older server names no files", async () => {
+    const { controller: c } = mountController(useImportSecretsController);
+
+    await c.validate();
+
+    expect(c.effectGroups.value).toEqual([
+      { label: "updated", keys: ["APP_SECRETS"] },
+    ]);
+  });
+});

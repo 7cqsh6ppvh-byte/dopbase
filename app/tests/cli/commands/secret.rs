@@ -461,3 +461,149 @@ async fn reveal_asks_for_browser_confirmation_when_the_account_has_no_password()
   assert!(terminal.finish().success(), "{}", terminal.transcript);
   assert!(terminal.transcript.contains("browser-confirmed-marker"));
 }
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn file_secrets_round_trip_through_set_and_get() {
+  use super::support::{PASSWORD, terminal::Terminal};
+  use std::{fs, os::unix::fs::PermissionsExt};
+  let fixture = Fixture::new().await;
+  let id = fixture.environment().await;
+  let directory = fixture.directory.path();
+  // Windows line endings and the final newline have to survive.
+  let pem = "-----BEGIN CERTIFICATE-----\r\nMIIBroundtrip\r\n-----END CERTIFICATE-----\n";
+  let keystore: Vec<u8> = (0..=255).collect();
+  let pem_path = directory.join("server.pem");
+  let keystore_path = directory.join("release.jks");
+  fs::write(&pem_path, pem).unwrap();
+  fs::write(&keystore_path, &keystore).unwrap();
+
+  let text = String::from_utf8(
+    fixture
+      .run(&[
+        "secret",
+        "set",
+        &id,
+        "TLS_CERT",
+        "--file",
+        pem_path.to_str().unwrap(),
+      ])
+      .await
+      .stdout,
+  )
+  .unwrap();
+  assert!(text.contains("Saved TLS_CERT"), "{text}");
+  assert!(
+    text.contains(&format!("server.pem ({} B, stored as text)", pem.len())),
+    "{text}"
+  );
+  assert!(!text.contains("MIIBroundtrip"), "{text}");
+  let saved = fixture
+    .json(&[
+      "secret",
+      "set",
+      &id,
+      "KEYSTORE",
+      "--file",
+      keystore_path.to_str().unwrap(),
+    ])
+    .await;
+  assert_eq!(
+    saved["file"],
+    serde_json::json!({ "name": "release.jks", "encoding": "base64", "size": 256 })
+  );
+
+  // Listings name the file and never show what is in it.
+  let listed = String::from_utf8(fixture.run(&["secret", "list", &id]).await.stdout).unwrap();
+  assert!(listed.contains("FILE"), "{listed}");
+  assert!(listed.contains("release.jks (256 B, base64)"), "{listed}");
+  assert!(listed.contains("server.pem"), "{listed}");
+  let metadata = String::from_utf8(
+    fixture
+      .run(&["secret", "get", &id, "KEYSTORE"])
+      .await
+      .stdout,
+  )
+  .unwrap();
+  assert!(metadata.contains("File:"), "{metadata}");
+  assert!(
+    metadata.contains("release.jks (256 B, base64)"),
+    "{metadata}"
+  );
+
+  // --output writes the original bytes to a file only the user can read.
+  let reveal = |key: &'static str, path: std::path::PathBuf, force: bool| {
+    let mut command = fixture.command();
+    command
+      .args(["secret", "get", &id, key, "--reveal", "--output"])
+      .arg(&path);
+    if force {
+      command.arg("--force");
+    }
+    let mut terminal = Terminal::new(command);
+    terminal.reply("Password:", &format!("{PASSWORD}\n"));
+    let status = terminal.finish();
+    (status, terminal.transcript.clone())
+  };
+  let out_keystore = directory.join("out.jks");
+  let (status, transcript) = reveal("KEYSTORE", out_keystore.clone(), false);
+  assert!(status.success(), "{transcript}");
+  assert!(transcript.contains("(256 B)"), "{transcript}");
+  assert_eq!(fs::read(&out_keystore).unwrap(), keystore);
+  assert_eq!(
+    fs::metadata(&out_keystore).unwrap().permissions().mode() & 0o777,
+    0o600
+  );
+  let out_pem = directory.join("out.pem");
+  let (status, transcript) = reveal("TLS_CERT", out_pem.clone(), false);
+  assert!(status.success(), "{transcript}");
+  assert!(!transcript.contains("MIIBroundtrip"), "{transcript}");
+  assert_eq!(fs::read_to_string(&out_pem).unwrap(), pem);
+
+  // An existing file is kept unless --force is passed.
+  fs::write(&out_pem, "mine").unwrap();
+  let (status, transcript) = reveal("TLS_CERT", out_pem.clone(), false);
+  assert!(!status.success(), "{transcript}");
+  assert!(transcript.contains("Pass --force"), "{transcript}");
+  assert_eq!(fs::read_to_string(&out_pem).unwrap(), "mine");
+  let (status, transcript) = reveal("TLS_CERT", out_pem.clone(), true);
+  assert!(status.success(), "{transcript}");
+  assert_eq!(fs::read_to_string(&out_pem).unwrap(), pem);
+
+  // Files that can't be stored are refused before anything is sent.
+  let empty = directory.join("empty.pem");
+  fs::write(&empty, "").unwrap();
+  let too_big = directory.join("cacerts.jks");
+  fs::write(&too_big, vec![0xff; 60 * 1024]).unwrap();
+  for (path, expected) in [
+    (&empty, "empty.pem is empty."),
+    (
+      &too_big,
+      "cacerts.jks is 60 KB. Binary files can be up to 48 KB because encoding makes them larger.",
+    ),
+  ] {
+    failure(
+      &fixture
+        .run(&[
+          "secret",
+          "set",
+          &id,
+          "REFUSED",
+          "--file",
+          path.to_str().unwrap(),
+        ])
+        .await,
+      expected,
+    );
+  }
+  // Standard input carries text, so a keystore piped in points at --file.
+  let mut command = fixture.command();
+  command.args(["secret", "set", &id, "REFUSED", "--stdin"]);
+  failure(&output(command, Some(&keystore)).await, "use --file <PATH>");
+  let keys = fixture.json(&["secret", "list", &id]).await;
+  assert_eq!(
+    keys.as_array().unwrap().len(),
+    2,
+    "nothing refused was stored"
+  );
+}

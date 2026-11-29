@@ -159,10 +159,13 @@ pub(crate) fn read_secret_stdin(key: &str) -> Result<String> {
 
   let mut value = String::new();
   io::stdin().read_to_string(&mut value).map_err(|error| {
-    if error.kind() == io::ErrorKind::Interrupted {
-      anyhow::Error::from(CliCancelled::SecretInput)
-    } else {
-      error.into()
+    match error.kind() {
+      io::ErrorKind::Interrupted => anyhow::Error::from(CliCancelled::SecretInput),
+      // Standard input carries text only, so a keystore piped in ends here.
+      io::ErrorKind::InvalidData => anyhow::anyhow!(
+        "the input for {key} is not text. To store a binary file, use --file <PATH>"
+      ),
+      _ => error.into(),
     }
   })?;
   if interactive {

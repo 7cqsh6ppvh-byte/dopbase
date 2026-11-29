@@ -147,6 +147,16 @@ pub(crate) fn response_status(error: &anyhow::Error) -> Option<reqwest::StatusCo
   Some(error.downcast_ref::<ResponseError>()?.status)
 }
 
+/// The server refused the credential itself: 401 for one it doesn't know or
+/// that expired, 403 for one that can't be used here, such as a runner token
+/// on a person's command. Any other failure says nothing about the
+/// credential.
+fn is_refused_credential(error: &anyhow::Error) -> bool {
+  response_status(error).is_some_and(|status| {
+    status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN
+  })
+}
+
 #[doc(hidden)]
 pub fn is_conflict_error(error: &anyhow::Error) -> bool {
   error
@@ -225,7 +235,7 @@ impl ApiClient {
   where
     T: Serialize + ?Sized,
   {
-    let request = self.request_builder(method, path).json(body);
+    let request = self.request_builder(method, path)?.json(body);
     self.send_request(request, false).await
   }
 
@@ -246,7 +256,7 @@ impl ApiClient {
     classify_availability: bool,
   ) -> Result<Value> {
     let empty_post = method == Method::POST && body.is_none();
-    let mut request = self.request_builder(method, path);
+    let mut request = self.request_builder(method, path)?;
     if let Some(body) = body {
       request = request.json(&body);
     } else if empty_post {
@@ -259,15 +269,35 @@ impl ApiClient {
     &self,
     method: Method,
     path: &str,
-  ) -> reqwest::RequestBuilder {
-    let request = self
-      .client
-      .request(method, format!("{}{}", self.base_url, path));
-    if let Some(token) = &self.token {
+  ) -> Result<reqwest::RequestBuilder> {
+    let request = self.client.request(method, self.url(path)?);
+    Ok(if let Some(token) = &self.token {
       request.bearer_auth(token)
     } else {
       request
+    })
+  }
+
+  /// The address for `path` on this server. Path values are encoded when the
+  /// path is built, but a URL parser still reads a segment of `.` or `..`
+  /// (encoded or not) as a step up, so a path that comes out different from
+  /// the one built is refused before anything is sent.
+  fn url(
+    &self,
+    path: &str,
+  ) -> Result<reqwest::Url> {
+    let url = reqwest::Url::parse(&format!("{}{}", self.base_url, path))
+      .with_context(|| format!("could not build a request address for {path}"))?;
+    let base_path = reqwest::Url::parse(&self.base_url)
+      .context("the server address is not a valid URL")?
+      .path()
+      .trim_end_matches('/')
+      .to_owned();
+    let built = path.split_once('?').map_or(path, |(path, _)| path);
+    if url.fragment().is_some() || url.path() != format!("{base_path}{built}") {
+      bail!("refusing to send a request for {path}: a name or id in it would change where it goes");
     }
+    Ok(url)
   }
 
   /// Send one request. Every response goes through here so the CLI always
@@ -357,12 +387,7 @@ impl ApiClient {
     &self,
     path: &str,
   ) -> Result<Vec<u8>> {
-    let mut request = self
-      .client
-      .request(Method::GET, format!("{}{}", self.base_url, path));
-    if let Some(token) = &self.token {
-      request = request.bearer_auth(token);
-    }
+    let request = self.request_builder(Method::GET, path)?;
     let response = self.send(request, false).await?;
     let status = response.status();
     if !status.is_success() {
@@ -454,7 +479,7 @@ impl ApiClient {
     }
     let mut request = self
       .client
-      .request(Method::POST, format!("{}{}", self.base_url, path))
+      .request(Method::POST, self.url(path)?)
       .multipart(form);
     if let Some(setup_token) = setup_token {
       request = request.header(api::bootstrap::SETUP_TOKEN_HEADER, setup_token);
@@ -688,23 +713,25 @@ pub async fn interactive_login(
   if !io::stdin().is_terminal() {
     bail!("interactive login requires a terminal. Set DOPBASE_TOKEN for automation");
   }
-  if prefers_browser_login(server).await {
+  if prefers_browser_login(server).await? {
     browser_login(server, false, save).await
   } else {
     login(server, save).await
   }
 }
 
-async fn prefers_browser_login(server: &ResolvedServer) -> bool {
-  let Ok(client) = ApiClient::new(server, None) else {
-    return false;
-  };
+/// A server that answers without the methods route predates it, so it gets
+/// the password prompt. A server that doesn't answer at all is an error:
+/// asking for a password would hide that it is down.
+async fn prefers_browser_login(server: &ResolvedServer) -> Result<bool> {
+  let client = ApiClient::new(server, None)?;
   match client.request(Method::GET, api::auth::METHODS, None).await {
-    Ok(methods) => {
+    Ok(methods) => Ok(
       methods.get("password").and_then(Value::as_bool) == Some(false)
-        || methods.get("sso").is_some_and(|sso| !sso.is_null())
-    }
-    Err(_) => false,
+        || methods.get("sso").is_some_and(|sso| !sso.is_null()),
+    ),
+    Err(error) if response_status(&error).is_some() => Ok(false),
+    Err(error) => Err(error),
   }
 }
 
@@ -939,12 +966,12 @@ async fn acquire_human_client_with_credential(
       )?));
     }
     let client = ApiClient::new(server, Some(token))?;
-    if client
-      .request(Method::GET, api::auth::SESSION, None)
-      .await
-      .is_ok()
-    {
-      return Ok(HumanClient::Existing(client));
+    match client.request(Method::GET, api::auth::SESSION, None).await {
+      Ok(_) => return Ok(HumanClient::Existing(client)),
+      // Only a refused credential leads to signing in again. A server that
+      // is down or failing is reported as that.
+      Err(error) if is_refused_credential(&error) => {}
+      Err(error) => return Err(error),
     }
     if credential.source == CredentialSource::Environment || !io::stdin().is_terminal() {
       bail!("the configured Dopbase credential is invalid or expired");

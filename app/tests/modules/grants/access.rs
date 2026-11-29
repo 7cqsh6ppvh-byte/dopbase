@@ -941,3 +941,26 @@ async fn protecting_an_environment_never_locks_the_caller_out_mid_request() {
   assert_eq!(status, 200, "{body}");
   assert_eq!(body["data"]["protected"], true);
 }
+
+// Production review, must fix 2: the access report held one connection and
+// asked the pool for another, so a busy pool timed it out with a 500.
+#[tokio::test]
+async fn the_access_report_needs_only_one_database_connection() {
+  let (_dir, state, router) = test_app().await;
+  let (root, _) = instance(&state, &router).await;
+  let member = person(&router, &root, "member@dopbase.com", "member").await;
+  let held = hold_all_but_one_connection(&state).await;
+  let started = std::time::Instant::now();
+  let (status, body) = send(
+    &router,
+    "GET",
+    &format!("/api/v1/users/{}/access", member.id),
+    root.cli(),
+    None,
+  )
+  .await;
+  assert_eq!(status, 200, "{body}");
+  assert!(started.elapsed() < std::time::Duration::from_secs(4));
+  drop(held);
+  state.db.close().await;
+}

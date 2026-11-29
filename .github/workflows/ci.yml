@@ -36,6 +36,7 @@ jobs:
       ui: ${{ steps.filter.outputs.ui }}
       docs: ${{ steps.filter.outputs.docs }}
       e2e_types: ${{ steps.filter.outputs.e2e_types }}
+      scripts_types: ${{ steps.filter.outputs.scripts_types }}
       repo: ${{ steps.filter.outputs.repo }}
       suites: ${{ steps.filter.outputs.suites }}
     steps:
@@ -57,7 +58,7 @@ jobs:
         run: |
           set -euo pipefail
           checks=false app=false ui=false docs=false
-          e2e_types=false repo=false suites=false
+          e2e_types=false scripts_types=false repo=false suites=false
 
           case "$EVENT_NAME" in
             pull_request)
@@ -73,6 +74,7 @@ jobs:
               ui=$(hit "^ui/|$shared")
               docs=$(hit "^docs/|$shared")
               e2e_types=$(hit "^e2e/|$shared")
+              scripts_types=$(hit "^(scripts|docs/scripts|docs/\.vitepress)/|^tsconfig\.scripts\.json$|$shared")
               repo=$(hit '^(\.github|scripts)/')
               if [[ "$BASE_REF" == main && "$HEAD_REF" == release/* ]]; then
                 suites=true
@@ -83,7 +85,7 @@ jobs:
               ;;
             *)
               checks=true app=true ui=true docs=true
-              e2e_types=true repo=true suites=true
+              e2e_types=true scripts_types=true repo=true suites=true
               ;;
           esac
 
@@ -93,6 +95,7 @@ jobs:
             echo "ui=$ui"
             echo "docs=$docs"
             echo "e2e_types=$e2e_types"
+            echo "scripts_types=$scripts_types"
             echo "repo=$repo"
             echo "suites=$suites"
           } | tee -a "$GITHUB_OUTPUT"
@@ -130,6 +133,10 @@ jobs:
       - name: Typecheck the e2e suites
         if: needs.changes.outputs.e2e_types == 'true'
         run: bun run typecheck:e2e
+
+      - name: Typecheck the repository and docs scripts
+        if: needs.changes.outputs.scripts_types == 'true'
+        run: bun run typecheck:scripts
 
       - name: Test the release scripts and GitHub templates
         if: needs.changes.outputs.repo == 'true'
@@ -276,8 +283,9 @@ jobs:
       - name: Tests
         run: bun run test:docs
 
+      # Builds the latest docs and every older version under docs/versions/.
       - name: Build
-        run: bun run build:docs
+        run: bun run build:docs:all
 
   # Format, lint, typecheck and unit tests ran in the jobs above on this same
   # commit, so this job only builds the release binary and runs the suites.

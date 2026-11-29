@@ -319,6 +319,38 @@ describe("useComparePanelController — filling a Not set cell", () => {
     expect(c.fillDialog.value).toBeNull();
   });
 
+  it("saves an uploaded file, with its name and encoding", async () => {
+    const { c } = panel();
+    await vi.waitFor(() => expect(c.rows.value).toHaveLength(4));
+    const flags = c.rows.value.find((r) => r.key === "FEATURE_FLAGS")!;
+    c.openFill(flags, flags.base);
+    c.fillDialog.value!.choice = "file";
+
+    await c.confirmFill();
+    expect(c.fillError.value).toBe(
+      "Choose a file to upload, or match another environment.",
+    );
+    expect(secretsApi.setSecret).not.toHaveBeenCalled();
+
+    c.fillDialog.value!.file = {
+      name: "flags.json",
+      size: 2,
+      encoding: "text",
+      value: "{}",
+    };
+    // A value typed before switching to a file is not what gets saved.
+    c.fillDialog.value!.value = "typed-first";
+    await c.confirmFill();
+    expect(secretsApi.setSecret).toHaveBeenCalledWith(
+      "env_prod",
+      "FEATURE_FLAGS",
+      "{}",
+      { createOnly: true, file: { name: "flags.json", encoding: "text" } },
+    );
+    expect(compareApi.copySecret).not.toHaveBeenCalled();
+    expect(c.fillDialog.value).toBeNull();
+  });
+
   it.each(["match", "own"])(
     "explains a %s fill that lost a race",
     async (mode) => {

@@ -52,7 +52,7 @@ pub async fn list(
     (status = 400, description = "Invalid backup name", body = crate::http::ErrorBody),
     (status = 401, description = "Authentication is required", body = crate::http::ErrorBody),
     (status = 403, description = "Only administrators may create backups", body = crate::http::ErrorBody),
-    (status = 409, description = "Backup with this name already exists", body = crate::http::ErrorBody),
+    (status = 409, description = "Backup with this name already exists, or the database is larger than a backup can hold", body = crate::http::ErrorBody),
   ),
 )]
 pub async fn create(
@@ -183,6 +183,11 @@ pub async fn upload(
   mut multipart: Multipart,
 ) -> Result<HttpResponse<BackupItem>, HttpError> {
   require_mutation(&identity, &headers)?;
+  // Refuse before reading up to 250 MB from a caller who may not upload.
+  extractors::require_capability(
+    &identity,
+    crate::services::authx::Capability::InstanceBackup,
+  )?;
   let mut file_name = None;
   let mut file_bytes = None;
   let mut master_key_bytes = None;
@@ -198,7 +203,7 @@ pub async fn upload(
         let data = field.bytes().await.map_err(|_| {
           HttpError::bad_request("MULTIPART_ERROR", "Failed to read uploaded file data.")
         })?;
-        file_bytes = Some(data.to_vec());
+        file_bytes = Some(Vec::from(data));
       }
       Some("key") | Some("master_key") => {
         let data = field.bytes().await.map_err(|_| {

@@ -10,12 +10,20 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
-import test from "node:test";
+import { afterEach, test } from "bun:test";
 
 const scripts = resolve("scripts/release");
-function fixture(t) {
+// Temp folders made by the current test, removed after it finishes.
+const roots: string[] = [];
+afterEach(() => {
+  for (const root of roots.splice(0)) {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+function fixture() {
   const root = mkdtempSync(join(tmpdir(), "dopbase-release-test-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  roots.push(root);
   mkdirSync(join(root, "bin"));
   mkdirSync(join(root, "assets"));
   for (const name of ["CHANGELOG.md", "LICENSE", "NOTICE"])
@@ -23,10 +31,15 @@ function fixture(t) {
   executable(join(root, "dopbase"), '#!/bin/sh\nprintf "v1.2.3\\n"\n');
   return root;
 }
-function executable(path, content) {
+function executable(path: string, content: string): void {
   writeFileSync(path, content, { mode: 0o755 });
 }
-function run(root, script, args = [], overrides = {}) {
+function run(
+  root: string,
+  script: string,
+  args: string[] = [],
+  overrides: Record<string, string> = {},
+) {
   return spawnSync("bash", [join(scripts, script), ...args], {
     cwd: root,
     env: {
@@ -37,7 +50,7 @@ function run(root, script, args = [], overrides = {}) {
     encoding: "utf8",
   });
 }
-function pack(root, os = "darwin", arch = "arm64") {
+function pack(root: string, os = "darwin", arch = "arm64"): string {
   const result = run(root, "package-archive.sh", [
     join(root, "dopbase"),
     "1.2.3",
@@ -48,14 +61,14 @@ function pack(root, os = "darwin", arch = "arm64") {
   assert.equal(result.status, 0, result.stderr);
   return join(root, "assets", `dopbase_1.2.3_${os}_${arch}.tar.gz`);
 }
-function bundle(root) {
+function bundle(root: string): void {
   for (const os of ["darwin", "linux"])
     for (const arch of ["amd64", "arm64"]) pack(root, os, arch);
   const result = run(root, "verify-assets.sh", ["1.2.3", join(root, "assets")]);
   assert.equal(result.status, 0, result.stderr);
   writeFileSync(join(root, "assets/release-notes.md"), "Release notes\n");
 }
-function publisher(root, overrides = {}) {
+function publisher(root: string, overrides: Record<string, string> = {}) {
   mkdirSync(join(root, "remote"));
   executable(
     join(root, "bin/curl"),
@@ -104,8 +117,8 @@ esac
   });
 }
 
-test("packaging preserves required files, executable mode, and reproducible metadata", (t) => {
-  const root = fixture(t);
+test("packaging preserves required files, executable mode, and reproducible metadata", () => {
+  const root = fixture();
   const archive = pack(root);
   const first = readFileSync(archive);
   assert.deepEqual(readFileSync(pack(root)), first);
@@ -124,8 +137,8 @@ test("packaging preserves required files, executable mode, and reproducible meta
   assert.match(mismatch.stderr, /version does not match/);
 });
 
-test("source validation checks tag, both package versions, and dated changelog", (t) => {
-  const root = fixture(t);
+test("source validation checks tag, both package versions, and dated changelog", () => {
+  const root = fixture();
   writeFileSync(join(root, "package.json"), '{"version":"1.2.3"}');
   writeFileSync(join(root, "CHANGELOG.md"), "## 1.2.3 - 2026-10-07\n");
   executable(
@@ -147,17 +160,19 @@ test("source validation checks tag, both package versions, and dated changelog",
   assert.notEqual(run(root, "validate-source.sh", ["1.2.3"]).status, 0);
 });
 
-test("asset verification rejects missing, extra, damaged, and unexpected archives", (t) => {
-  const root = fixture(t);
+test("asset verification rejects missing, extra, damaged, and unexpected archives", () => {
+  const root = fixture();
   bundle(root);
   const archive = join(root, "assets/dopbase_1.2.3_linux_arm64.tar.gz");
-  const saved = readFileSync(archive);
+  // Kept outside assets/ so verify-assets.sh doesn't see it.
+  const saved = join(root, "saved.tar.gz");
+  cpSync(archive, saved);
   rmSync(archive);
   assert.notEqual(
     run(root, "verify-assets.sh", ["1.2.3", join(root, "assets")]).status,
     0,
   );
-  writeFileSync(archive, saved);
+  cpSync(saved, archive);
   writeFileSync(join(root, "assets/dopbase_extra.zip"), "extra");
   assert.notEqual(
     run(root, "verify-assets.sh", ["1.2.3", join(root, "assets")]).status,
@@ -178,8 +193,8 @@ test("asset verification rejects missing, extra, damaged, and unexpected archive
 });
 
 for (const status of ["404", "200"])
-  test(`publisher ${status === "404" ? "creates" : "resumes"} a draft and verifies uploads before publishing`, (t) => {
-    const root = fixture(t);
+  test(`publisher ${status === "404" ? "creates" : "resumes"} a draft and verifies uploads before publishing`, () => {
+    const root = fixture();
     bundle(root);
     const result = publisher(root, { TEST_STATUS: status });
     assert.equal(result.status, 0, result.stderr);
@@ -193,9 +208,9 @@ for (const status of ["404", "200"])
     assert.match(commands, /--notes-file/);
   });
 
-test("publisher preserves matching and mismatched published releases", (t) => {
+test("publisher preserves matching and mismatched published releases", () => {
   for (const corrupt of [false, true]) {
-    const root = fixture(t);
+    const root = fixture();
     bundle(root);
     const result = publisher(root, {
       TEST_DRAFT: "false",
@@ -207,14 +222,15 @@ test("publisher preserves matching and mismatched published releases", (t) => {
   }
 });
 
-test("API, upload, and verification failures never publish a draft", (t) => {
-  for (const overrides of [
+test("API, upload, and verification failures never publish a draft", () => {
+  const failures: Record<string, string>[] = [
     { TEST_STATUS: "401" },
     { TEST_STATUS: "500" },
     { TEST_UPLOAD_FAIL: "1" },
     { TEST_CORRUPT_UPLOAD: "1" },
-  ]) {
-    const root = fixture(t);
+  ];
+  for (const overrides of failures) {
+    const root = fixture();
     bundle(root);
     const result = publisher(root, overrides);
     assert.notEqual(result.status, 0);

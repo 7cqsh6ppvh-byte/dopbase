@@ -201,6 +201,9 @@ export function useReauthentication() {
       if (!isChallenge(cause)) throw cause;
       if (signal?.aborted) throw cancellation();
       onPark?.();
+      // A request that opted out of auth events never opened the dialog, and
+      // a parked action with no dialog would wait forever.
+      if (!isOpen.value) requestConfirmation();
       await new Promise<void>((resolve, reject) => {
         const operation: PendingOperation = { action, resolve, reject, signal };
         if (signal) {

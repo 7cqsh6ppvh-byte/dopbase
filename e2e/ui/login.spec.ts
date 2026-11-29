@@ -66,11 +66,11 @@ test(
   {
     tag: "@auth",
     annotation: about(
-      "Wrong passwords for one email say how many tries are left before a 15-minute pause, and typing with Caps Lock on shows a warning that leaving the field hides.",
+      "Wrong passwords for one email say how many tries are left before a 5-minute pause, and typing with Caps Lock on shows a warning that leaving the field hides.",
     ),
   },
   async ({ page }) => {
-    // The limit is counted per email. An email nobody has keeps root clear
+    // The limit is counted per email and address. An email nobody has keeps root clear
     // of it, and the server answers it the same way as a real account.
     const email = `${app.uniq("nobody")}@dopbase.com`;
     await step("Open the login page", async () => {
@@ -101,7 +101,7 @@ test(
       await password.fill("wrong-password-2");
       await page.getByRole("button", { name: "Sign in" }).click();
       await expect(page.getByTestId("login-error")).toContainText(
-        "3 more tries, then a 15-minute pause.",
+        "3 more tries, then a 5-minute pause.",
       );
     });
   },

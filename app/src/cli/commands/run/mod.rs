@@ -1,6 +1,7 @@
 mod args;
 pub mod cache;
 mod handler;
+pub mod mount;
 mod selection;
 
 pub(crate) use args::HELP;

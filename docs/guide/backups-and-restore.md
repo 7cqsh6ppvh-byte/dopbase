@@ -141,6 +141,10 @@ To assign a custom name prefix and save a local copy to your current directory:
 dopbase backup pre-v2-deploy --output ./pre-v2-deploy.dop
 ```
 
+A backup holds the whole database, up to 250 MB. Creating one of a larger
+database fails with `BACKUP_DATABASE_TOO_LARGE`, because a file that size
+could not be restored.
+
 **CLI Output:**
 
 ```text

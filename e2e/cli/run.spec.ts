@@ -1,3 +1,6 @@
+import { existsSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { printVar, tempDir } from "../harness/helpers.ts";
 import {
   about,
@@ -382,6 +385,120 @@ test(
     );
     await step("Without the flag the stored PORT replaces it", async () => {
       expect(overridden).toBe("9000");
+    });
+  },
+);
+
+test(
+  "--mount hands the command a secret as a file and removes it afterwards",
+  {
+    tag: "@run",
+    annotation: about(
+      "`dopbase run --mount KEY` writes the secret to a private file, puts its path in the variable and where {KEY} appears, and deletes the file when the command ends. A binary file secret is decoded, a pasted key gets its final line break, other secrets stay variables, and a runner token can mount too.",
+    ),
+  },
+  async () => {
+    const env = await app.make.environment();
+    const apiKey = await app.make.secret(env, "API_KEY");
+    const keystore = Buffer.from([0xfe, 0xed, 0xfe, 0xed, 0x00, 0x02]);
+    // A private key pasted without its final line break, which ssh refuses.
+    const pasted = `-----BEGIN OPENSSH PRIVATE KEY-----\n${app.value()}\n-----END OPENSSH PRIVATE KEY-----`;
+    await app.api.must(
+      "PUT",
+      `/environments/${env.id}/secrets/ANDROID_KEYSTORE`,
+      {
+        value: keystore.toString("base64"),
+        file: { name: "release.jks", encoding: "base64" },
+      },
+      { record: false },
+    );
+    await app.api.must(
+      "PUT",
+      `/environments/${env.id}/secrets/SSH_PRIVATE`,
+      { value: pasted },
+      { record: false },
+    );
+    const dir = await tempDir(app, "mount");
+    const expectKeystore = join(dir, "expect.jks");
+    const expectKey = join(dir, "expect.key");
+    await writeFile(expectKeystore, new Uint8Array(keystore));
+    await writeFile(expectKey, `${pasted}\n`);
+    // Exits 0 only when every file is exactly right, then prints where the
+    // key was mounted.
+    const check = [
+      '[ "$1" = "$SSH_PRIVATE" ] || exit 41',
+      `cmp -s "$ANDROID_KEYSTORE" '${expectKeystore}' || exit 42`,
+      `cmp -s "$SSH_PRIVATE" '${expectKey}' || exit 43`,
+      'case "$ANDROID_KEYSTORE" in */ANDROID_KEYSTORE/release.jks) ;; *) exit 44 ;; esac',
+      '[ "$(ls -l "$SSH_PRIVATE" | cut -c1-10)" = "-rw-------" ] || exit 45',
+      `[ "$API_KEY" = '${apiKey}' ] || exit 46`,
+      'printf %s "$SSH_PRIVATE"',
+    ].join("\n");
+    const mountArgs = [
+      "--mount",
+      "ANDROID_KEYSTORE,SSH_PRIVATE",
+      "--",
+      "sh",
+      "-c",
+      check,
+      "sh",
+      "{SSH_PRIVATE}",
+    ];
+
+    const result = await step(
+      `dopbase run ${env.ref} --mount ANDROID_KEYSTORE,SSH_PRIVATE -- sh check.sh {SSH_PRIVATE}`,
+      async () => app.cli(["run", env.ref, ...mountArgs]),
+    );
+    await step("The command saw both files, exactly right", async () => {
+      expect(result.code, result.stderr).toBe(0);
+      expect(result.stderr).toContain("3 key(s), 2 as files");
+    });
+    await step("The files are gone once the command ended", async () => {
+      expect(result.stdout).toContain("SSH_PRIVATE");
+      expect(existsSync(result.stdout)).toBe(false);
+      expect(existsSync(dirname(result.stdout))).toBe(false);
+    });
+
+    const token = await runnerToken(env);
+    const ci = await step(
+      "DOPBASE_TOKEN=<runner token> dopbase run --mount …",
+      async () =>
+        app.cliRaw(["run", ...mountArgs], { env: await runnerEnv(token) }),
+    );
+    await step("A runner token mounts the same files", async () => {
+      expect(ci.code, ci.stderr).toBe(0);
+      expect(ci.stderr).toContain("2 as files");
+      expect(existsSync(ci.stdout)).toBe(false);
+    });
+
+    const missing = await step(
+      `dopbase run ${env.ref} --mount NO_SUCH_KEY -- true`,
+      async () =>
+        app
+          .cli(["run", env.ref, "--mount", "NO_SUCH_KEY", "--", "true"])
+          .fails(1),
+    );
+    const leftOut = await step(
+      `dopbase run ${env.ref} --only API_KEY --mount SSH_PRIVATE -- true`,
+      async () =>
+        app
+          .cli([
+            "run",
+            env.ref,
+            "--only",
+            "API_KEY",
+            "--mount",
+            "SSH_PRIVATE",
+            "--",
+            "true",
+          ])
+          .fails(1),
+    );
+    await step("A key that can't be mounted stops the run", async () => {
+      expect(missing.stderr).toContain(
+        "--mount key(s) not stored in this environment: NO_SUCH_KEY. The child was not started.",
+      );
+      expect(leftOut.stderr).toContain("left out by --only");
     });
   },
 );

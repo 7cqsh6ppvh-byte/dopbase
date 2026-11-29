@@ -386,6 +386,48 @@ async fn api_client_does_not_follow_redirects() {
   assert!(server_task.await.unwrap(), "client followed the redirect");
 }
 
+// Production review, must fix 6: encoding can't stop a `.` or `..` path
+// value, since a URL parser reads it as a step up whether encoded or not.
+// The client refuses such a path before it connects.
+#[tokio::test]
+async fn paths_the_url_parser_would_rewrite_are_refused_before_sending() {
+  let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+  let address = listener.local_addr().unwrap();
+  let directory = TempDir::new().unwrap();
+  let server = ResolvedServer {
+    url: format!("http://{address}"),
+    source: ServerSource::Argument,
+    config_path: directory.path().join("config.toml"),
+    config: ClientConfig::default(),
+  };
+  let client = ApiClient::new(&server, Some("secret-token".into())).unwrap();
+  for reference in ["..", "."] {
+    let path = app::constants::api::projects::item(reference);
+    let error = client
+      .request(Method::DELETE, &path, None)
+      .await
+      .unwrap_err()
+      .to_string();
+    assert!(
+      error.contains("would change where it goes"),
+      "{reference}: {error}"
+    );
+  }
+  // The same for a path written by hand.
+  let error = client
+    .request(Method::GET, "/api/v1/projects/../users", None)
+    .await
+    .unwrap_err()
+    .to_string();
+  assert!(error.contains("would change where it goes"), "{error}");
+  assert!(
+    timeout(Duration::from_millis(250), listener.accept())
+      .await
+      .is_err(),
+    "the client connected"
+  );
+}
+
 use app::cli::client::{credential_from_sources, environment_token_set, validate_runner_token};
 #[test]
 fn environment_token_has_priority_over_the_saved_credential() {

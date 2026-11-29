@@ -91,6 +91,53 @@ Reading metadata does not reveal a value. Reveal operations are explicit,
 permission-controlled, and audited. The official CLI requires interactive
 password confirmation every time `--reveal` is used.
 
+### Files
+
+Some secrets are files: a TLS certificate, an SSH or Apple `.p8` key, an
+Android keystore, a service account `.json`. A file is stored in a secret like
+any other value, with its own key, versions and audit trail:
+
+```bash
+dopbase secret set payment-service/production TLS_CERT --file ./server.pem
+dopbase secret set mobile/production ANDROID_KEYSTORE --file ./release.jks
+```
+
+In the Admin UI, choose **File** in **Add secret** or **Edit value**, then drop
+the file on the upload box or pick it with **Choose file**.
+
+A value is always text, so Dopbase stores a file one of two ways:
+
+| File                                                    | Stored as                                |
+| ------------------------------------------------------- | ---------------------------------------- |
+| Text, such as `.pem`, `.key`, `.p8` or `.json`          | The text as it is, line endings included |
+| Anything else, such as `.p12`, `.pfx`, `.jks` or `.der` | Standard base64 text, encoded by Dopbase |
+
+Dopbase also remembers the file's name and size. The name is saved in lower
+case, with spaces and other characters a URL would escape turned into `-`, so
+`My JSON secrets file.json` becomes `my-json-secrets-file.json`. Listings show
+the name and size in place of the masked value, and people with Names only access see them too. Any file
+type is accepted. A text file can be up to 64 KB, and a binary file up to
+48 KB because encoding makes it about a third larger.
+
+To get the file back, use **Download file** in the secret's menu, or:
+
+```bash
+dopbase secret get payment-service/production TLS_CERT --reveal --output ./server.pem
+```
+
+Either way you get the bytes you uploaded. A binary file is decoded first.
+`--output` writes a file only you can read and keeps an existing file unless
+you pass `--force`.
+
+A running app gets a file secret the same way as any other: `dopbase run` puts
+the stored text in the variable, which is base64 for a binary file. When a
+tool needs a path instead, [mount the secret as a
+file](./run-an-application#give-a-command-a-file).
+
+Typing or pasting a new value over a file secret makes it a plain secret
+again. Rolling back to a version that was a file brings the file back. A
+keystore's password is a separate secret: store it under its own key.
+
 ### Versions and rollback
 
 Every save gives a secret a new version number: setting it, importing it, or

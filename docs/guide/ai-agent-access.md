@@ -39,7 +39,9 @@ only on the environment it changes. For a deployed application, use an environme
 
 ::: warning Names are sensitive too
 Secret names and project structure say a lot about your infrastructure. Scope
-the token to the project or environment the task needs.
+the token to the project or environment the task needs. For a
+[file secret](./projects-environments-secrets#files), Names only also shows
+the filename and size, such as `AuthKey_8XK2P9.p8`.
 :::
 
 ## Use your personal token

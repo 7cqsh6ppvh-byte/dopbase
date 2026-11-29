@@ -6,6 +6,7 @@ use crate::{
 };
 use anyhow::Result;
 use reqwest::Method;
+use serde::Deserialize;
 use serde_json::json;
 
 pub(crate) async fn execute(
@@ -134,16 +135,6 @@ fn status(token: &serde_json::Value) -> &'static str {
   }
 }
 
-fn scope(token: &serde_json::Value) -> String {
-  if token.get("scopeType").and_then(|value| value.as_str()) == Some("audit") {
-    return "the audit log".into();
-  }
-  match token.get("scopeLabel").and_then(|value| value.as_str()) {
-    Some("") | None => "all projects".into(),
-    Some(label) => label.into(),
-  }
-}
-
 async fn personal(
   api: &client::ApiClient,
   command: PersonalTokenCommand,
@@ -191,7 +182,7 @@ async fn personal(
             format!(
               "{} on {}",
               output::string(token, "level"),
-              self::scope(token)
+              output::TokenScope::deserialize(token)?.describe()
             ),
           ),
           ("Expires:", output::string(token, "expiresAt")),
@@ -215,17 +206,17 @@ async fn personal(
         let rows = output::array(&data)
           .iter()
           .map(|token| {
-            vec![
+            Ok(vec![
               output::string(token, "name"),
               output::string(token, "id"),
               status(token).into(),
               output::string(token, "level"),
-              scope(token),
+              output::TokenScope::deserialize(token)?.describe(),
               output::string(token, "expiresAt"),
               output::timestamp(token, "lastUsedAt"),
-            ]
+            ])
           })
-          .collect::<Vec<_>>();
+          .collect::<Result<Vec<_>>>()?;
         output::print_table(
           &[
             "NAME",

@@ -1340,3 +1340,95 @@ fn no_web_ui_is_a_start_only_flag() {
   assert!(help.contains("--no-web-ui"));
   assert!(help.contains("DOPBASE_WEB_UI"));
 }
+
+#[test]
+fn file_flags_parse_and_refuse_combinations_that_make_no_sense() {
+  let cli = Cli::try_parse_from([
+    "dopbase",
+    "secret",
+    "set",
+    "storefront/production",
+    "TLS_CERT",
+    "--file",
+    "./server.pem",
+  ])
+  .unwrap();
+  let Command::Secret {
+    command: SecretCommand::Set { file, stdin, .. },
+  } = cli.command
+  else {
+    panic!("expected secret set");
+  };
+  assert_eq!(file.as_deref(), Some(std::path::Path::new("./server.pem")));
+  assert!(!stdin);
+
+  let cli = Cli::try_parse_from([
+    "dopbase",
+    "secret",
+    "get",
+    "storefront/production",
+    "TLS_CERT",
+    "--reveal",
+    "--output",
+    "./server.pem",
+    "--force",
+    "--version",
+    "3",
+  ])
+  .unwrap();
+  let Command::Secret {
+    command:
+      SecretCommand::Get {
+        output,
+        force,
+        reveal,
+        version,
+        ..
+      },
+  } = cli.command
+  else {
+    panic!("expected secret get");
+  };
+  assert_eq!(
+    output.as_deref(),
+    Some(std::path::Path::new("./server.pem"))
+  );
+  assert!(force && reveal);
+  assert_eq!(version, Some(3));
+
+  for arguments in [
+    // A value comes from one place.
+    vec!["secret", "set", "a/b", "KEY", "--file", "f", "--stdin"],
+    // Writing a file means revealing the value.
+    vec!["secret", "get", "a/b", "KEY", "--output", "f"],
+    // --force only means something with a file to overwrite.
+    vec!["secret", "get", "a/b", "KEY", "--reveal", "--force"],
+  ] {
+    let error = Cli::try_parse_from(std::iter::once("dopbase").chain(arguments.iter().copied()))
+      .err()
+      .unwrap_or_else(|| panic!("{arguments:?} should be refused"));
+    assert!(
+      matches!(
+        error.kind(),
+        ErrorKind::ArgumentConflict | ErrorKind::MissingRequiredArgument
+      ),
+      "{arguments:?}: {error}"
+    );
+  }
+
+  // --mount takes a list or repeats, like --only.
+  for arguments in [
+    vec!["run", "a/b", "--mount", "TLS_CERT,TLS_KEY", "--", "true"],
+    vec![
+      "run", "a/b", "--mount", "TLS_CERT", "--mount", "TLS_KEY", "--", "true",
+    ],
+  ] {
+    let cli =
+      Cli::try_parse_from(std::iter::once("dopbase").chain(arguments.iter().copied())).unwrap();
+    let Command::Run(RunArgs { mount, .. }) = cli.command else {
+      panic!("expected run");
+    };
+    assert_eq!(mount, ["TLS_CERT", "TLS_KEY"]);
+  }
+  assert!(Cli::try_parse_from(["dopbase", "run", "a/b", "--mount", "1BAD", "--", "true"]).is_err());
+}

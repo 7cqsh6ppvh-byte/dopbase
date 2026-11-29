@@ -99,10 +99,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          previous_version="$(node scripts/github-templates.mjs previous-version \
+          previous_version="$(bun scripts/github-templates.ts previous-version \
             --version "${RELEASE_VERSION}" \
             --commit "${GITHUB_SHA}")"
-          node scripts/github-templates.mjs render-release \
+          bun scripts/github-templates.ts render-release \
             --version "${RELEASE_VERSION}" \
             --previous-version "${previous_version}" \
             --repository "${GITHUB_REPOSITORY}" \
@@ -319,3 +319,78 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
         run: bash scripts/release/publish.sh "$RELEASE_VERSION" release
+
+  # The image installs the binary from the GitHub release, so it waits for
+  # that release. publish:docker refuses a tag Docker Hub already has or a
+  # version older than its newest tag, and pushes <version> and latest.
+  docker:
+    name: Publish Docker image
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    needs: [prepare, publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      # An image pushed by hand, while Actions was off, is kept as it is, so
+      # the job ends green instead of failing on publish:docker's refusal.
+      # Only a clear 404 means "not there yet"; any other answer stops the
+      # job, so an unreadable reply never leads to a push.
+      - name: Check Docker Hub for this version
+        id: hub
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          url="https://hub.docker.com/v2/namespaces/dopbase/repositories/dopbase/tags/${RELEASE_VERSION}"
+          status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' "$url")
+          case "$status" in
+            200)
+              echo "::notice::dopbase/dopbase:${RELEASE_VERSION} is already on Docker Hub, so this run doesn't build or push it."
+              echo "published=true" >> "$GITHUB_OUTPUT"
+              ;;
+            404)
+              echo "published=false" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "::error::Docker Hub answered ${status} for dopbase/dopbase:${RELEASE_VERSION}."
+              exit 1
+              ;;
+          esac
+
+      - name: Check out release source
+        if: steps.hub.outputs.published == 'false'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Bun
+        if: steps.hub.outputs.published == 'false'
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      # The runner is amd64, so the arm64 image builds under emulation.
+      - name: Set up QEMU
+        if: steps.hub.outputs.published == 'false'
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
+
+      - name: Set up Docker Buildx
+        if: steps.hub.outputs.published == 'false'
+        id: buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Sign in to Docker Hub
+        if: steps.hub.outputs.published == 'false'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build and push the image
+        if: steps.hub.outputs.published == 'false'
+        env:
+          DOPBASE_DOCKER_BUILDER: ${{ steps.buildx.outputs.name }}
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: bun run publish:docker -- --version "$RELEASE_VERSION"

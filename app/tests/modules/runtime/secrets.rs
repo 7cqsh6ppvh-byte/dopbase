@@ -288,6 +288,88 @@ async fn the_older_routes_refuse_a_runner_the_same_way_whether_or_not_the_target
   state.db.close().await;
 }
 
+// Pentest 2026-11 vuln-0002: a browser session that reveal and export turned
+// away could still read every value from the older runtime route.
+#[tokio::test]
+async fn a_stale_browser_session_reads_no_values_from_the_runtime_route() {
+  use super::secrets_import::{browser_call, browser_login, expire_confirmation};
+
+  let (_dir, state, router, cli, id) = admin_environment().await;
+  let base = format!("/api/v1/environments/{id}/secrets");
+  let runtime = format!("{base}/runtime");
+  let (status, _, _) = call(
+    &router,
+    "PUT",
+    &format!("{base}/API_KEY"),
+    Some(&cli),
+    Some(json!({"value":"stored-fixture-value"})),
+  )
+  .await;
+  assert_eq!(status, 200);
+  let (status, created, _) = call(
+    &router,
+    "POST",
+    &format!("/api/v1/environments/{id}/tokens"),
+    Some(&cli),
+    Some(json!({"name":"deploy","role":"runner"})),
+  )
+  .await;
+  assert_eq!(status, 201, "{created}");
+  let runner = created["data"]["plaintextToken"].as_str().unwrap();
+
+  let (cookie, csrf) = browser_login(&router).await;
+  let from_browser = || async {
+    let request = Request::builder()
+      .uri(&runtime)
+      .header(header::COOKIE, &cookie)
+      .body(Body::empty())
+      .unwrap();
+    let response = router.clone().oneshot(request).await.unwrap();
+    let status = response.status().as_u16();
+    let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    (status, serde_json::from_slice::<Value>(&bytes).unwrap())
+  };
+
+  // Right after signing in the browser may read them, like reveal.
+  let (status, body) = from_browser().await;
+  assert_eq!(status, 200, "{body}");
+  assert_eq!(body["data"]["entries"][0]["value"], "stored-fixture-value");
+  let reads = runtime_reads(&state).await;
+
+  expire_confirmation(&state).await;
+  let (status, body) = from_browser().await;
+  assert_eq!(status, 403, "{body}");
+  assert!(
+    body["error"]["RECENT_AUTHENTICATION_REQUIRED"].is_string(),
+    "{body}"
+  );
+  assert!(!body.to_string().contains("stored-fixture-value"));
+  assert_eq!(runtime_reads(&state).await, reads, "nothing was read");
+  // Reveal and export refuse the same session the same way.
+  for path in [format!("{base}/API_KEY/reveal"), format!("{base}/export")] {
+    let (status, body) = browser_call(&router, &path, &cookie, Some(&csrf), json!({})).await;
+    assert_eq!(status, 403, "{path}: {body}");
+    assert!(
+      body["error"]["RECENT_AUTHENTICATION_REQUIRED"].is_string(),
+      "{path}: {body}"
+    );
+  }
+
+  // `dopbase run` signs in with a CLI session or a runner token, and
+  // neither is asked to confirm.
+  sqlx::query("UPDATE sessions SET recent_auth_at=? WHERE kind='cli'")
+    .bind((chrono::Utc::now() - chrono::Duration::minutes(11)).to_rfc3339())
+    .execute(state.db.pool())
+    .await
+    .unwrap();
+  for token in [cli.as_str(), runner] {
+    let (status, body, _) = call(&router, "GET", &runtime, Some(token), None).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["data"]["entries"][0]["value"], "stored-fixture-value");
+  }
+  state.db.close().await;
+}
+
 #[tokio::test]
 async fn only_runner_tokens_reach_the_runtime_gate() {
   let (_dir, state, router) = test_app().await;

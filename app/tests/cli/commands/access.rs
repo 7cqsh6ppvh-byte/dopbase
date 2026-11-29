@@ -1,4 +1,4 @@
-use super::support::{Fixture, output, success};
+use super::support::{Fixture, PASSWORD, browser_credentials, http, output, success};
 
 #[tokio::test(flavor = "multi_thread")]
 async fn access_shows_an_account_its_grants_and_a_token_its_limit() {
@@ -27,6 +27,55 @@ async fn access_shows_an_account_its_grants_and_a_token_its_limit() {
     text.contains("no person or AI agent has the id usr_missing"),
     "{text}"
   );
+
+  // Production review, must fix 9: an audit token read as reaching all
+  // projects. It reads only the audit log.
+  // Root holds no personal tokens, so an Auditor makes one.
+  let (cookie, csrf) = browser_credentials(&fixture).await;
+  let api = http();
+  api
+    .post(format!("{}/api/v1/users", fixture.url))
+    .header("cookie", &cookie)
+    .header("x-dopbase-csrf", &csrf)
+    .json(&serde_json::json!({"email":"auditor@dopbase.com","password":PASSWORD,"roleId":"rol_auditor"}))
+    .send()
+    .await
+    .unwrap()
+    .error_for_status()
+    .unwrap();
+  let login: serde_json::Value = api
+    .post(format!("{}/api/v1/auth/login", fixture.url))
+    .json(
+      &serde_json::json!({"email":"auditor@dopbase.com","password":PASSWORD,"sessionKind":"cli"}),
+    )
+    .send()
+    .await
+    .unwrap()
+    .error_for_status()
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+  let mut command = fixture.command();
+  command
+    .env("DOPBASE_TOKEN", login["data"]["token"].as_str().unwrap())
+    .args([
+      "--json", "token", "personal", "create", "--name", "auditor", "--audit",
+    ]);
+  let audit = success(&output(command, None).await);
+  let mut command = fixture.command();
+  command
+    .env("DOPBASE_TOKEN", audit["plaintextToken"].as_str().unwrap())
+    .arg("access");
+  let result = output(command, None).await;
+  let text = String::from_utf8_lossy(&result.stdout);
+  assert!(
+    result.status.success(),
+    "{}",
+    String::from_utf8_lossy(&result.stderr)
+  );
+  assert!(text.contains("on the audit log"), "{text}");
+  assert!(!text.contains("all projects"), "{text}");
 
   fixture.sign_in_member().await;
   let member = fixture.json(&["access"]).await;

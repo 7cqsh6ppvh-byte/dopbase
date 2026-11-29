@@ -15,8 +15,26 @@ fn render(
   parameters
     .iter()
     .fold(template.to_owned(), |path, (name, value)| {
-      path.replace(&format!("{{{name}}}"), value)
+      path.replace(&format!("{{{name}}}"), &segment(value))
     })
+}
+
+/// `value` as one path segment. Every byte outside the unreserved set
+/// (letters, digits, `-`, `.`, `_`, `~`) becomes `%XX`, so a `/`, `#` or `?`
+/// in a name can't change which route a request reaches.
+fn segment(value: &str) -> String {
+  const HEX: &[u8; 16] = b"0123456789ABCDEF";
+  let mut encoded = String::with_capacity(value.len());
+  for byte in value.bytes() {
+    if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+      encoded.push(char::from(byte));
+    } else {
+      encoded.push('%');
+      encoded.push(char::from(HEX[usize::from(byte >> 4)]));
+      encoded.push(char::from(HEX[usize::from(byte & 0x0F)]));
+    }
+  }
+  encoded
 }
 
 fn with_query(
@@ -168,6 +186,11 @@ pub mod secrets {
 
   pub fn export(environment_id: &str) -> String {
     super::render(EXPORT, &[("environment_id", environment_id)])
+  }
+
+  /// The export without file secrets, for editing the rest as `.env` text.
+  pub fn export_without_files(environment_id: &str) -> String {
+    super::with_query(&export(environment_id), "files", "exclude")
   }
 
   pub fn runtime(environment_id: &str) -> String {

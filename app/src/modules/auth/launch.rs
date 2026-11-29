@@ -105,9 +105,11 @@ pub async fn launch(
   let allowed = match (&account, consumed) {
     (Some((admin_id, ..)), Consumed::Used) => {
       let access = authx::load_access(&mut tx, admin_id, &state.config.features).await?;
-      authx::sign_in_refusal(access.as_ref(), || async {
+      // On the open transaction: the pool may have no second connection.
+      let tx = &mut tx;
+      authx::sign_in_refusal(access.as_ref(), || async move {
         Ok::<_, HttpError>(
-          crate::modules::sso::service::policy(state)
+          crate::modules::sso::service::policy_for(&mut **tx, &state.config.features)
             .await?
             .require_sso,
         )

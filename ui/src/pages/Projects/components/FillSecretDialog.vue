@@ -7,12 +7,15 @@ import {
   DbRadioCard,
   DbTextarea,
 } from "~/components/ui";
+import SecretFileDrop from "./SecretFileDrop.vue";
 import type { FillDialog } from "./ComparePanel.controller";
+import type { SecretFileDraft } from "~/utils/file-secret";
 
 /**
  * FillSecretDialog — sets a key where Compare shows Not set. Either match
  * an environment that has it, copied on the server so nobody sees the
- * value, or type a value of its own. Renders props, reports choices.
+ * value, or give it a value of its own: typed, or uploaded as a file.
+ * Renders props, reports choices.
  */
 const props = defineProps<{
   dialog: FillDialog | null;
@@ -23,6 +26,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   "update:choice": [choice: string];
   "update:value": [value: string];
+  "update:file": [file: SecretFileDraft | null];
   confirm: [];
   close: [];
 }>();
@@ -73,6 +77,17 @@ const nextVersion = computed(() => (props.dialog?.target.version ?? 0) + 1);
         placeholder="paste the value"
         hint="Sent over HTTPS and stored encrypted."
         @update:model-value="emit('update:value', $event)" />
+      <DbRadioCard
+        name="fill-choice"
+        value="file"
+        :checked="dialog.choice === 'file'"
+        label="Upload a file"
+        :description="`Store a key, certificate or keystore as the value in ${target}.`"
+        @select="emit('update:choice', $event)" />
+      <SecretFileDrop
+        v-if="dialog.choice === 'file'"
+        :file="dialog.file"
+        @update:file="emit('update:file', $event)" />
       <p class="text-[13px] text-ink-muted">
         Saved as v{{ nextVersion }} in {{ target }}. Apps pick it up on their
         next start, and the audit log records the change.

@@ -121,7 +121,8 @@ async fn runtime_handler(State(mode): State<Arc<AtomicU8>>) -> impl IntoResponse
         "project": "payment-service",
         "environment": "development",
         "environmentId": "env_01CACHE",
-        "entries": [{"key":"API_TOKEN","value":SECRET}]
+        "entries": [{"key":"API_TOKEN","value":SECRET}],
+        "files": {"API_TOKEN": {"name":"token.pem","encoding":"text","size":20}}
       }
     })),
   )
@@ -203,6 +204,7 @@ async fn live_fetch_refreshes_encrypted_cache_and_falls_back_only_on_availabilit
     .await
     .unwrap();
   assert!(matches!(live.source, RuntimeSource::Live { .. }));
+  assert_eq!(live.files["API_TOKEN"].name, "token.pem");
 
   let (key_path, cache_path, lock_path) = cache_paths(&server);
   let stored = fs::read(&cache_path).unwrap();
@@ -253,6 +255,13 @@ async fn live_fetch_refreshes_encrypted_cache_and_falls_back_only_on_availabilit
     .unwrap();
   assert!(matches!(cached.source, RuntimeSource::Cache { .. }));
   assert_eq!(cached.entries[0].value, SECRET);
+  // The cache remembers which entries are files, so an offline run can
+  // still mount them.
+  assert_eq!(cached.files["API_TOKEN"].name, "token.pem");
+  assert_eq!(
+    cached.files["API_TOKEN"].encoding,
+    app::modules::secrets::model::FileEncoding::Text
+  );
 
   #[cfg(unix)]
   {
@@ -1008,4 +1017,424 @@ async fn run_filters_secrets_before_the_child_starts() {
   let result = output(command, None).await;
   use std::os::unix::process::ExitStatusExt;
   assert_eq!(result.status.signal(), Some(15));
+}
+
+#[test]
+fn select_mount_stops_on_keys_it_cannot_mount() {
+  let mount = |keys: &[&str]| SelectionOptions {
+    mount: keys.iter().map(|key| (*key).to_owned()).collect(),
+    ..Default::default()
+  };
+  let stored = ["API_KEY", "TLS_CERT", "DOPBASE_TOKEN", "LD_PRELOAD"];
+
+  // A mounted key goes to a file and leaves the content variables.
+  let selection = select(entries(&stored[..2]), &mount(&["TLS_CERT"]), |_| false).unwrap();
+  assert_eq!(injected(&selection), ["API_KEY"]);
+  assert_eq!(selection.mount.len(), 1);
+  assert_eq!(selection.mount[0].key, "TLS_CERT");
+
+  for (options, expected) in [
+    (
+      mount(&["TLS_KEY", "MISSING"]),
+      "not stored in this environment: MISSING, TLS_KEY",
+    ),
+    (
+      SelectionOptions {
+        only: vec!["API_KEY".into()],
+        ..mount(&["TLS_CERT"])
+      },
+      "left out by --only. Add them to --only: TLS_CERT",
+    ),
+    (
+      SelectionOptions {
+        preserve_env: vec!["TLS_CERT".into()],
+        ..mount(&["TLS_CERT"])
+      },
+      "--preserve-env",
+    ),
+    (
+      mount(&["DOPBASE_TOKEN"]),
+      "reserved by Dopbase: DOPBASE_TOKEN",
+    ),
+    (mount(&["LD_PRELOAD"]), "can load code into the child"),
+  ] {
+    let error = select(entries(&stored), &options, |_| true)
+      .unwrap_err()
+      .to_string();
+    assert!(error.contains(expected), "{error}");
+    assert!(error.contains("The child was not started."), "{error}");
+  }
+
+  // Named in --only as well, a code-loading name mounts with the warning.
+  let options = SelectionOptions {
+    only: vec!["LD_PRELOAD".into()],
+    ..mount(&["LD_PRELOAD"])
+  };
+  let selection = select(entries(&stored), &options, |_| false).unwrap();
+  assert_eq!(selection.dangerous, ["LD_PRELOAD"]);
+  assert_eq!(selection.mount.len(), 1);
+  assert!(selection.inject.is_empty());
+}
+
+#[test]
+fn mount_swaps_placeholders_and_writes_the_original_bytes() {
+  use app::cli::commands::run::mount::{file_contents, substitute};
+  use app::modules::secrets::model::{FileEncoding, SecretFile};
+  use base64::{Engine, engine::general_purpose::STANDARD};
+  use std::collections::HashMap;
+
+  let paths = HashMap::from([("SSH_PRIVATE", "/run/x/SSH_PRIVATE".to_owned())]);
+  for (argument, expected) in [
+    ("{SSH_PRIVATE}", "/run/x/SSH_PRIVATE"),
+    (
+      "--key={SSH_PRIVATE},{SSH_PRIVATE}",
+      "--key=/run/x/SSH_PRIVATE,/run/x/SSH_PRIVATE",
+    ),
+    ("{{SSH_PRIVATE}}", "{/run/x/SSH_PRIVATE}"),
+    // Braces around anything that isn't mounted stay as typed.
+    ("{OTHER}", "{OTHER}"),
+    ("awk '{print $1}'", "awk '{print $1}'"),
+    ("{}", "{}"),
+    ("{SSH_PRIVATE", "{SSH_PRIVATE"),
+    ("SSH_PRIVATE}", "SSH_PRIVATE}"),
+    ("$SSH_PRIVATE", "$SSH_PRIVATE"),
+  ] {
+    assert_eq!(substitute(argument, &paths), expected, "{argument}");
+  }
+
+  let key = "-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----";
+  // A pasted key gets the final line break ssh insists on.
+  assert_eq!(
+    *file_contents(key, None).unwrap(),
+    format!("{key}\n").into_bytes()
+  );
+  assert_eq!(
+    *file_contents(&format!("{key}\n"), None).unwrap(),
+    format!("{key}\n").into_bytes()
+  );
+  assert_eq!(*file_contents("api-token", None).unwrap(), b"api-token");
+  // An uploaded file is written exactly as it was uploaded.
+  let text = SecretFile {
+    name: "id_ed25519".into(),
+    encoding: FileEncoding::Text,
+    size: 0,
+  };
+  assert_eq!(*file_contents(key, Some(&text)).unwrap(), key.as_bytes());
+  let binary = SecretFile {
+    name: "release.jks".into(),
+    encoding: FileEncoding::Base64,
+    size: 4,
+  };
+  assert_eq!(
+    *file_contents(&STANDARD.encode([0xfe, 0xed, 0x00, 0x02]), Some(&binary)).unwrap(),
+    [0xfe, 0xed, 0x00, 0x02]
+  );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_mount_folder_is_private_and_a_new_run_sweeps_what_dead_runs_left() {
+  use app::cli::commands::run::mount::Session;
+  use app::modules::secrets::model::{FileEncoding, SecretFile};
+  use base64::{Engine, engine::general_purpose::STANDARD};
+  use std::os::unix::fs::PermissionsExt;
+
+  let mode = |path: &std::path::Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+  let base = TempDir::new().unwrap();
+  let root = base.path().join("dopbase-run-test");
+  let first = Session::create(&root).unwrap();
+  assert_eq!(mode(&root), 0o700);
+  assert_eq!(mode(first.path()), 0o700);
+
+  // A plain secret is a file named after its key.
+  let plain = first.write("SSH_PRIVATE", None, "value").unwrap();
+  assert_eq!(plain, first.path().join("SSH_PRIVATE"));
+  assert_eq!(mode(&plain), 0o600);
+  assert_eq!(fs::read(&plain).unwrap(), b"value");
+
+  // A file secret keeps its name, in a folder named after its key.
+  let keystore = SecretFile {
+    name: "release.jks".into(),
+    encoding: FileEncoding::Base64,
+    size: 3,
+  };
+  let path = first
+    .write("KEYSTORE", Some(&keystore), &STANDARD.encode([1, 0, 255]))
+    .unwrap();
+  assert_eq!(path, first.path().join("KEYSTORE").join("release.jks"));
+  assert_eq!(mode(&path), 0o600);
+  assert_eq!(mode(path.parent().unwrap()), 0o700);
+  assert_eq!(fs::read(&path).unwrap(), [1, 0, 255]);
+  // The same file name under another key lands somewhere else.
+  let twin = first
+    .write("OTHER_KEYSTORE", Some(&keystore), &STANDARD.encode([9]))
+    .unwrap();
+  assert_ne!(twin, path);
+
+  // A name that isn't one plain file name can't steer the path.
+  for name in ["../escape", "a/b", "..", ""] {
+    let odd = SecretFile {
+      name: name.into(),
+      encoding: FileEncoding::Text,
+      size: 1,
+    };
+    let key = format!("ODD_{}", name.len());
+    let written = first.write(&key, Some(&odd), "x").unwrap();
+    assert_eq!(written, first.path().join(&key), "{name}");
+  }
+
+  // A run that died left a folder nobody holds. The next run removes it
+  // and leaves the folder of a run that is still going.
+  let stale = root.join("session-dead");
+  fs::create_dir(&stale).unwrap();
+  fs::write(stale.join("SSH_PRIVATE"), "left behind").unwrap();
+  let second = Session::create(&root).unwrap();
+  assert!(!stale.exists(), "the dead run's files were swept");
+  assert!(first.path().exists(), "a live run's folder is kept");
+
+  let first_path = first.path().to_owned();
+  first.remove().unwrap();
+  assert!(!first_path.exists());
+  let second_path = second.path().to_owned();
+  drop(second);
+  assert!(
+    !second_path.exists(),
+    "dropping a session removes its folder"
+  );
+
+  // A folder other users could open is refused.
+  let open = base.path().join("open");
+  fs::create_dir(&open).unwrap();
+  fs::set_permissions(&open, fs::Permissions::from_mode(0o755)).unwrap();
+  assert!(Session::create(&open).is_err());
+  let file = base.path().join("not-a-folder");
+  fs::write(&file, "").unwrap();
+  assert!(Session::create(&file).is_err());
+}
+
+#[cfg(unix)]
+const MOUNT_PEM: &str = "-----BEGIN CERTIFICATE-----\nMIIBmount\r\n-----END CERTIFICATE-----\n";
+#[cfg(unix)]
+const MOUNT_KEYSTORE: [u8; 6] = [0xfe, 0xed, 0xfe, 0xed, 0x00, 0x02];
+#[cfg(unix)]
+const MOUNT_PASTED_KEY: &str =
+  "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaA\n-----END OPENSSH PRIVATE KEY-----";
+
+/// A plain value, a text file, a binary file and a key pasted without its
+/// final line break.
+#[cfg(unix)]
+async fn mount_fixture() -> (super::support::Fixture, String) {
+  use base64::{Engine, engine::general_purpose::STANDARD};
+  let fixture = super::support::Fixture::new().await;
+  let id = fixture.environment().await;
+  for (key, body) in [
+    ("API_KEY", json!({ "value": "plain-value" })),
+    (
+      "TLS_CERT",
+      json!({ "value": MOUNT_PEM, "file": { "name": "server.pem", "encoding": "text" } }),
+    ),
+    (
+      "KEYSTORE",
+      json!({ "value": STANDARD.encode(MOUNT_KEYSTORE), "file": { "name": "release.jks", "encoding": "base64" } }),
+    ),
+    ("SSH_PRIVATE", json!({ "value": MOUNT_PASTED_KEY })),
+  ] {
+    fixture
+      .request(
+        reqwest::Method::PUT,
+        &format!("/api/v1/environments/{id}/secrets/{key}"),
+        Some(body),
+      )
+      .await;
+  }
+  (fixture, id)
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn run_mounts_secrets_as_private_files_and_removes_them() {
+  use super::support::{failure, output};
+  let (fixture, id) = mount_fixture().await;
+  let directory = fixture.directory.path();
+  let expect = |name: &str, bytes: &[u8]| {
+    let path = directory.join(name);
+    fs::write(&path, bytes).unwrap();
+    path
+  };
+  let pem = expect("expect.pem", MOUNT_PEM.as_bytes());
+  let keystore = expect("expect.jks", &MOUNT_KEYSTORE);
+  let key = expect("expect.key", format!("{MOUNT_PASTED_KEY}\n").as_bytes());
+  // A folder a dead run left behind, in the place this run will use.
+  let runtime = directory.join("runtime");
+  fs::create_dir(&runtime).unwrap();
+  let root = runtime.join(format!("dopbase-run-{}", nix::unistd::geteuid()));
+  {
+    use std::os::unix::fs::DirBuilderExt;
+    fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
+  }
+  let stale = root.join("session-dead");
+  fs::create_dir(&stale).unwrap();
+  fs::write(stale.join("KEYSTORE"), "left behind").unwrap();
+
+  let script = r#"
+[ "$1" = "$TLS_CERT" ] && [ "$2" = "$KEYSTORE" ] || exit 41
+cmp -s "$TLS_CERT" "$EXPECT_PEM" || exit 42
+cmp -s "$KEYSTORE" "$EXPECT_JKS" || exit 43
+cmp -s "$SSH_PRIVATE" "$EXPECT_KEY" || exit 44
+case "$KEYSTORE" in */KEYSTORE/release.jks) ;; *) exit 45 ;; esac
+case "$TLS_CERT" in */TLS_CERT/server.pem) ;; *) exit 46 ;; esac
+[ "$(ls -l "$SSH_PRIVATE" | cut -c1-10)" = "-rw-------" ] || exit 47
+[ "$API_KEY" = plain-value ] || exit 48
+[ -z "$DOPBASE_TOKEN" ] || exit 49
+dirname "$SSH_PRIVATE"
+exit 23
+"#;
+  let mut command = fixture.command();
+  command
+    .env("XDG_RUNTIME_DIR", &runtime)
+    .env("EXPECT_PEM", &pem)
+    .env("EXPECT_JKS", &keystore)
+    .env("EXPECT_KEY", &key)
+    .args([
+      "run",
+      &id,
+      "--mount",
+      "TLS_CERT,KEYSTORE",
+      "--mount",
+      "SSH_PRIVATE",
+      "--",
+      "sh",
+      "-c",
+      script,
+      "sh",
+      "{TLS_CERT}",
+      "{KEYSTORE}",
+    ]);
+  let result = output(command, None).await;
+  let stderr = String::from_utf8_lossy(&result.stderr);
+  assert_eq!(result.status.code(), Some(23), "{stderr}");
+  assert!(stderr.contains("4 key(s), 3 as files"), "{stderr}");
+  for value in ["MIIBmount", "b3BlbnNzaA", "plain-value"] {
+    assert!(!stderr.contains(value), "{stderr}");
+  }
+  let session = String::from_utf8(result.stdout).unwrap();
+  let session = std::path::Path::new(session.trim());
+  assert!(session.starts_with(&root), "{}", session.display());
+  assert!(!session.exists(), "the mounted files were removed");
+  assert!(!stale.exists(), "the dead run's files were swept");
+
+  // A run that can't mount what was asked never starts the command.
+  let marker = directory.join("child-was-started");
+  for (arguments, expected) in [
+    (
+      vec!["--mount", "MISSING"],
+      "--mount key(s) not stored in this environment: MISSING",
+    ),
+    (
+      vec!["--only", "API_KEY", "--mount", "TLS_CERT"],
+      "left out by --only",
+    ),
+    (
+      vec!["--preserve-env", "TLS_CERT", "--mount", "TLS_CERT"],
+      "--preserve-env",
+    ),
+  ] {
+    let mut command = fixture.command();
+    command
+      .env("XDG_RUNTIME_DIR", &runtime)
+      .env("DOPBASE_CHILD_MARKER", &marker)
+      .args(["run", &id])
+      .args(arguments)
+      .args([
+        "--",
+        "sh",
+        "-c",
+        r#"printf started > "$DOPBASE_CHILD_MARKER""#,
+      ]);
+    failure(&output(command, None).await, expected);
+    assert!(!marker.exists(), "{expected}: the command was started");
+  }
+
+  // A command that can't start still leaves nothing behind.
+  let mut command = fixture.command();
+  command.env("XDG_RUNTIME_DIR", &runtime).args([
+    "run",
+    &id,
+    "--mount",
+    "KEYSTORE",
+    "--",
+    "/nonexistent/dopbase-test-command",
+  ]);
+  failure(&output(command, None).await, "failed to start");
+  assert_eq!(
+    fs::read_dir(&root)
+      .unwrap()
+      .filter(|entry| entry
+        .as_ref()
+        .unwrap()
+        .file_name()
+        .to_string_lossy()
+        .starts_with("session-"))
+      .count(),
+    0
+  );
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_signal_reaches_the_mounted_command_and_the_files_still_go() {
+  use nix::sys::signal::{Signal, kill};
+  use nix::unistd::Pid;
+  use std::process::Stdio;
+  let (fixture, id) = mount_fixture().await;
+  let runtime = fixture.directory.path().join("runtime");
+  fs::create_dir(&runtime).unwrap();
+  let marker = fixture.directory.path().join("mounted-at");
+  let mut command = tokio::process::Command::from(fixture.command());
+  command
+    .kill_on_drop(true)
+    .stdin(Stdio::null())
+    .stdout(Stdio::null())
+    .stderr(Stdio::null())
+    .env("XDG_RUNTIME_DIR", &runtime)
+    .env("DOPBASE_CHILD_MARKER", &marker)
+    .args([
+      "run",
+      &id,
+      "--mount",
+      "KEYSTORE",
+      "--",
+      "sh",
+      "-c",
+      // `exec` makes sleep the command itself, so the signal ends it.
+      r#"printf %s "$KEYSTORE" > "$DOPBASE_CHILD_MARKER"; exec sleep 30"#,
+    ]);
+  let mut child = command.spawn().unwrap();
+  let mounted = tokio::time::timeout(std::time::Duration::from_secs(15), async {
+    loop {
+      if let Ok(path) = fs::read_to_string(&marker)
+        && !path.is_empty()
+      {
+        return PathBuf::from(path);
+      }
+      tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+  })
+  .await
+  .expect("the mounted command never started");
+  assert_eq!(fs::read(&mounted).unwrap(), MOUNT_KEYSTORE);
+
+  kill(
+    Pid::from_raw(i32::try_from(child.id().unwrap()).unwrap()),
+    Signal::SIGTERM,
+  )
+  .unwrap();
+  let status = tokio::time::timeout(std::time::Duration::from_secs(15), child.wait())
+    .await
+    .expect("dopbase did not exit after the stop signal")
+    .unwrap();
+  // 128 plus SIGTERM, as a shell reports a command ended by a signal.
+  assert_eq!(status.code(), Some(143));
+  assert!(!mounted.exists(), "the mounted file was removed");
+  assert!(!mounted.parent().unwrap().parent().unwrap().exists());
 }

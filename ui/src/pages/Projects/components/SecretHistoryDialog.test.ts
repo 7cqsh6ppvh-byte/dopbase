@@ -23,6 +23,8 @@ const { controller } = await vi.hoisted(async () => {
       createdAt: "2026-10-22T00:00:00Z",
       current: false,
       restorable: true,
+      // This version was stored from a file.
+      file: { name: "server.pem", encoding: "text", size: 1740 },
     },
     {
       version: 1,
@@ -48,6 +50,11 @@ const { controller } = await vi.hoisted(async () => {
       notice: ref<string | null>(null),
       revealedVersion: ref<number | null>(null),
       revealedValue: ref<string | null>(null),
+      revealedFile: ref<{
+        name: string;
+        encoding: string;
+        size: number;
+      } | null>(null),
       revealCountdown: ref("0:30"),
       rollbackTarget: ref<(typeof versions)[number] | null>(null),
       rollingBack: ref(false),
@@ -56,6 +63,7 @@ const { controller } = await vi.hoisted(async () => {
       loadMore: vi.fn(),
       reveal: vi.fn(),
       hideRevealed: vi.fn(),
+      downloadRevealed: vi.fn(),
       askRollback: vi.fn(),
       cancelRollback: vi.fn(),
       confirmRollback: vi.fn(),
@@ -103,6 +111,7 @@ afterEach(() => {
   controller.rollbackTarget.value = null;
   controller.revealedVersion.value = null;
   controller.revealedValue.value = null;
+  controller.revealedFile.value = null;
   vi.clearAllMocks();
 });
 
@@ -120,6 +129,11 @@ describe("SecretHistoryDialog", () => {
     const expired = document.querySelector('[data-testid="history-row-1"]')!;
     expect(expired.textContent).toContain("expired");
     expect(expired.textContent).toContain("Before history");
+    // Only the version that was a file names one.
+    expect(
+      document.querySelector('[data-testid="history-file-2"]')?.textContent,
+    ).toContain("server.pem");
+    expect(document.querySelector('[data-testid="history-file-3"]')).toBeNull();
 
     expect(button("Roll back to v2")).toBeDefined();
     expect(button("Reveal v2")).toBeDefined();
@@ -136,9 +150,37 @@ describe("SecretHistoryDialog", () => {
     controller.revealedVersion.value = 2;
     controller.revealedValue.value = "old-value";
     await nextTick();
-    expect(document.body.textContent).toContain("old-value");
-    expect(document.body.textContent).toContain("hides in 0:30");
+    const revealed = document.querySelector(
+      '[data-testid="secret-revealed-value"]',
+    )!;
+    expect(revealed.textContent).toContain("old-value");
+    expect(revealed.textContent).toContain("0:30");
     expect(button("Hide v2")).toBeDefined();
+    // A plain value has nothing to download.
+    expect(
+      document.querySelector('[data-testid="history-download"]'),
+    ).toBeNull();
+  });
+
+  it("shows a revealed file version with its lines and offers the file", async () => {
+    await mountDialog();
+    controller.revealedVersion.value = 2;
+    controller.revealedValue.value = "-----BEGIN CERTIFICATE-----\nMIIB\n";
+    controller.revealedFile.value = controller.versions.value[1]!.file!;
+    await nextTick();
+
+    const revealed = document.querySelector(
+      '[data-testid="secret-revealed-value"]',
+    )!;
+    expect(revealed.querySelector("pre")?.textContent).toBe(
+      "-----BEGIN CERTIFICATE-----\nMIIB\n",
+    );
+    expect(revealed.textContent).toContain("server.pem");
+
+    document
+      .querySelector<HTMLButtonElement>('[data-testid="history-download"]')!
+      .click();
+    expect(controller.downloadRevealed).toHaveBeenCalled();
   });
 
   it("asks before rolling back and reports the result", async () => {

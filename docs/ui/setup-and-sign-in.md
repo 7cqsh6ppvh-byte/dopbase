@@ -99,7 +99,7 @@ you are signing in to, and its footer shows the Dopbase version.
 
 - A wrong email or a wrong password shows the same message, so the page never
   reveals whether an account exists. From the second wrong try it says how many
-  are left before a 15-minute pause, and during the pause how long to wait.
+  are left before a 5-minute pause, and during the pause how long to wait.
 - **Caps Lock is on** appears under the password while Caps Lock is on.
 - The eye button shows or hides the password as you type.
 - When single sign-on is on, **Continue with** the provider sits above the

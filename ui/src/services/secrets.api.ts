@@ -1,18 +1,36 @@
 import { apiRequest } from "./http.client";
 import type { SecretEntry } from "./projects.api";
 
+/** How a file secret's value holds the file: as it is, or base64 for binary. */
+export type SecretFileEncoding = "text" | "base64";
+
+/** Set on a version that was stored from a file. */
+export interface SecretFile {
+  name: string;
+  encoding: SecretFileEncoding;
+  /** The file's own size in bytes, before any base64. */
+  size: number;
+}
+
+/** What a client sends with a value that came from a file. */
+export type SecretFileInput = Pick<SecretFile, "name" | "encoding">;
+
 /** Metadata only — secret values are never part of a listing. */
 export interface SecretMetadata {
   key: string;
   version: number;
   createdAt: string;
   updatedAt: string;
+  /** Present when the current version was stored from a file. */
+  file?: SecretFile;
 }
 
 export interface RevealedSecret {
   key: string;
   value: string;
   version: number;
+  /** Present when this version was stored from a file. */
+  file?: SecretFile;
 }
 
 export type ImportMode = "merge" | "replace";
@@ -28,6 +46,11 @@ export interface ImportSecretsRequest {
   envLayout?: string;
   /** Revision returned by the dry run being confirmed. */
   expectedRevision?: string;
+  /**
+   * Set by the `.env` editor, which never shows file secrets: a replace
+   * keeps them, and an entry that names one is refused.
+   */
+  keepFiles?: boolean;
 }
 
 export interface ImportSecretsResponse {
@@ -37,6 +60,8 @@ export interface ImportSecretsResponse {
   deletedKeys: string[];
   dryRun: boolean;
   revision: string;
+  /** Updated or deleted keys that hold a file. An older server omits it. */
+  fileKeys?: string[];
 }
 
 export interface CopySecretsResponse {
@@ -50,6 +75,8 @@ export interface ExportSecretsResponse {
   entries: SecretEntry[];
   revision: string;
   envLayout: string | null;
+  /** Which exported keys are files. An older server omits it. */
+  files?: Record<string, SecretFile>;
 }
 
 const base = (environmentId: string): string =>
@@ -78,19 +105,27 @@ export async function getSecret(
 /**
  * Creates or updates a secret. With `createOnly`, the server refuses with
  * `SECRET_VERSION_CONFLICT` (409) when the key exists by then, instead of
- * overwriting a value set meanwhile.
+ * overwriting a value set meanwhile. With `file`, the value is that file's
+ * content (base64 when binary) and the version is tagged with its name.
  */
 export async function setSecret(
   environmentId: string,
   key: string,
   value: string,
-  { createOnly = false }: { createOnly?: boolean } = {},
+  {
+    createOnly = false,
+    file,
+  }: { createOnly?: boolean; file?: SecretFileInput } = {},
 ): Promise<SecretMetadata> {
   const { data } = await apiRequest<SecretMetadata>(
     `${base(environmentId)}/${encodeURIComponent(key)}`,
     {
       method: "PUT",
-      body: createOnly ? { value, createOnly } : { value },
+      body: {
+        value,
+        ...(createOnly ? { createOnly } : {}),
+        ...(file ? { file } : {}),
+      },
     },
   );
   return data;
@@ -151,12 +186,16 @@ export async function importSecrets(
   return data;
 }
 
-/** Exports every secret plaintext. Requires recent password authentication. */
+/**
+ * Exports every secret plaintext. Requires recent password authentication.
+ * With `files: "exclude"`, file secrets are left out, for the `.env` editor.
+ */
 export async function exportSecrets(
   environmentId: string,
+  { files }: { files?: "exclude" } = {},
 ): Promise<ExportSecretsResponse> {
   const { data } = await apiRequest<ExportSecretsResponse>(
-    `${base(environmentId)}/export`,
+    `${base(environmentId)}/export${files ? `?files=${files}` : ""}`,
     { method: "POST" },
   );
   return data;
@@ -177,6 +216,8 @@ export interface SecretVersion {
   current: boolean;
   /** False once retention has removed the value. */
   restorable: boolean;
+  /** Present when this version was stored from a file. */
+  file?: SecretFile;
 }
 
 export interface SecretVersionPage {

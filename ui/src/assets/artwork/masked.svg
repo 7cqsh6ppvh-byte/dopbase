@@ -3,7 +3,7 @@
 <path id="Vector" d="M880 0H0V900H880V0Z" fill="url(#paint0_radial_0_12)"/>
 </g>
 <defs>
-<radialGradient id="paint0_radial_0_12" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(300 360) scale(420 420)">
+<radialGradient id="paint0_radial_0_12" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(331 385) scale(330 330)">
 <stop stop-color="#AA3BFF" stop-opacity="0.22"/>
 <stop offset="1" stop-color="#AA3BFF" stop-opacity="0"/>
 </radialGradient>
