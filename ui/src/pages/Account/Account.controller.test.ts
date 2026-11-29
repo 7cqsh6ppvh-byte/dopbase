@@ -54,7 +54,7 @@ function challenge(): ApiError {
 async function settingFirstPassword() {
   await signIn(useAuthStore());
   useAuthStore().session = { ...useAuthStore().session!, hasPassword: false };
-  const c = useAccountController();
+  const c = mountController(useAccountController).controller;
   c.newPassword.value = "brandnewpassword";
   c.confirmPassword.value = "brandnewpassword";
   return c;
@@ -63,7 +63,7 @@ async function settingFirstPassword() {
 describe("useAccountController", () => {
   it("refuses a new password that is too short", async () => {
     await signIn(useAuthStore());
-    const c = useAccountController();
+    const c = mountController(useAccountController).controller;
     c.currentPassword.value = "oldpassword1";
     c.newPassword.value = "short";
     c.confirmPassword.value = "short";
@@ -74,7 +74,7 @@ describe("useAccountController", () => {
 
   it("refuses a confirmation that doesn't match", async () => {
     await signIn(useAuthStore());
-    const c = useAccountController();
+    const c = mountController(useAccountController).controller;
     c.currentPassword.value = "oldpassword1";
     c.newPassword.value = "brandnewpassword";
     c.confirmPassword.value = "brandnewpasswort";
@@ -86,7 +86,7 @@ describe("useAccountController", () => {
   it("rotates the password and routes back to login", async () => {
     await signIn(useAuthStore());
     vi.mocked(authApi.changePassword).mockResolvedValueOnce();
-    const c = useAccountController();
+    const c = mountController(useAccountController).controller;
     c.currentPassword.value = "oldpassword1";
     c.newPassword.value = "brandnewpassword";
     c.confirmPassword.value = "brandnewpassword";
@@ -110,7 +110,7 @@ describe("useAccountController", () => {
     );
     // The session is still there, so the password was wrong.
     vi.mocked(authApi.fetchSession).mockResolvedValueOnce(browserSessionInfo());
-    const c = useAccountController();
+    const c = mountController(useAccountController).controller;
     c.currentPassword.value = "wrongpassword";
     c.newPassword.value = "brandnewpassword";
     c.confirmPassword.value = "brandnewpassword";
@@ -126,7 +126,7 @@ describe("useAccountController", () => {
     const signedOut = new ApiError(401, { AUTHENTICATION_INVALID: "expired" });
     vi.mocked(authApi.changePassword).mockRejectedValueOnce(signedOut);
     vi.mocked(authApi.fetchSession).mockRejectedValueOnce(signedOut);
-    const c = useAccountController();
+    const c = mountController(useAccountController).controller;
     c.currentPassword.value = "oldpassword1";
     c.newPassword.value = "brandnewpassword";
     c.confirmPassword.value = "brandnewpassword";
@@ -143,7 +143,7 @@ describe("useAccountController", () => {
     vi.mocked(authApi.changePassword).mockRejectedValueOnce(
       new ApiError(429, { RATE_LIMITED: "Too many attempts." }),
     );
-    const c = useAccountController();
+    const c = mountController(useAccountController).controller;
     c.currentPassword.value = "wrongpassword";
     c.newPassword.value = "brandnewpassword";
     c.confirmPassword.value = "brandnewpassword";
@@ -228,14 +228,14 @@ describe("useAccountController", () => {
 
   it("names an admin's role Administrator", () => {
     signInAs([], { role: "admin" });
-    const c = useAccountController();
+    const c = mountController(useAccountController).controller;
 
     expect(c.formattedRole.value).toBe("Administrator");
   });
 
   it("names root's role Root Administrator", () => {
     signInAs([], { role: "root" });
-    const c = useAccountController();
+    const c = mountController(useAccountController).controller;
 
     expect(c.formattedRole.value).toBe("Root Administrator");
   });
@@ -253,7 +253,7 @@ describe("useAccountController", () => {
     it("says how long ago you last signed in", () => {
       signInAs([]);
       useAuthStore().session!.lastLoginAt = "2026-11-28T09:59:00Z";
-      const c = useAccountController();
+      const c = mountController(useAccountController).controller;
 
       expect(c.formattedLastLogin.value).toBe("1m ago");
     });
@@ -266,7 +266,7 @@ describe("useAccountController", () => {
       hasPassword: false,
     };
     vi.mocked(authApi.changePassword).mockResolvedValueOnce();
-    const c = useAccountController();
+    const c = mountController(useAccountController).controller;
     expect(c.needsCurrentPassword.value).toBe(false);
     c.newPassword.value = "brandnewpassword";
     c.confirmPassword.value = "brandnewpassword";
@@ -277,7 +277,7 @@ describe("useAccountController", () => {
 
   it("opens the password dialog with an empty form", async () => {
     await signIn(useAuthStore());
-    const c = useAccountController();
+    const c = mountController(useAccountController).controller;
     c.newPassword.value = "leftover";
     c.fieldErrors.value = { newPassword: "Too short." };
 
@@ -290,7 +290,7 @@ describe("useAccountController", () => {
 
   it("shows Profile and Personal tokens for roles whose tokens reach data", () => {
     signInWithTokens("data");
-    const c = useAccountController();
+    const c = mountController(useAccountController).controller;
 
     expect(c.tabs.value.map(({ key, to }) => ({ key, to }))).toEqual([
       { key: "profile", to: { name: "account" } },
@@ -300,14 +300,14 @@ describe("useAccountController", () => {
 
   it("names personal tokens in the subtitle for roles whose tokens reach data", () => {
     signInWithTokens("data");
-    const c = useAccountController();
+    const c = mountController(useAccountController).controller;
 
     expect(c.subtitle.value).toBe("Your profile, sign-in and personal tokens.");
   });
 
   it("doesn't point a member at AI agents", () => {
     signInWithTokens("data");
-    const c = useAccountController();
+    const c = mountController(useAccountController).controller;
 
     expect(c.showsAgentNote.value).toBe(false);
   });
@@ -315,7 +315,7 @@ describe("useAccountController", () => {
   it("shows Audit tokens in place of Personal tokens for audit roles", () => {
     signInWithTokens("audit");
     route.name = "account-audit-tokens";
-    const c = useAccountController();
+    const c = mountController(useAccountController).controller;
 
     expect(c.tabs.value.map((tab) => tab.label)).toEqual([
       "Profile & sign-in",
@@ -328,7 +328,7 @@ describe("useAccountController", () => {
   it("moves a personal tokens address to Audit tokens for audit roles", () => {
     signInWithTokens("audit");
     route.name = "account-tokens";
-    useAccountController();
+    mountController(useAccountController);
 
     expect(routerReplace).toHaveBeenCalledWith({
       name: "account-audit-tokens",
@@ -337,14 +337,14 @@ describe("useAccountController", () => {
 
   it("gives root only the profile tab", () => {
     signInAs(["tokens.personal"], { role: "root" });
-    const c = useAccountController();
+    const c = mountController(useAccountController).controller;
 
     expect(c.tabs.value.map((tab) => tab.key)).toEqual(["profile"]);
   });
 
   it("gives a role without personal tokens only the profile tab", () => {
     signInAs([], { adminId: "usr_maya", role: "member" });
-    const c = useAccountController();
+    const c = mountController(useAccountController).controller;
 
     expect(c.tabs.value.map((tab) => tab.key)).toEqual(["profile"]);
   });
@@ -352,7 +352,7 @@ describe("useAccountController", () => {
   it("moves a tokens address to the profile for an account without tokens", async () => {
     signInAs([], { role: "root" });
     route.name = "account-tokens";
-    const c = useAccountController();
+    const c = mountController(useAccountController).controller;
     await nextTick();
 
     expect(c.activeTab.value).toBe("profile");
@@ -361,14 +361,14 @@ describe("useAccountController", () => {
 
   it("names only the profile in the subtitle for an account without tokens", () => {
     signInAs([], { role: "root" });
-    const c = useAccountController();
+    const c = mountController(useAccountController).controller;
 
     expect(c.subtitle.value).toBe("Your profile and sign-in.");
   });
 
   it("points root at AI agents for its scripts", () => {
     signInAs([], { role: "root" });
-    const c = useAccountController();
+    const c = mountController(useAccountController).controller;
 
     expect(c.showsAgentNote.value).toBe(true);
   });
@@ -392,7 +392,7 @@ describe("useAccountController", () => {
 
   it("keeps the group names unlinked without users.view", () => {
     signInWithTokens("data");
-    const c = useAccountController();
+    const c = mountController(useAccountController).controller;
 
     expect(c.canOpenGroups.value).toBe(false);
   });
@@ -400,7 +400,7 @@ describe("useAccountController", () => {
   it("links the group names for someone with users.view while RBAC is on", () => {
     signInAs(["users.view"]);
     useAuthStore().session!.features = ["rbac"];
-    const c = useAccountController();
+    const c = mountController(useAccountController).controller;
 
     expect(c.canOpenGroups.value).toBe(true);
   });
@@ -419,7 +419,7 @@ describe("useAccountController edges", () => {
   /** A signed-in account with a password, filling in a valid form. */
   async function changing() {
     await signIn(useAuthStore());
-    const c = useAccountController();
+    const c = mountController(useAccountController).controller;
     c.currentPassword.value = "oldpassword1";
     c.newPassword.value = "brandnewpassword";
     c.confirmPassword.value = "brandnewpassword";
@@ -432,7 +432,7 @@ describe("useAccountController edges", () => {
     );
     await useAuthStore().login("a@b.c", "oldpassword1");
 
-    const c = useAccountController();
+    const c = mountController(useAccountController).controller;
 
     expect(c.formattedLastLogin.value).toBeNull();
     expect(c.fullLastLogin.value).toBe("");
@@ -440,7 +440,7 @@ describe("useAccountController edges", () => {
 
   it("names audit tokens in the subtitle for audit roles", () => {
     signInWithTokens("audit");
-    const c = useAccountController();
+    const c = mountController(useAccountController).controller;
     expect(c.subtitle.value).toBe("Your profile, sign-in and audit tokens.");
   });
 

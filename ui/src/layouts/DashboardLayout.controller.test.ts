@@ -55,7 +55,7 @@ async function loginAdmin(): Promise<void> {
 describe("useDashboardLayoutController", () => {
   it("exposes the signed-in email", async () => {
     await loginAdmin();
-    const c = useDashboardLayoutController();
+    const c = mountController(useDashboardLayoutController).controller;
     expect(c.email.value).toBe("a@b.c");
   });
 
@@ -83,7 +83,7 @@ describe("useDashboardLayoutController", () => {
 
   it("shows a member only the sections their capabilities open", () => {
     signInMember();
-    const c = useDashboardLayoutController();
+    const c = mountController(useDashboardLayoutController).controller;
 
     expect(c.sections.value.map((section) => section.label)).toEqual([
       "Workspace",
@@ -93,35 +93,35 @@ describe("useDashboardLayoutController", () => {
 
   it("names the role the session gives", () => {
     signInMember("Billing auditor");
-    const c = useDashboardLayoutController();
+    const c = mountController(useDashboardLayoutController).controller;
 
     expect(c.roleName.value).toBe("Billing auditor");
   });
 
   it("offers personal tokens to a member who may hold them", () => {
     signInMember();
-    const c = useDashboardLayoutController();
+    const c = mountController(useDashboardLayoutController).controller;
 
     expect(c.showPersonalTokens.value).toBe(true);
   });
 
   it("names the built-in role when the session has no role name", () => {
     signInRoot();
-    const c = useDashboardLayoutController();
+    const c = mountController(useDashboardLayoutController).controller;
 
     expect(c.roleName.value).toBe("Root Administrator");
   });
 
   it("offers root no personal tokens, though root can do everything else", () => {
     signInRoot();
-    const c = useDashboardLayoutController();
+    const c = mountController(useDashboardLayoutController).controller;
 
     expect(c.showPersonalTokens.value).toBe(false);
   });
 
   it("shows root every section", () => {
     signInRoot();
-    const c = useDashboardLayoutController();
+    const c = mountController(useDashboardLayoutController).controller;
 
     expect(c.sections.value.map((section) => section.label)).toEqual([
       "Workspace",
@@ -131,7 +131,7 @@ describe("useDashboardLayoutController", () => {
   });
 
   it("highlights the sidebar item for the current path", async () => {
-    const c = useDashboardLayoutController();
+    const c = mountController(useDashboardLayoutController).controller;
     expect(c.activePage.value).toBe("projects");
 
     route.path = "/status";
@@ -144,7 +144,7 @@ describe("useDashboardLayoutController", () => {
   });
 
   it("marks the sidebar item a click is loading", async () => {
-    const c = useDashboardLayoutController();
+    const c = mountController(useDashboardLayoutController).controller;
     expect(c.pendingPage.value).toBeNull();
 
     headTo("/users/usr_1");
@@ -157,7 +157,7 @@ describe("useDashboardLayoutController", () => {
   });
 
   it("names no one while there is no session", () => {
-    const c = useDashboardLayoutController();
+    const c = mountController(useDashboardLayoutController).controller;
     expect(c.email.value).toBe("");
     expect(c.roleName.value).toBe("");
   });
@@ -172,7 +172,7 @@ describe("useDashboardLayoutController", () => {
   });
 
   it("starts loading the page a sidebar link points at", () => {
-    const c = useDashboardLayoutController();
+    const c = mountController(useDashboardLayoutController).controller;
     c.prefetch("users");
 
     expect(prefetchRoute).toHaveBeenCalledWith(
@@ -182,7 +182,7 @@ describe("useDashboardLayoutController", () => {
   });
 
   it("marks nothing for a move within the open page or off the sidebar", async () => {
-    const c = useDashboardLayoutController();
+    const c = mountController(useDashboardLayoutController).controller;
     headTo("/projects/billing/prod/secrets");
     await nextTick();
     expect(c.pendingPage.value).toBeNull();
@@ -204,7 +204,7 @@ describe("useDashboardLayoutController", () => {
   it("says it's logging out until the server answers", async () => {
     await loginAdmin();
     const finish = holdLogout();
-    const c = useDashboardLayoutController();
+    const c = mountController(useDashboardLayoutController).controller;
 
     const pending = c.logout();
     expect(c.loggingOut.value).toBe(true);
@@ -216,7 +216,7 @@ describe("useDashboardLayoutController", () => {
   it("routes to the login screen after logging out", async () => {
     await loginAdmin();
     vi.mocked(authApi.logout).mockResolvedValueOnce(undefined);
-    const c = useDashboardLayoutController();
+    const c = mountController(useDashboardLayoutController).controller;
 
     await c.logout();
     expect(routerPush).toHaveBeenCalledWith({ name: "login" });
@@ -225,7 +225,7 @@ describe("useDashboardLayoutController", () => {
   it("sends one logout while one is already running", async () => {
     await loginAdmin();
     const finish = holdLogout();
-    const c = useDashboardLayoutController();
+    const c = mountController(useDashboardLayoutController).controller;
 
     const first = c.logout();
     const second = c.logout();
@@ -241,7 +241,7 @@ describe("useDashboardLayoutController", () => {
         AUTHORIZATION_DENIED: "A valid CSRF token is required.",
       }),
     );
-    const c = useDashboardLayoutController();
+    const c = mountController(useDashboardLayoutController).controller;
     await expect(c.logout()).resolves.toBeUndefined();
     expect(routerPush).toHaveBeenCalledWith({ name: "login" });
     const store = useAuthStore();
@@ -250,7 +250,7 @@ describe("useDashboardLayoutController", () => {
   });
 
   it("returns to the interrupted page after signing in again", async () => {
-    const c = useDashboardLayoutController();
+    const c = mountController(useDashboardLayoutController).controller;
 
     await c.signInAgain();
 
@@ -261,7 +261,7 @@ describe("useDashboardLayoutController", () => {
   });
 
   it("closes the navigation sheet when the route changes", async () => {
-    const c = useDashboardLayoutController();
+    const c = mountController(useDashboardLayoutController).controller;
     c.navOpen.value = true;
 
     route.fullPath = "/backups";

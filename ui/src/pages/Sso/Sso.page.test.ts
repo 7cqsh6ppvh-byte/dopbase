@@ -81,6 +81,14 @@ function configured(
 
 let app: ReturnType<typeof createApp> | null = null;
 
+const RouterLinkStub = defineComponent({
+  props: { to: { type: [Object, String], required: true } },
+  setup(props, { slots, attrs }) {
+    return () =>
+      h("a", { ...attrs, href: String(props.to) }, slots.default?.());
+  },
+});
+
 function settle(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve));
 }
@@ -90,16 +98,7 @@ async function mountPage(settings: ssoApi.SsoSettings): Promise<HTMLElement> {
   const host = document.createElement("div");
   document.body.append(host);
   app = createApp({ render: () => h(SsoPage) });
-  app.component(
-    "RouterLink",
-    defineComponent({
-      props: { to: { type: [Object, String], required: true } },
-      setup(props, { slots, attrs }) {
-        return () =>
-          h("a", { ...attrs, href: String(props.to) }, slots.default?.());
-      },
-    }),
-  );
+  app.component("RouterLink", RouterLinkStub);
   app.mount(host);
   await settle();
   return host;
@@ -284,6 +283,7 @@ describe("Single sign-on page controls", () => {
     const host = document.createElement("div");
     document.body.append(host);
     app = createApp({ render: () => h(SsoPage) });
+    app.component("RouterLink", RouterLinkStub);
     app.mount(host);
     await settle();
     expect(host.querySelector('[role="alert"]')?.textContent?.trim()).toBe(

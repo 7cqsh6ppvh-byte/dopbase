@@ -135,6 +135,13 @@ const keyChanged: instanceApi.StatusResponse = {
 
 let app: ReturnType<typeof createApp> | null = null;
 
+const RouterLinkStub = defineComponent({
+  props: { to: { type: [Object, String], required: true } },
+  setup(_, { slots, attrs }) {
+    return () => h("a", { ...attrs, href: "#" }, slots.default?.());
+  },
+});
+
 async function mountPage(
   status: instanceApi.StatusResponse,
 ): Promise<HTMLElement> {
@@ -142,15 +149,7 @@ async function mountPage(
   const host = document.createElement("div");
   document.body.append(host);
   app = createApp({ render: () => h(InstancePage) });
-  app.component(
-    "RouterLink",
-    defineComponent({
-      props: { to: { type: [Object, String], required: true } },
-      setup(_, { slots, attrs }) {
-        return () => h("a", { ...attrs, href: "#" }, slots.default?.());
-      },
-    }),
-  );
+  app.component("RouterLink", RouterLinkStub);
   app.mount(host);
   await settle();
   return host;
@@ -311,6 +310,7 @@ describe("Status page", () => {
     const host = document.createElement("div");
     document.body.append(host);
     app = createApp({ render: () => h(InstancePage) });
+    app.component("RouterLink", RouterLinkStub);
     app.mount(host);
     await settle();
 
