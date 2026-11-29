@@ -68,10 +68,15 @@ beforeEach(() => {
 });
 
 describe("useAgentTokenDialog", () => {
-  it("leaves an empty name out so the server picks one", async () => {
+  it("suggests a token name from the agent's name", async () => {
     const { dialog } = await openDialog();
 
     expect(dialog.namePlaceholder.value).toBe("review-bot-token");
+  });
+
+  it("leaves an empty name out so the server picks one", async () => {
+    const { dialog } = await openDialog();
+
     expect(await dialog.submit()).toBe(true);
     expect(dialog.nameError.value).toBeNull();
     expect(
@@ -335,8 +340,11 @@ describe("suggestedTokenName", () => {
     expect(suggestedTokenName("ci--bot")).toBe("ci-bot-token");
   });
 
-  it("starts with a letter and falls back when none is left", () => {
+  it("drops what comes before the first letter", () => {
     expect(suggestedTokenName("2fa-bot")).toBe("fa-bot-token");
+  });
+
+  it("falls back to agent when no letter is left", () => {
     expect(suggestedTokenName("42")).toBe("agent-token");
   });
 

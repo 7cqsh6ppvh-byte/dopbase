@@ -64,6 +64,8 @@ export default defineConfig({
     globals: true,
     // Install a working `localStorage` mock and reset it between tests.
     setupFiles: ["./src/tests/setup.ts"],
+    // Calls recorded in one test must not satisfy a call assert in the next.
+    clearMocks: true,
     // Exclude route definitions and story files from being collected as tests.
     // Routes are defined per-page in `*.route.ts` (or sometimes inline in the page),
     // and `*.story.vue` files are visual stories — neither are unit tests.

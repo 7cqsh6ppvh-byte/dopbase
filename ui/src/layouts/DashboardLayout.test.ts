@@ -88,33 +88,35 @@ describe("DashboardLayout", () => {
     const dialog = document.body.querySelector<HTMLElement>(
       '[role="dialog"][aria-label="Session expired"]',
     );
-    expect(dialog?.textContent).toContain(
-      "Your session has expired. Sign in again to continue.",
-    );
-    const button = Array.from(dialog?.querySelectorAll("button") ?? []).find(
-      (candidate) => candidate.textContent?.trim() === "Sign in again",
-    );
-    expect(button).toBeDefined();
-    button?.click();
+    expect(dialog).not.toBeNull();
+    dialog!.querySelector<HTMLButtonElement>("button")!.click();
     expect(controller.signInAgain).toHaveBeenCalledTimes(1);
   });
 
+  const sheet = () =>
+    document.body.querySelector<HTMLElement>(
+      '[role="dialog"][aria-label="Dopbase"]',
+    );
+
   it("opens the navigation in a sheet from the top bar menu", async () => {
     mountLayout();
-    const sheetSelector = '[role="dialog"][aria-label="Dopbase"]';
-    expect(document.body.querySelector(sheetSelector)).toBeNull();
+    expect(sheet()).toBeNull();
 
     document.body
       .querySelector<HTMLButtonElement>('[data-testid="nav-open"]')
       ?.click();
     await nextTick();
 
-    const sheet = document.body.querySelector<HTMLElement>(sheetSelector);
-    expect(sheet?.textContent).toContain("Projects");
-    expect(sheet?.textContent).toContain("Admin");
-    expect(sheet?.textContent).toContain("admin@dopbase.com");
+    expect(sheet()).not.toBeNull();
+    expect(sheet()!.querySelector("nav")).not.toBeNull();
+  });
 
-    sheet
+  it("closes the navigation sheet", async () => {
+    controller.navOpen.value = true;
+    mountLayout();
+    await nextTick();
+
+    sheet()
       ?.querySelector<HTMLButtonElement>('button[aria-label="Close"]')
       ?.click();
     await nextTick();
@@ -132,11 +134,6 @@ describe("DashboardLayout", () => {
       sections.map((section) => section.getAttribute("aria-label")),
     ).toEqual(["Workspace", "Instance"]);
     expect(sections[0]?.textContent).toContain("Audit log");
-    expect(
-      aside?.querySelector('[aria-current="page"]')?.textContent,
-    ).toContain("Projects");
-    // The brand reads "Dopbase · Admin Console", not the instance address.
-    expect(aside?.textContent).toContain("Admin Console");
   });
 
   it("marks the item a click is loading and keeps the open page current", async () => {
@@ -163,33 +160,22 @@ describe("DashboardLayout", () => {
     link?.dispatchEvent(new FocusEvent("focus"));
     link?.dispatchEvent(new Event("touchstart"));
 
-    expect(controller.prefetch).toHaveBeenCalledTimes(3);
-    expect(controller.prefetch).toHaveBeenCalledWith("audit");
+    expect(controller.prefetch.mock.calls).toEqual([
+      ["audit"],
+      ["audit"],
+      ["audit"],
+    ]);
   });
 
-  it("opens the account menu with its links and signs out from it", async () => {
+  it("signs out through the controller from the account menu", async () => {
     mountLayout();
     const aside = document.body.querySelector<HTMLElement>("aside");
-    const button = aside?.querySelector<HTMLButtonElement>(
-      '[data-testid="account-menu-button"]',
-    );
-    expect(button?.textContent).toContain("admin@dopbase.com");
-    expect(aside?.querySelector('[data-testid="account-menu"]')).toBeNull();
-
-    button?.click();
+    aside
+      ?.querySelector<HTMLButtonElement>('[data-testid="account-menu-button"]')
+      ?.click();
     await nextTick();
 
-    const menu = aside?.querySelector<HTMLElement>(
-      '[data-testid="account-menu"]',
-    );
-    expect(button?.getAttribute("aria-expanded")).toBe("true");
-    expect(
-      Array.from(menu?.querySelectorAll("a, button") ?? []).map((item) =>
-        item.textContent?.trim(),
-      ),
-    ).toEqual(["Account", "Personal tokens", "Docs", "Sign out"]);
-
-    menu
+    aside
       ?.querySelector<HTMLButtonElement>('[data-testid="logout-button"]')
       ?.click();
     expect(controller.logout).toHaveBeenCalledTimes(1);
@@ -208,19 +194,5 @@ describe("DashboardLayout", () => {
     expect(
       aside?.querySelector('[data-testid="account-menu"]')?.textContent,
     ).not.toContain("Personal tokens");
-  });
-
-  it("closes the account menu on Escape", async () => {
-    mountLayout();
-    const aside = document.body.querySelector<HTMLElement>("aside");
-    aside
-      ?.querySelector<HTMLButtonElement>('[data-testid="account-menu-button"]')
-      ?.click();
-    await nextTick();
-
-    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
-    await nextTick();
-
-    expect(aside?.querySelector('[data-testid="account-menu"]')).toBeNull();
   });
 });

@@ -3,6 +3,7 @@ import {
   formatAge,
   formatBytes,
   formatDateTime,
+  formatDays,
   formatDuration,
   formatHosting,
   formatRelativeTime,
@@ -78,6 +79,32 @@ describe("formatBytes", () => {
     expect(formatBytes(1024)).toBe("1.0 KB");
     expect(formatBytes(20480)).toBe("20 KB");
     expect(formatBytes(1572864)).toBe("1.5 MB");
+  });
+
+  it("moves to the next unit when rounding reaches 1024", () => {
+    expect(formatBytes(1048575)).toBe("1.0 MB");
+  });
+
+  it("stays in terabytes past the last unit", () => {
+    expect(formatBytes(1024 ** 5)).toBe("1024 TB");
+  });
+
+  it("can round up, so a size over a limit never reads as the limit", () => {
+    expect(formatBytes(64 * 1024 + 1, { roundUp: true })).toBe("65 KB");
+    expect(formatBytes(1536 + 1, { roundUp: true })).toBe("1.6 KB");
+  });
+});
+
+describe("formatDays", () => {
+  it("says day for one", () => {
+    expect(formatDays(1)).toBe("1 day");
+  });
+
+  it.each([
+    [7, "7 days"],
+    [365, "365 days"],
+  ])("says days for %i", (days, text) => {
+    expect(formatDays(days)).toBe(text);
   });
 });
 

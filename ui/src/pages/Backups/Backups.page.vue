@@ -167,7 +167,8 @@ function chooseKeyFile(): void {
 
       <div
         v-else-if="hasLoaded && backups.length === 0 && !loadError"
-        class="rounded-card border border-dashed border-line px-6 py-10 text-center">
+        class="rounded-card border border-dashed border-line px-6 py-10 text-center"
+        data-testid="backups-empty">
         <p class="text-sm font-medium text-ink-strong">No backups yet</p>
         <p class="mt-1 text-sm text-ink-muted">
           Create one before an upgrade or a big change, or upload one from

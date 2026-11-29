@@ -1,10 +1,5 @@
 <script setup lang="ts">
-import {
-  LIFETIME_OPTIONS,
-  MAX_LEVEL_OPTIONS,
-  TOKEN_LEVEL_OPTIONS,
-  useRoleController,
-} from "./Role.controller";
+import { MAX_LEVEL_OPTIONS, useRoleController } from "./Role.controller";
 import { CAPABILITY_GROUPS, CAPABILITY_LABELS } from "./Roles.controller";
 import { DashboardLayout } from "~/layouts";
 import PageHeader from "~/components/app/PageHeader.vue";
@@ -24,7 +19,7 @@ import {
 import { CopyIcon, InfoIcon } from "~/assets/icons";
 import type { Level } from "~/services/access.api";
 import type { SignIn } from "~/services/roles.api";
-import { formatLevel } from "~/utils/format";
+import { formatDays, formatLevel } from "~/utils/format";
 import { LEVEL_HINTS, levelMeter } from "~/utils/level";
 
 const controller = useRoleController();
@@ -42,7 +37,9 @@ const {
   signIn,
   tokenScope,
   tokenMaxLevel,
+  tokenLevelOptions,
   tokenLifetime,
+  lifetimeOptions,
   holdsTokens,
   summary,
   saving,
@@ -268,7 +265,9 @@ const factNote = "hidden text-xs leading-5 text-ink-muted sm:block";
                 <span class="text-ink">{{ formatLevel(tokenMaxLevel) }}</span>
               </template>
               <span class="text-ink-muted">Longest lifetime</span>
-              <span class="text-ink">{{ tokenLifetime }} days</span>
+              <span class="text-ink">{{
+                formatDays(Number(tokenLifetime))
+              }}</span>
             </div>
             <div
               v-else
@@ -284,7 +283,7 @@ const factNote = "hidden text-xs leading-5 text-ink-muted sm:block";
                   <p class="text-sm font-medium text-ink-muted">Tokens can</p>
                   <DbSegment
                     :model-value="tokenMaxLevel"
-                    :options="TOKEN_LEVEL_OPTIONS"
+                    :options="tokenLevelOptions"
                     label="Tokens can"
                     class="self-start"
                     @update:model-value="tokenMaxLevel = $event as Level" />
@@ -296,7 +295,7 @@ const factNote = "hidden text-xs leading-5 text-ink-muted sm:block";
                 </p>
                 <DbSegment
                   v-model="tokenLifetime"
-                  :options="LIFETIME_OPTIONS"
+                  :options="lifetimeOptions"
                   label="Longest lifetime"
                   class="self-start" />
               </div>

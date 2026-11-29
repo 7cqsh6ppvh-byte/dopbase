@@ -112,7 +112,7 @@ export async function readSecretFile(file: File): Promise<SecretFileDraft> {
   if (text === null) {
     if (bytes.length > MAX_BINARY_BYTES)
       throw new FileSecretError(
-        `${file.name} is ${formatBytes(bytes.length)}. Binary files can be up to ${formatBytes(MAX_BINARY_BYTES)} because encoding makes them larger.`,
+        `${file.name} is ${formatBytes(bytes.length, { roundUp: true })}. Binary files can be up to ${formatBytes(MAX_BINARY_BYTES)} because encoding makes them larger.`,
       );
     return {
       name,
@@ -123,7 +123,7 @@ export async function readSecretFile(file: File): Promise<SecretFileDraft> {
   }
   if (bytes.length > MAX_VALUE_BYTES)
     throw new FileSecretError(
-      `${file.name} is ${formatBytes(bytes.length)}. A secret can hold up to ${formatBytes(MAX_VALUE_BYTES)}.`,
+      `${file.name} is ${formatBytes(bytes.length, { roundUp: true })}. A secret can hold up to ${formatBytes(MAX_VALUE_BYTES)}.`,
     );
   return { name, size: bytes.length, encoding: "text", value: text };
 }

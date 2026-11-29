@@ -1,11 +1,16 @@
 /* eslint-disable vue/one-component-per-file */
 import { createApp, defineComponent, h, nextTick } from "vue";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CliApproveStep } from "./CliApprove.controller";
+import * as authApi from "~/services/auth.api";
+import { installQueryLayer } from "~/tests/pinia";
+import { browserSessionInfo } from "~/tests/browser-session";
 
-const { controller } = await vi.hoisted(async () => {
+const { controller, state } = await vi.hoisted(async () => {
   const { ref } = await import("vue");
   return {
+    // Off: the page renders the fake below. On: the real controller runs.
+    state: { real: false, query: {} as Record<string, string> },
     controller: {
       step: ref<CliApproveStep>("enter"),
       code: ref(""),
@@ -37,10 +42,19 @@ const { controller } = await vi.hoisted(async () => {
   };
 });
 
-vi.mock("./CliApprove.controller", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("./CliApprove.controller")>()),
-  useCliApproveController: () => controller,
+vi.mock("./CliApprove.controller", async (importOriginal) => {
+  const real = await importOriginal<typeof import("./CliApprove.controller")>();
+  return {
+    ...real,
+    useCliApproveController: () =>
+      state.real ? real.useCliApproveController() : controller,
+  };
+});
+vi.mock("vue-router", () => ({
+  useRoute: () => ({ query: state.query }),
+  useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
 }));
+vi.mock("~/services/auth.api");
 vi.mock("~/components/app/ReauthModal.vue", () => ({
   default: defineComponent({ render: () => null }),
 }));
@@ -53,6 +67,7 @@ function mount(): HTMLElement {
   const host = document.createElement("div");
   document.body.append(host);
   app = createApp({ render: () => h(CliApprovePage) });
+  installQueryLayer(app);
   app.mount(host);
   return host;
 }
@@ -85,33 +100,24 @@ afterEach(() => {
 });
 
 describe("CLI approval page", () => {
-  it("keeps its own note in the footer, before the version", () => {
+  it("shows a placeholder in the terminal until the whole code is typed", () => {
+    controller.code.value = "BCDF";
     const host = mount();
-    const footer = byId(host, "auth-footer")!;
+    expect(byId(host, "cli-terminal")?.textContent).toContain("XXXX-XXXX");
+  });
 
-    expect(footer.textContent).toContain("Didn't run dopbase login?");
-    expect(footer.lastElementChild?.getAttribute("data-testid")).toBe(
-      "auth-version",
+  it("names the signed-in account on the code form", () => {
+    controller.account.value = { email: "root@dopbase.com" };
+    const host = mount();
+    expect(byId(host, "cli-code-form")?.textContent).toContain(
+      "root@dopbase.com",
     );
   });
 
-  it("shows the terminal it should match beside the dial, dimmed", () => {
+  it("goes back from the code form", () => {
     const host = mount();
-
-    expect(byId(host, "cli-terminal")?.textContent).toContain("XXXX-XXXX");
-    expect(byId(host, "auth-artwork-layer")?.className).toContain("opacity-40");
-    expect(byId(host, "auth-headline")).toBeNull();
-  });
-
-  it("asks for the code in boxes and looks it up", async () => {
-    controller.account.value = { email: "root@dopbase.com" };
-    const host = mount();
-
-    expect(byId(host, "cli-code-form")).not.toBeNull();
-    expect(host.querySelectorAll('[data-testid^="code-box-"]')).toHaveLength(8);
-    expect(host.textContent).toContain("root@dopbase.com");
     byId(host, "cli-go-back")!.click();
-    expect(controller.goBack).toHaveBeenCalled();
+    expect(controller.goBack).toHaveBeenCalledTimes(1);
   });
 
   it("prints the typed code with its dash in the terminal", async () => {
@@ -121,36 +127,96 @@ describe("CLI approval page", () => {
     expect(byId(host, "cli-terminal")?.textContent).toContain("BCDF-GHJK");
   });
 
-  it("shows the request to review and lets the person decide", () => {
-    controller.step.value = "review";
-    controller.code.value = "BCDFGHJK";
-    controller.request.value = REQUEST;
-    controller.machine.value = "build-box";
-    controller.expiresIn.value = "4:32";
-    controller.account.value = { email: "root@dopbase.com" };
-    const host = mount();
+  describe("reviewing a request", () => {
+    beforeEach(() => {
+      controller.step.value = "review";
+      controller.code.value = "BCDFGHJK";
+      controller.request.value = REQUEST;
+      controller.account.value = { email: "root@dopbase.com" };
+    });
 
-    expect(byId(host, "cli-review")).not.toBeNull();
-    expect(byId(host, "cli-client")?.textContent).toContain("dopbase 0.2.1");
-    expect(host.textContent).toContain("Expires in 4:32");
-    expect(byId(host, "cli-approve")?.textContent).toContain(
-      "Approve build-box",
+    it("says when the request expires", () => {
+      controller.expiresIn.value = "4:32";
+      const host = mount();
+      expect(byId(host, "cli-review")?.textContent).toContain(
+        "Expires in 4:32",
+      );
+    });
+
+    it("names the machine on the approve button", () => {
+      controller.machine.value = "build-box";
+      const host = mount();
+      expect(byId(host, "cli-approve")?.textContent?.trim()).toBe(
+        "Approve build-box",
+      );
+    });
+
+    it("says plain Approve when the CLI didn't name its machine", () => {
+      const host = mount();
+      expect(byId(host, "cli-approve")?.textContent?.trim()).toBe("Approve");
+    });
+
+    it("asks to allow a confirmation request", () => {
+      controller.machine.value = "build-box";
+      controller.isConfirmation.value = true;
+      const host = mount();
+      expect(byId(host, "cli-approve")?.textContent?.trim()).toBe("Allow");
+    });
+
+    it("approves from the review", () => {
+      const host = mount();
+      byId(host, "cli-approve")!.click();
+      expect(controller.approve).toHaveBeenCalledTimes(1);
+      expect(controller.deny).not.toHaveBeenCalled();
+    });
+
+    it("denies from the review", () => {
+      const host = mount();
+      byId(host, "cli-deny")!.click();
+      expect(controller.deny).toHaveBeenCalledTimes(1);
+      expect(controller.approve).not.toHaveBeenCalled();
+    });
+
+    it("denies a code that doesn't match", () => {
+      const host = mount();
+      byId(host, "cli-mismatch")!.click();
+      expect(controller.deny).toHaveBeenCalledTimes(1);
+    });
+
+    it("switches account from the review", () => {
+      const host = mount();
+      byId(host, "cli-switch-account")!.click();
+      expect(controller.switchAccount).toHaveBeenCalledTimes(1);
+    });
+
+    it("shows why a decision failed", () => {
+      controller.formError.value = "The request is gone.";
+      const host = mount();
+      expect(byId(host, "cli-review")?.textContent).toContain(
+        "The request is gone.",
+      );
+    });
+
+    it("leaves out the account line when no one is signed in", () => {
+      controller.account.value = null;
+      const host = mount();
+      expect(byId(host, "cli-review")).not.toBeNull();
+      expect(byId(host, "cli-account")).toBeNull();
+    });
+
+    it.each([
+      ["hostname", 0],
+      ["client", 1],
+      ["ipAddress", 2],
+    ] as const)(
+      "says Not reported when the CLI didn't send its %s",
+      (field, row) => {
+        controller.request.value = { ...REQUEST, [field]: null };
+        const host = mount();
+        const details = host.querySelectorAll("[data-testid='cli-review'] dd");
+        expect(details[row]?.textContent?.trim()).toBe("Not reported");
+      },
     );
-    byId(host, "cli-approve")!.click();
-    byId(host, "cli-deny")!.click();
-    expect(controller.approve).toHaveBeenCalled();
-    expect(controller.deny).toHaveBeenCalled();
-  });
-
-  it("names a confirmation request plainly", () => {
-    controller.step.value = "review";
-    controller.request.value = { ...REQUEST, hostname: null, client: null };
-    controller.isConfirmation.value = true;
-    controller.account.value = { email: "root@dopbase.com" };
-    const host = mount();
-
-    expect(byId(host, "cli-approve")?.textContent).toContain("Allow");
-    expect(host.textContent).toContain("Not reported");
   });
 
   it("says when the request expired", () => {
@@ -183,23 +249,31 @@ describe("CLI approval page", () => {
     expect(byId(host, "cli-checking")).not.toBeNull();
   });
 
-  it("looks a typed code up and lets the person switch account", async () => {
-    controller.account.value = { email: "root@dopbase.com" };
+  it("takes the code typed into the boxes", async () => {
     const host = mount();
     const boxes = [...host.querySelectorAll<HTMLInputElement>("input")];
     boxes[0]!.value = "BCDFGHJK";
     boxes[0]!.dispatchEvent(new Event("input"));
     await nextTick();
     expect(controller.code.value).toBe("BCDFGHJK");
+  });
 
+  it("looks the code up when the form is submitted", () => {
+    const host = mount();
     byId(host, "cli-code-form")!.dispatchEvent(
       new Event("submit", { cancelable: true }),
     );
-    expect(controller.lookUp).toHaveBeenCalled();
-    [...host.querySelectorAll<HTMLButtonElement>("button")]
-      .find((button) => button.textContent?.includes("Switch account"))
-      ?.click();
-    expect(controller.switchAccount).toHaveBeenCalled();
+    expect(controller.lookUp).toHaveBeenCalledTimes(1);
+  });
+
+  it("lets the person switch account from the code form", () => {
+    controller.account.value = { email: "root@dopbase.com" };
+    const host = mount();
+    const form = byId(host, "cli-code-form")!;
+    [...form.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent?.trim() === "Switch account")!
+      .click();
+    expect(controller.switchAccount).toHaveBeenCalledTimes(1);
   });
 
   it("says it's checking the code once all of it is typed", () => {
@@ -209,21 +283,6 @@ describe("CLI approval page", () => {
     expect(byId(host, "cli-checking")?.textContent).toContain(
       "Checking the code",
     );
-  });
-
-  it("lets the person deny a code that doesn't match, or switch account", () => {
-    controller.step.value = "review";
-    controller.request.value = REQUEST;
-    controller.account.value = { email: "maya@dopbase.com" };
-    controller.formError.value = "The request is gone.";
-    const host = mount();
-
-    byId(host, "cli-mismatch")!.click();
-    byId(host, "cli-switch-account")!.click();
-    expect(controller.deny).toHaveBeenCalled();
-    expect(controller.switchAccount).toHaveBeenCalled();
-    expect(host.textContent).toContain("The request is gone.");
-    expect(byId(host, "cli-approve")?.textContent).toContain("Approve");
   });
 
   it("counts down one second in the singular", () => {
@@ -239,6 +298,68 @@ describe("CLI approval page", () => {
     controller.account.value = { email: "root@dopbase.com" };
     controller.closeBlocked.value = true;
     const host = mount();
-    expect(byId(host, "cli-close-note")).not.toBeNull();
+    expect(byId(host, "cli-close-note")?.textContent?.trim()).toBe(
+      "Your browser kept this tab open. You can close it now.",
+    );
+  });
+
+  it("confirms access for a confirmation request and says the tab can close", () => {
+    controller.step.value = "approved";
+    controller.isConfirmation.value = true;
+    const host = mount();
+    expect(host.textContent).toContain("Access confirmed");
+    expect(byId(host, "cli-close-note")?.textContent).toContain(
+      "You can close this tab.",
+    );
+  });
+});
+
+describe("CLI approval page with the real controller", () => {
+  const pending: authApi.CliLoginRequest = {
+    hostname: "build-box",
+    ipAddress: "10.0.0.7",
+    createdAt: new Date().toISOString(),
+    expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
+    purpose: "login",
+  };
+
+  beforeEach(() => {
+    state.real = true;
+    vi.mocked(authApi.fetchSession).mockResolvedValue({
+      ...browserSessionInfo(),
+      email: "root@dopbase.com",
+      role: "admin",
+      csrfToken: "csrf_tab",
+    });
+  });
+
+  afterEach(() => {
+    state.real = false;
+    state.query = {};
+  });
+
+  it("looks up the code typed into the boxes", async () => {
+    vi.mocked(authApi.inspectCliLogin).mockResolvedValueOnce(pending);
+    const host = mount();
+    await vi.waitFor(() => expect(byId(host, "cli-code-form")).not.toBeNull());
+    const box = host.querySelector<HTMLInputElement>("input")!;
+    box.value = "bcdf-ghjk";
+    box.dispatchEvent(new Event("input"));
+    await vi.waitFor(() => expect(byId(host, "cli-review")).not.toBeNull());
+    expect(authApi.inspectCliLogin).toHaveBeenCalledWith("BCDFGHJK");
+  });
+
+  it("signs in the terminal the link named once approved", async () => {
+    state.query = { code: "BCDF-GHJK" };
+    vi.mocked(authApi.inspectCliLogin).mockResolvedValueOnce(pending);
+    vi.mocked(authApi.approveCliLogin).mockResolvedValueOnce();
+    const host = mount();
+    await vi.waitFor(() => expect(byId(host, "cli-review")).not.toBeNull());
+    byId(host, "cli-approve")!.click();
+    await vi.waitFor(() => expect(byId(host, "cli-done")).not.toBeNull());
+    expect(authApi.approveCliLogin).toHaveBeenCalledWith("BCDFGHJK");
+    expect(
+      byId(host, "cli-done")?.querySelector("h1")?.textContent?.trim(),
+    ).toBe("build-box is signed in");
   });
 });

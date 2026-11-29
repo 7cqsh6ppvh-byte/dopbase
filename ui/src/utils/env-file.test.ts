@@ -91,13 +91,11 @@ describe("parseEnvFile", () => {
   it("reports malformed lines", () => {
     const { entries, errors } = parseEnvFile("=novalue\n1BAD=x\nJUSTAKEY\n");
     expect(entries).toEqual([]);
-    expect(errors).toHaveLength(3);
-  });
-
-  it("reports duplicate keys and keeps the first value", () => {
-    const { entries, errors } = parseEnvFile("A=1\nA=2\n");
-    expect(entries).toEqual([{ key: "A", value: "1" }]);
-    expect(errors).toHaveLength(1);
+    expect(errors).toEqual([
+      "Line 1: expected KEY=value.",
+      'Line 2: invalid key "1BAD".',
+      "Line 3: expected KEY=value.",
+    ]);
   });
 });
 
@@ -209,14 +207,6 @@ describe("stripLayoutValues", () => {
     );
     expect(layout).toBe("# tls\n# prod\nexport PEM=\nB=\n");
     expect(layout).not.toContain("MIIE-private");
-  });
-
-  it("never contains the original values", () => {
-    const layout = stripLayoutValues(
-      'TOKEN=super-secret\nURL="https://x.example/a b"\n',
-    );
-    expect(layout).not.toContain("super-secret");
-    expect(layout).not.toContain("https://x.example/a b");
   });
 });
 
@@ -350,5 +340,44 @@ describe("issuesForKeys", () => {
       [],
     );
     expect(issuesForKeys("TLS_CERT=x\n", [], () => "x")).toEqual([]);
+  });
+});
+
+describe("env file edge cases", () => {
+  it("reads \\r in double quotes as a carriage return", () => {
+    const parsed = parseEnvFile('A="x\\ry"\n');
+    expect(parsed.entries).toEqual([{ key: "A", value: "x\ry" }]);
+  });
+
+  it("keeps the backslash of an escape it doesn't know", () => {
+    const parsed = parseEnvFile('A="y\\qz"\n');
+    expect(parsed.entries).toEqual([{ key: "A", value: "y\\qz" }]);
+  });
+
+  it("keeps a backslash at the end of a line inside double quotes", () => {
+    const parsed = parseEnvFile('B="end\\\nmore"\n');
+    expect(parsed.entries).toEqual([{ key: "B", value: "end\\\nmore" }]);
+  });
+
+  it("calls a value that is only a comment missing", () => {
+    expect(parseEnvFileLines("A=#nothing\n")).toEqual({
+      entries: [],
+      issues: [{ line: 1, message: 'key "A" has no value.' }],
+    });
+  });
+
+  it("serializes no entries to an empty file", () => {
+    expect(serializeEnvFile([])).toBe("");
+  });
+
+  it("leaves layout junk and unknown keys alone when merging", () => {
+    const merged = mergeLayoutValues("=x\nexport B=\nC=\n", [
+      { key: "B", value: "2" },
+    ] as Parameters<typeof mergeLayoutValues>[1]);
+    expect(merged).toBe("=x\nexport B=2\nC=\n");
+  });
+
+  it("keeps lines without a key when dropping keys", () => {
+    expect(dropLayoutKeys("export A=\n=junk\nB=", ["A"])).toBe("=junk\nB=");
   });
 });

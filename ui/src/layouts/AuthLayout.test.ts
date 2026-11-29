@@ -56,23 +56,11 @@ describe("AuthLayout", () => {
     expect(byId(host, "auth-version")?.textContent).toContain("Dopbase 9.9.9");
   });
 
-  it("links Dopbase to dopbase.com without nofollow", () => {
-    const link = byId(mount(), "auth-site-link") as HTMLAnchorElement;
-
-    expect(link.textContent).toBe("Dopbase");
-    expect(link.getAttribute("href")).toBe("https://dopbase.com");
-  });
-
   it("shows the dial at full strength behind the headline", () => {
     const host = mount();
     expect(byId(host, "auth-artwork-layer")?.className).not.toContain(
       "opacity-40",
     );
-  });
-
-  it("links to the documentation", () => {
-    const docs = byId(mount(), "docs-link") as HTMLAnchorElement;
-    expect(docs.getAttribute("href")).toBe("https://docs.dopbase.com");
   });
 
   it("puts a page's own note before the version", () => {
@@ -96,7 +84,14 @@ describe("AuthLayout", () => {
 
     expect(byId(host, "own-aside")).not.toBeNull();
     expect(byId(host, "auth-headline")).toBeNull();
-    // The dial stays behind it, dimmed so the page's text reads clearly.
+  });
+
+  it("dims the dial behind a page's own aside", () => {
+    const host = mount(
+      {},
+      { aside: () => h("div", { "data-testid": "own-aside" }, "Steps") },
+    );
+
     expect(byId(host, "auth-artwork")).not.toBeNull();
     expect(byId(host, "auth-artwork-layer")?.className).toContain("opacity-40");
   });

@@ -47,8 +47,10 @@ describe("routesFor", () => {
       can: () => true,
       has: () => false,
     };
-    expect(names(visitor)).not.toContain("sso");
-    expect(names(visitor)).not.toContain("groups");
+    const pages = names(visitor);
+    expect(pages).not.toContain("sso");
+    expect(pages).not.toContain("groups");
+    expect(pages).toContain("users");
   });
 
   it("never loads sign-in, setup or the fallback pages for an account", () => {
@@ -74,8 +76,11 @@ describe("loadPages", () => {
     expect(second).toHaveBeenCalledTimes(1);
   });
 
-  it("skips a page that is already loaded", () => {
-    expect(() => loadPages([record({ render: () => null })])).not.toThrow();
+  it("skips a page that is already loaded and goes on to the next", () => {
+    const lazy = vi.fn(() => Promise.resolve({}));
+    loadPages([record({ render: () => null }), record(lazy)]);
+
+    expect(lazy).toHaveBeenCalledTimes(1);
   });
 
   it("shrugs off a download that fails", async () => {
@@ -163,17 +168,24 @@ describe("installPrefetch", () => {
     expect(loaders.login).not.toHaveBeenCalled();
   });
 
-  it("loads a visitor's pages, then the account's after sign-in", async () => {
+  it("loads only the sign-in page for a visitor", async () => {
     const router = makeRouter();
     await router.push("/");
     await vi.advanceTimersByTimeAsync(50);
+
     expect(loaders.login).toHaveBeenCalledTimes(1);
     expect(loaders.projects).not.toHaveBeenCalled();
+  });
+
+  it("loads the account's pages once a visitor signs in", async () => {
+    const router = makeRouter();
+    await router.push("/");
+    await vi.advanceTimersByTimeAsync(50);
 
     signInAs(["users.view"]);
     await router.push("/projects");
     await vi.advanceTimersByTimeAsync(50);
-    expect(loaders.users).toHaveBeenCalled();
+    expect(loaders.users).toHaveBeenCalledTimes(1);
   });
 
   it("loads again when another account signs in on the tab", async () => {

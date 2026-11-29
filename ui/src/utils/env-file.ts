@@ -92,7 +92,7 @@ function unescape(ch: string): string {
  * the text as it is. Double quotes read escapes one character at a time, so
  * `\\n` is a backslash and an `n`, never a line break.
  */
-function readQuotedLine(
+export function readQuotedLine(
   text: string,
   quote: string,
 ): { value: string; end: number } {

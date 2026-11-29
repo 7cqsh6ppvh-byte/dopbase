@@ -109,6 +109,9 @@ const {
             {{ parseErrors.join(" ") }}
           </DbAlert>
         </DbExpand>
+        <DbExpand gap="1rem">
+          <DbAlert v-if="actionError">{{ actionError }}</DbAlert>
+        </DbExpand>
 
         <div class="flex items-center justify-end gap-2">
           <DbButton variant="ghost" :disabled="working" @click="cancel">

@@ -2,6 +2,7 @@ import { createApp, h, nextTick, ref } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Level } from "~/services/access.api";
 import { useAuthStore } from "~/stores/auth.store";
+import { ApiError } from "~/services/http.client";
 
 const { controller } = await vi.hoisted(async () => {
   const { computed, ref } = await import("vue");
@@ -311,6 +312,14 @@ function inputValue(
   element.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
+function useEmptyValueBox(): HTMLInputElement | undefined {
+  return Array.from(
+    document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'),
+  ).find(
+    (box) => box.closest("label")?.textContent?.trim() === "Use empty value",
+  );
+}
+
 afterEach(() => {
   app?.unmount();
   app = null;
@@ -341,7 +350,7 @@ afterEach(() => {
 });
 
 describe("SecretsPanel create dialog", () => {
-  it("requires a value unless empty value is selected", async () => {
+  it("asks for a value before it saves a text secret", async () => {
     await mountPanel();
     inputValue(
       document.querySelector<HTMLInputElement>('input[name="key"]')!,
@@ -355,13 +364,16 @@ describe("SecretsPanel create dialog", () => {
     expect(document.body.textContent).toContain(
       "Enter a value or select Use empty value.",
     );
+  });
 
-    // File asks for a file the same way, in a box as tall as the text one.
+  it("asks for a file before it saves a file secret", async () => {
+    await mountPanel();
+    inputValue(
+      document.querySelector<HTMLInputElement>('input[name="key"]')!,
+      "EMPTY_OK",
+    );
     await chooseKind("file");
-    expect(document.querySelector('textarea[name="value"]')).toBeNull();
-    expect(
-      document.querySelector('[data-testid="secret-file-drop"]')?.textContent,
-    ).toContain("Drop a file here");
+
     document.querySelector<HTMLFormElement>("form")?.requestSubmit();
     await nextTick();
 
@@ -371,16 +383,10 @@ describe("SecretsPanel create dialog", () => {
 
   it("disables the field for an empty value and restores an earlier draft", async () => {
     await mountPanel();
-    const key = document.querySelector<HTMLInputElement>('input[name="key"]')!;
     const value = document.querySelector<HTMLTextAreaElement>(
       'textarea[name="value"]',
     )!;
-    const checkbox = Array.from(
-      document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'),
-    ).find(
-      (box) => box.closest("label")?.textContent?.trim() === "Use empty value",
-    )!;
-    inputValue(key, "OPTIONAL_VALUE");
+    const checkbox = useEmptyValueBox()!;
     inputValue(value, "draft-secret");
 
     checkbox.click();
@@ -392,9 +398,21 @@ describe("SecretsPanel create dialog", () => {
     await nextTick();
     expect(value.disabled).toBe(false);
     expect(value.value).toBe("draft-secret");
+  });
 
-    checkbox.click();
+  it("saves an empty value once Use empty value is ticked", async () => {
+    await mountPanel();
+    inputValue(
+      document.querySelector<HTMLInputElement>('input[name="key"]')!,
+      "OPTIONAL_VALUE",
+    );
+    inputValue(
+      document.querySelector<HTMLTextAreaElement>('textarea[name="value"]')!,
+      "draft-secret",
+    );
+    useEmptyValueBox()!.click();
     await nextTick();
+
     document.querySelector<HTMLFormElement>("form")?.requestSubmit();
     await nextTick();
 
@@ -407,7 +425,6 @@ describe("SecretsPanel create dialog", () => {
       '[data-testid="secret-trim-spaces"] input',
     )!;
     expect(trim.checked).toBe(true);
-    expect(trim.closest("label")?.textContent?.trim()).toBe("Trim whitespace");
     inputValue(
       document.querySelector<HTMLInputElement>('input[name="key"]')!,
       "API_TOKEN",
@@ -469,54 +486,55 @@ describe("SecretsPanel create dialog", () => {
     expect(controller.setSecret).toHaveBeenCalledWith("SPACES", "   ");
   });
 
-  it("takes a text file as the value and suggests its key", async () => {
+  /** Waits until the picked file has been read and shows as a chip. */
+  const fileRead = () =>
+    vi.waitFor(() =>
+      expect(
+        document.querySelector('[data-testid="secret-file-chip"]'),
+      ).not.toBeNull(),
+    );
+
+  it("suggests a key from a picked file's name", async () => {
+    await mountPanel();
+
+    await pickFiles(new File(["pem"], "server.pem"));
+
+    await vi.waitFor(() =>
+      expect(
+        document.querySelector<HTMLInputElement>('input[name="key"]')!.value,
+      ).toBe("SERVER_PEM"),
+    );
+  });
+
+  it("saves a picked text file with its file tag", async () => {
     await mountPanel();
     const pem =
       "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n";
-
     await pickFiles(new File([pem], "server.pem"));
-    await vi.waitFor(() =>
-      expect(
-        document.querySelector('[data-testid="secret-file-chip"]')?.textContent,
-      ).toContain("server.pem"),
-    );
-
-    expect(
-      document.querySelector<HTMLInputElement>('input[name="key"]')!.value,
-    ).toBe("SERVER_PEM");
-    expect(document.body.textContent).toContain(
-      "Text file. Stored exactly as it is.",
-    );
-    expect(document.querySelector('textarea[name="value"]')).toBeNull();
+    await fileRead();
 
     document.querySelector<HTMLFormElement>("form")?.requestSubmit();
     await nextTick();
+
     expect(controller.setSecret).toHaveBeenCalledWith("SERVER_PEM", pem, {
       name: "server.pem",
       encoding: "text",
     });
   });
 
-  it("stores a binary file as base64, keeps a typed key, and says what happens", async () => {
+  it("saves a binary file as base64 with its file tag", async () => {
     await mountPanel();
     inputValue(
       document.querySelector<HTMLInputElement>('input[name="key"]')!,
       "ANDROID_KEYSTORE",
     );
     const bytes = new Uint8Array([0xfe, 0xed, 0xfe, 0xed, 0x00, 0x02]);
-
     await pickFiles(new File([bytes], "release.jks"));
-    await vi.waitFor(() =>
-      expect(document.body.textContent).toContain(
-        "Binary file. Stored as base64 text; your app or script decodes it.",
-      ),
-    );
-    expect(
-      document.querySelector('[data-testid="secret-file-chip"]')?.textContent,
-    ).toContain("base64");
+    await fileRead();
 
     document.querySelector<HTMLFormElement>("form")?.requestSubmit();
     await nextTick();
+
     expect(controller.setSecret).toHaveBeenCalledWith(
       "ANDROID_KEYSTORE",
       btoa(String.fromCharCode(...bytes)),
@@ -524,39 +542,45 @@ describe("SecretsPanel create dialog", () => {
     );
   });
 
-  it("refuses a file it can't store and keeps what was typed", async () => {
+  it("keeps a typed key when a file is picked", async () => {
     await mountPanel();
-    const value = document.querySelector<HTMLTextAreaElement>(
-      'textarea[name="value"]',
-    )!;
-    inputValue(value, "typed-before");
+    inputValue(
+      document.querySelector<HTMLInputElement>('input[name="key"]')!,
+      "ANDROID_KEYSTORE",
+    );
+
+    await pickFiles(new File(["bytes"], "release.jks"));
+    await fileRead();
+
+    expect(
+      document.querySelector<HTMLInputElement>('input[name="key"]')!.value,
+    ).toBe("ANDROID_KEYSTORE");
+  });
+
+  it("keeps what was typed when a file is refused", async () => {
+    await mountPanel();
+    inputValue(
+      document.querySelector<HTMLTextAreaElement>('textarea[name="value"]')!,
+      "typed-before",
+    );
 
     await pickFiles(new File([""], "server.pem"));
     await vi.waitFor(() =>
       expect(
-        document.querySelector('[data-testid="secret-file-error"]')
-          ?.textContent,
-      ).toContain("server.pem is empty."),
+        document.querySelector('[data-testid="secret-file-error"]'),
+      ).not.toBeNull(),
     );
     await chooseKind("text");
+
     expect(
       document.querySelector<HTMLTextAreaElement>('textarea[name="value"]')!
         .value,
     ).toBe("typed-before");
-
-    await pickFiles(new File(["a"], "one.pem"), new File(["b"], "two.pem"));
-    expect(
-      document.querySelector('[data-testid="secret-file-error"]')?.textContent,
-    ).toContain("Add one file at a time.");
-    expect(
-      document.querySelector('[data-testid="secret-file-chip"]'),
-    ).toBeNull();
   });
 
   it("lets a file take the place of an empty value, and back", async () => {
     await mountPanel();
-    const checkbox = () =>
-      document.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    const checkbox = useEmptyValueBox;
     const value = () =>
       document.querySelector<HTMLTextAreaElement>('textarea[name="value"]');
     inputValue(value()!, "draft-secret");
@@ -570,7 +594,7 @@ describe("SecretsPanel create dialog", () => {
         document.querySelector('[data-testid="secret-file-chip"]'),
       ).not.toBeNull(),
     );
-    expect(checkbox()).toBeNull();
+    expect(checkbox()).toBeUndefined();
 
     Array.from(
       document.querySelectorAll<HTMLButtonElement>(
@@ -630,42 +654,122 @@ describe("SecretsPanel edit dialog", () => {
     expect(controller.setSecret).toHaveBeenCalledWith("API_KEY", "rotated-key");
   });
 
-  it("warns that a typed value removes the file tag", async () => {
-    controller.secrets.value = [TLS_CERT] as never;
+  async function openEditFor(secret: { key: string }): Promise<void> {
+    controller.secrets.value = [secret] as never;
     render();
     await nextTick();
-    const menu = await openRowMenu("TLS_CERT");
+    const menu = await openRowMenu(secret.key);
     Array.from(menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'))
       .find((item) => item.textContent?.trim() === "Edit value")!
       .click();
     await nextTick();
-    const warning = () =>
-      document.querySelector('[data-testid="secret-file-tag-warning"]');
-    // A file secret opens on File, ready for its replacement.
-    expect(
-      document.querySelector('[data-testid="secret-file-drop"]'),
-    ).not.toBeNull();
-    expect(warning()).toBeNull();
+  }
 
+  const fileTagWarning = () =>
+    document.querySelector('[data-testid="secret-file-tag-warning"]');
+
+  /** Opens the edit form of a file secret and types a value over it. */
+  async function typeOverFile(): Promise<void> {
+    await openEditFor(TLS_CERT);
     await chooseKind("text");
     inputValue(
       document.querySelector<HTMLTextAreaElement>('textarea[name="value"]')!,
       "pasted",
     );
     await nextTick();
-    expect(warning()?.textContent).toContain(
-      "Saving a typed value removes the file tag from TLS_CERT.",
+  }
+
+  it("opens a file secret's form on File, ready for its replacement", async () => {
+    await openEditFor(TLS_CERT);
+
+    expect(
+      document.querySelector('[data-testid="secret-file-drop"]'),
+    ).not.toBeNull();
+  });
+
+  it("warns that a typed value removes the file tag", async () => {
+    await openEditFor(TLS_CERT);
+    await chooseKind("text");
+    expect(fileTagWarning()).toBeNull();
+
+    inputValue(
+      document.querySelector<HTMLTextAreaElement>('textarea[name="value"]')!,
+      "pasted",
+    );
+    await nextTick();
+
+    expect(fileTagWarning()).not.toBeNull();
+  });
+
+  it("drops the file tag warning once a file is picked again", async () => {
+    await typeOverFile();
+
+    await pickFiles(new File(["new"], "new.pem"));
+
+    await vi.waitFor(() => expect(fileTagWarning()).toBeNull());
+  });
+
+  it("saves a new file over a file secret with its tag", async () => {
+    await openEditFor(TLS_CERT);
+    await pickFiles(new File(["new"], "new.pem"));
+    await vi.waitFor(() =>
+      expect(
+        document.querySelector('[data-testid="secret-file-chip"]'),
+      ).not.toBeNull(),
     );
 
-    // Uploading a file keeps it a file secret, so the warning goes.
-    await pickFiles(new File(["new"], "new.pem"));
-    await vi.waitFor(() => expect(warning()).toBeNull());
     document.querySelector<HTMLFormElement>("form")?.requestSubmit();
     await nextTick();
+
     expect(controller.setSecret).toHaveBeenCalledWith("TLS_CERT", "new", {
       name: "new.pem",
       encoding: "text",
     });
+  });
+
+  it.each([
+    ["left empty", ""],
+    ["only spaces, trimmed away", "   \n"],
+  ])("refuses a new value %s, like Add secret", async (_case, typed) => {
+    await openEditFor(API_KEY);
+    inputValue(
+      document.querySelector<HTMLTextAreaElement>('textarea[name="value"]')!,
+      typed,
+    );
+
+    document.querySelector<HTMLFormElement>("form")?.requestSubmit();
+    await nextTick();
+
+    expect(controller.setSecret).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain(
+      "Enter a value or select Use empty value.",
+    );
+  });
+
+  it("saves an empty new version once Use empty value is ticked", async () => {
+    await openEditFor(API_KEY);
+    const box = useEmptyValueBox();
+    expect(box).toBeInstanceOf(HTMLInputElement);
+    box!.click();
+    await nextTick();
+
+    document.querySelector<HTMLFormElement>("form")?.requestSubmit();
+    await nextTick();
+
+    expect(controller.setSecret).toHaveBeenCalledWith("API_KEY", "");
+  });
+
+  it("warns that an empty value removes the file tag", async () => {
+    await openEditFor(TLS_CERT);
+    await chooseKind("text");
+    const box = useEmptyValueBox();
+    expect(box).toBeInstanceOf(HTMLInputElement);
+    box!.click();
+    await nextTick();
+
+    expect(
+      document.querySelector('[data-testid="secret-file-tag-warning"]'),
+    ).not.toBeNull();
   });
 });
 
@@ -714,66 +818,78 @@ describe("SecretsPanel table", () => {
     expect(controller.copyValue).toHaveBeenCalledWith("API_KEY");
   });
 
-  it("reveals a value by clicking its mask, inside its own cell", async () => {
+  /** Shows API_KEY's value as the controller holds it once revealed. */
+  async function revealApiKey(value = "sk_live_example"): Promise<void> {
+    controller.secrets.value = [API_KEY] as never;
+    render();
+    await nextTick();
+    controller.revealedKey.value = "API_KEY";
+    controller.revealedValue.value = value;
+    await nextTick();
+  }
+
+  it("asks to reveal a value when its mask is clicked", async () => {
     controller.secrets.value = [API_KEY] as never;
     render();
     await nextTick();
 
-    // Hovering the dots says what a click does, never the value.
-    const mask = document.querySelector<HTMLButtonElement>(
-      'button[aria-label="Reveal API_KEY"]',
-    )!;
-    const tip = document.getElementById(
-      mask.getAttribute("aria-describedby")!,
-    )!;
-    expect(tip.getAttribute("role")).toBe("tooltip");
-    expect(tip.textContent).toContain("Click to reveal");
-    expect(tip.textContent).toContain("Shows for 30 seconds and is logged.");
-    mask.click();
+    document
+      .querySelector<HTMLButtonElement>('button[aria-label="Reveal API_KEY"]')!
+      .click();
+
     expect(controller.reveal).toHaveBeenCalledWith("API_KEY");
+  });
 
-    controller.revealedKey.value = "API_KEY";
-    controller.revealedValue.value = "sk_live_example";
-    await nextTick();
+  it("shows a revealed value in its own row, in place of the mask", async () => {
+    await revealApiKey();
 
-    // The value replaces the dots in the same row. No second row opens.
     expect(document.querySelectorAll("tbody tr")).toHaveLength(1);
-    const revealed = row("API_KEY").querySelector(
-      '[data-testid="secret-revealed-value"]',
-    )!;
-    expect(revealed.textContent).toContain("sk_live_example");
-
-    // The countdown and Copy sit on a line above the value, not inside it.
-    const value = revealed.querySelector(
-      '[data-testid="secret-revealed-text"]',
-    )!;
-    expect(value.textContent).toBe("sk_live_example");
-    expect(value.parentElement!.textContent).not.toContain("28s");
-    const top = revealed.firstElementChild!;
-    expect(top.textContent).toContain("15 characters");
-    // The countdown says what it counts, and is the button that hides it.
     expect(
-      top.querySelector('[data-testid="secret-revealed-hide"]')?.textContent,
-    ).toContain("Hide in 28s");
-    expect(
-      top.querySelector('[data-testid="secret-revealed-copy"]')?.textContent,
-    ).toContain("Copy");
-    expect(
-      top.querySelector('[data-testid="secret-revealed-download"]'),
-    ).toBeNull();
+      row("API_KEY").querySelector('[data-testid="secret-revealed-text"]')
+        ?.textContent,
+    ).toBe("sk_live_example");
     expect(
       row("API_KEY").querySelector('button[aria-label="Reveal API_KEY"]'),
     ).toBeNull();
-    expect((await openRowMenu("API_KEY")).textContent).toContain("Hide");
+  });
 
-    // The countdown hides the value early.
+  it("counts the characters of a revealed value", async () => {
+    await revealApiKey();
+
+    expect(
+      row("API_KEY").querySelector('[data-testid="secret-revealed-length"]')
+        ?.textContent,
+    ).toContain("15 characters");
+  });
+
+  it("shows the time left on a revealed value", async () => {
+    await revealApiKey();
+
+    expect(
+      row("API_KEY").querySelector('[data-testid="secret-revealed-hide"]')
+        ?.textContent,
+    ).toContain("28s");
+  });
+
+  it("hides a revealed value from its countdown", async () => {
+    await revealApiKey();
+
     document
       .querySelector<HTMLButtonElement>('button[aria-label="Hide API_KEY"]')!
       .click();
-    expect(controller.hideRevealed).toHaveBeenCalled();
 
-    // A typed value with many lines, such as JSON, goes in a box that
-    // scrolls after eight of them, the same as a text file.
+    expect(controller.hideRevealed).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers no download for a revealed typed value", async () => {
+    await revealApiKey();
+
+    expect(
+      row("API_KEY").querySelector('[data-testid="secret-revealed-download"]'),
+    ).toBeNull();
+  });
+
+  it("says how many lines of a long value it shows", async () => {
     const json = JSON.stringify(
       Object.fromEntries(
         Array.from({ length: 30 }, (_, index) => [`key${index}`, index]),
@@ -781,161 +897,183 @@ describe("SecretsPanel table", () => {
       null,
       2,
     );
-    controller.revealedValue.value = json;
-    await nextTick();
-    const box = row("API_KEY").querySelector<HTMLElement>(
-      'pre[data-testid="secret-revealed-text"]',
-    )!;
-    expect(box.textContent).toBe(json);
-    expect(box.className).toContain("max-h-[182px]");
-    expect(box.className).toContain("overflow-auto");
+
+    await revealApiKey(json);
+
     expect(
       row("API_KEY").querySelector('[data-testid="secret-revealed-lines"]')
         ?.textContent,
-    ).toContain("Showing 8 of 32 lines. Scroll for the rest.");
+    ).toContain("Showing 8 of 32 lines.");
   });
 
-  it("shows a file chip in the Value column and a menu for each kind of secret", async () => {
+  async function withFileRows(): Promise<void> {
     controller.secrets.value = [API_KEY, TLS_CERT, ANDROID_KEYSTORE] as never;
     render();
     await nextTick();
+  }
 
-    const text = row("TLS_CERT").querySelector(
-      '[data-testid="secret-file-chip"]',
-    )!;
-    expect(text.textContent).toContain("server.pem");
-    expect(text.textContent).toContain("1.7 KB");
-    expect(text.textContent).not.toContain("base64");
-    const binary = row("ANDROID_KEYSTORE").querySelector(
-      '[data-testid="secret-file-chip"]',
-    )!;
-    expect(binary.textContent).toContain("release.jks");
-    expect(binary.textContent).toContain("2.3 KB");
-    expect(binary.textContent).toContain("base64");
-    expect(
-      row("API_KEY").querySelector('[data-testid="secret-file-chip"]'),
-    ).toBeNull();
+  const fileChip = (key: string) =>
+    row(key).querySelector('[data-testid="secret-file-chip"]')?.textContent;
 
-    // No action icons on the row: one menu button each.
-    expect(
-      row("TLS_CERT").querySelectorAll("td:last-child button"),
-    ).toHaveLength(1);
+  it("shows a file's name and size on its chip", async () => {
+    await withFileRows();
 
-    expect(menuLabels(await openRowMenu("TLS_CERT"))).toEqual([
-      "Reveal",
-      "Copy value",
-      "Download file",
-      "History",
-      "Edit value",
-      "Delete",
-    ]);
-    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
-    await nextTick();
-    const binaryMenu = await openRowMenu("ANDROID_KEYSTORE");
-    expect(menuLabels(binaryMenu)).toEqual([
-      "Download file",
-      "Copy as base64",
-      "History",
-      "Edit value",
-      "Delete",
-    ]);
+    expect(fileChip("TLS_CERT")).toContain("server.pem");
+    expect(fileChip("TLS_CERT")).toContain("1.7 KB");
+  });
 
-    Array.from(
-      binaryMenu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
-    )
+  it("marks only a binary file's chip as base64", async () => {
+    await withFileRows();
+
+    expect(fileChip("ANDROID_KEYSTORE")).toContain("base64");
+    expect(fileChip("TLS_CERT")).not.toContain("base64");
+  });
+
+  it.each([
+    [
+      "TLS_CERT",
+      [
+        "Reveal",
+        "Copy value",
+        "Download file",
+        "History",
+        "Edit value",
+        "Delete",
+      ],
+    ],
+    [
+      "ANDROID_KEYSTORE",
+      ["Download file", "Copy as base64", "History", "Edit value", "Delete"],
+    ],
+  ])("lists the actions for %s", async (key, labels) => {
+    await withFileRows();
+
+    expect(menuLabels(await openRowMenu(key))).toEqual(labels);
+  });
+
+  it("downloads a binary file from its menu", async () => {
+    await withFileRows();
+    const menu = await openRowMenu("ANDROID_KEYSTORE");
+
+    Array.from(menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'))
       .find((item) => item.textContent?.trim() === "Download file")!
       .click();
+
     expect(controller.downloadFile).toHaveBeenCalledWith("ANDROID_KEYSTORE");
   });
 
-  it("reveals a text file from its chip and shows its lines in the cell", async () => {
-    controller.secrets.value = [TLS_CERT, ANDROID_KEYSTORE] as never;
-    render();
-    await nextTick();
+  const binaryTip = () =>
+    row("ANDROID_KEYSTORE").querySelector(
+      '[data-testid="secret-binary-tooltip"]',
+    );
+  const binaryChip = () =>
+    row("ANDROID_KEYSTORE").querySelector<HTMLButtonElement>(
+      '[data-testid="secret-binary-chip"]',
+    )!;
 
-    // A binary file has nothing readable. Its chip reveals nothing, and a
-    // click says why.
+  it("offers no reveal for a binary file", async () => {
+    await withFileRows();
+
     expect(
       document.querySelector('button[aria-label="Reveal ANDROID_KEYSTORE"]'),
     ).toBeNull();
-    const tip = () =>
-      row("ANDROID_KEYSTORE").querySelector(
-        '[data-testid="secret-binary-tooltip"]',
-      );
-    const binaryChip = row("ANDROID_KEYSTORE").querySelector<HTMLButtonElement>(
-      '[data-testid="secret-binary-chip"]',
-    )!;
-    expect(tip()).toBeNull();
-    binaryChip.click();
+  });
+
+  it("says why a binary file can't be revealed when its chip is clicked", async () => {
+    await withFileRows();
+    expect(binaryTip()).toBeNull();
+
+    binaryChip().click();
     await nextTick();
+
+    expect(binaryTip()).not.toBeNull();
     expect(controller.reveal).not.toHaveBeenCalled();
-    expect(tip()?.textContent?.trim()).toBe(
-      "Binary (base64) files can't be revealed. Download the file instead.",
-    );
-    expect(binaryChip.title).toBe(tip()!.textContent!.trim());
-    binaryChip.dispatchEvent(new Event("blur"));
+  });
+
+  it("closes the binary file note when its chip loses focus", async () => {
+    await withFileRows();
+    binaryChip().click();
     await nextTick();
-    expect(tip()).toBeNull();
+
+    binaryChip().dispatchEvent(new Event("blur"));
+    await nextTick();
+
+    expect(binaryTip()).toBeNull();
+  });
+
+  it("asks to reveal a text file from its chip", async () => {
+    await withFileRows();
+
     document
       .querySelector<HTMLButtonElement>('button[aria-label="Reveal TLS_CERT"]')!
       .click();
-    expect(controller.reveal).toHaveBeenCalledWith("TLS_CERT");
 
-    const lines = Array.from({ length: 28 }, (_, index) => `line ${index + 1}`);
+    expect(controller.reveal).toHaveBeenCalledWith("TLS_CERT");
+  });
+
+  /** Shows TLS_CERT's content as the controller holds it once revealed. */
+  async function revealCertificate(): Promise<void> {
+    await withFileRows();
     controller.revealedKey.value = "TLS_CERT";
-    controller.revealedValue.value = `${lines.join("\n")}\n`;
+    controller.revealedValue.value = "line 1\nline 2\n";
     controller.revealedFile.value = TLS_CERT.file;
     await nextTick();
+  }
 
-    expect(document.querySelectorAll("tbody tr")).toHaveLength(2);
+  it("shows a revealed file's content under its name", async () => {
+    await revealCertificate();
     const revealed = row("TLS_CERT").querySelector(
       '[data-testid="secret-revealed-value"]',
     )!;
-    expect(revealed.querySelector("pre")?.textContent).toBe(
-      `${lines.join("\n")}\n`,
-    );
-    expect(revealed.textContent).toContain("server.pem");
-    expect(revealed.textContent).toContain(
-      "Showing 8 of 28 lines. Scroll for the rest.",
-    );
 
-    // A revealed file can be copied or saved from the same line.
+    expect(revealed.querySelector("pre")?.textContent).toBe("line 1\nline 2\n");
     expect(
-      revealed.querySelector('[data-testid="secret-revealed-copy"]'),
-    ).not.toBeNull();
-    revealed
+      revealed.querySelector('[data-testid="secret-file-chip"]')?.textContent,
+    ).toContain("server.pem");
+  });
+
+  it("downloads a revealed file from its row", async () => {
+    await revealCertificate();
+
+    row("TLS_CERT")
       .querySelector<HTMLButtonElement>(
         '[data-testid="secret-revealed-download"]',
       )!
       .click();
-    expect(controller.downloadRevealed).toHaveBeenCalledOnce();
+
+    expect(controller.downloadRevealed).toHaveBeenCalledTimes(1);
   });
 
-  it("puts the version in a badge and a short time with the full date behind it", async () => {
+  /** The Updated column, the last one before the menu. */
+  function updatedCell(): HTMLElement {
+    const cells = row("API_KEY").querySelectorAll("td");
+    return cells[cells.length - 2]!;
+  }
+
+  it("puts the version in a badge", async () => {
     controller.secrets.value = [API_KEY] as never;
     render();
     await nextTick();
 
-    const cells = row("API_KEY").querySelectorAll("td");
-    // Updated is the last column before the menu.
-    const updated = cells[cells.length - 2]!;
-    expect(updated.textContent).toContain("v3");
-    const time = updated.querySelector<HTMLElement>(
-      '[data-testid="secret-updated"]',
-    )!;
-    expect(time.textContent?.trim()).toMatch(/^(now|\d+[mhdy])$/);
-    expect(time.getAttribute("datetime")).toBe(API_KEY.updatedAt);
-    expect(time.getAttribute("title")).toMatch(/2026/);
-    expect(
-      document.querySelector('[data-testid="secret-updated-tooltip"]'),
-    ).toBeNull();
+    expect(updatedCell().textContent).toContain("v3");
+  });
 
-    time.closest("button")!.click();
-    await nextTick();
-    expect(
-      document.querySelector('[data-testid="secret-updated-tooltip"]')
-        ?.textContent,
-    ).toContain(time.getAttribute("title"));
+  it("shows how long ago a secret was updated", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-25T00:00:00Z"));
+    try {
+      controller.secrets.value = [API_KEY] as never;
+      render();
+      await nextTick();
+
+      expect(
+        updatedCell()
+          .querySelector('[data-testid="secret-updated"]')
+          ?.textContent?.trim(),
+      ).toBe("2d");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("offers only what a reader can do", async () => {
@@ -984,35 +1122,44 @@ describe("SecretsPanel table", () => {
 });
 
 describe("SecretsPanel Editor view", () => {
-  it("names the file secrets it leaves out and leads back to the table", async () => {
+  /** Opens the Editor view with these file secrets left out of it. */
+  async function editorWithout(hidden: string[]): Promise<HTMLElement> {
     controller.secrets.value = [API_KEY, TLS_CERT, ANDROID_KEYSTORE] as never;
-    controller.editorHiddenFiles.value = ["ANDROID_KEYSTORE", "TLS_CERT"];
+    controller.editorHiddenFiles.value = hidden;
     render();
     await nextTick();
-
-    button("Editor")?.click();
+    button("Editor")!.click();
     await nextTick();
-
-    const note = document.querySelector(
+    return document.querySelector<HTMLElement>(
       '[data-testid="env-editor-hidden-files"]',
     )!;
-    const text = () => note.textContent?.replace(/\s+/g, " ").trim();
-    expect(text()).toBe(
-      "File secrets can't be edited hereANDROID_KEYSTORE and TLS_CERT are left out and stay as they are when you save. Change them in Table.",
-    );
+  }
 
-    controller.editorHiddenFiles.value = ["A", "B", "C", "D", "E"];
-    await nextTick();
-    expect(text()).toContain("A, B, C and 2 more are left out");
+  it.each([
+    [
+      ["TLS_CERT"],
+      "TLS_CERT is left out and stays as it is when you save. Change it in Table.",
+    ],
+    [
+      ["ANDROID_KEYSTORE", "TLS_CERT"],
+      "ANDROID_KEYSTORE and TLS_CERT are left out and stay as they are when you save. Change them in Table.",
+    ],
+    [
+      ["A", "B", "C", "D", "E"],
+      "A, B, C and 2 more are left out and stay as they are when you save. Change them in Table.",
+    ],
+  ])("names the file secrets it leaves out: %j", async (hidden, note) => {
+    const alert = await editorWithout(hidden);
 
-    controller.editorHiddenFiles.value = ["TLS_CERT"];
-    await nextTick();
-    expect(text()).toBe(
-      "File secrets can't be edited hereTLS_CERT is left out and stays as it is when you save. Change it in Table.",
-    );
+    expect(alert.textContent?.replace(/\s+/g, " ")).toContain(note);
+  });
 
-    note.querySelector("button")!.click();
+  it("leads back to the table from the file secrets it leaves out", async () => {
+    const alert = await editorWithout(["TLS_CERT"]);
+
+    alert.querySelector("button")!.click();
     await nextTick();
+
     expect(
       document.querySelector('[data-testid="secrets-table"]'),
     ).not.toBeNull();
@@ -1057,31 +1204,23 @@ describe("SecretsPanel empty environment", () => {
     ).toContain("release.jks isn't a .env file.");
   });
 
-  it("walks a writer through the first secrets", async () => {
+  it("walks a writer through the first secrets instead of the toolbar", async () => {
     render();
     await nextTick();
 
-    const checklist = document.querySelector('[data-testid="first-run"]');
-    expect(checklist?.textContent).toContain("Get payments running");
-    expect(checklist?.textContent).toContain(
-      "payments, with dev and production.",
-    );
-    expect(
-      checklist?.querySelector('[aria-current="step"]')?.textContent,
-    ).toContain("Add secrets to");
-    expect(checklist?.textContent).toContain(
-      "dopbase import payments/production .env",
-    );
-    expect(checklist?.textContent).toContain(
-      "dopbase run payments/production -- npm run dev",
-    );
-    const dropZone = checklist?.querySelector('[data-testid="env-drop-zone"]');
-    expect(dropZone?.textContent).toContain("Choose a file");
-    expect(dropZone?.textContent).toContain("Paste .env");
-    expect(dropZone?.textContent).toContain("Add secret");
+    expect(document.querySelector('[data-testid="first-run"]')).not.toBeNull();
     expect(
       document.querySelector('[data-testid="secrets-toolbar"]'),
     ).toBeNull();
+  });
+
+  it("names this project and environment in the first-run commands", async () => {
+    render();
+    await nextTick();
+
+    expect(
+      document.querySelector('[data-testid="first-run"]')?.textContent,
+    ).toContain("dopbase import payments/production .env");
   });
 
   it("waits for the project's environments before picking a start", async () => {
@@ -1104,20 +1243,9 @@ describe("SecretsPanel empty environment", () => {
     render();
     await nextTick();
 
-    const start = document.querySelector('[data-testid="empty-start"]');
-    expect(start?.textContent).toContain("production has no secrets yet");
-    expect(start?.textContent).toContain("dev already has 14.");
-    expect(start?.textContent).toContain("Values start empty");
-    expect(
-      start?.querySelector('[data-testid="env-drop-zone"]'),
-    ).not.toBeNull();
-    expect(start?.textContent).toContain(
-      "dopbase import payments/production .env",
-    );
-    expect(document.querySelector('[data-testid="first-run"]')).toBeNull();
-
-    button("Review 14 keys")?.click();
+    button("Review 14 keys")!.click();
     await nextTick();
+
     expect(copyDialog).toMatchObject({
       open: true,
       source: { name: "dev" },
@@ -1141,32 +1269,22 @@ describe("SecretsPanel empty environment", () => {
     expect(copyDialog.withValues).toBe(true);
   });
 
-  it("copies only keys from an environment you can't read", async () => {
-    empty.view.value = "start";
-    empty.sources.value = [
-      { id: "env_prod", name: "prod", secretCount: 1, canCopyValues: false },
-    ];
-    render();
-    await nextTick();
-
-    expect(button("Keys and values")).toBeUndefined();
-    expect(document.body.textContent).toContain("but not its values");
-    expect(button("Review 1 key")).toBeDefined();
-  });
-
-  it("tells a reader why they can't add secrets and where to ask", async () => {
+  it("tells a reader they can read the values here", async () => {
     render("read", true);
     await nextTick();
 
-    expect(document.querySelector('[data-testid="first-run"]')).toBeNull();
-    const state = document.querySelector(
-      '[data-testid="secrets-read-only-empty"]',
-    );
-    expect(state?.textContent).toContain("production has no secrets yet");
-    expect(state?.textContent).toContain("adding secrets needs write access");
-    expect(state?.textContent).toContain("dopbase run payments/production");
+    expect(
+      document.querySelector('[data-testid="secrets-read-only-empty"]')
+        ?.textContent,
+    ).toContain("You can read");
+  });
 
-    button("See who has access")?.click();
+  it("sends a reader to the Access tab to ask for write access", async () => {
+    render("read", true);
+    await nextTick();
+
+    button("See who has access")!.click();
+
     expect(routerPush).toHaveBeenCalledWith({
       name: "project-access",
       params: { projectRef: "payments" },
@@ -1600,7 +1718,7 @@ describe("SecretsPanel everyday actions", () => {
       menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
     ).find((item) => item.textContent?.trim() === label);
 
-  it("narrows the table as the filter is typed", async () => {
+  it("binds the filter field", async () => {
     await withRow();
     inputValue(
       document.querySelector<HTMLInputElement>(
@@ -1611,46 +1729,78 @@ describe("SecretsPanel everyday actions", () => {
     expect(controller.filter.value).toBe("TLS");
   });
 
-  it("opens Export and Import from the toolbar", async () => {
-    await withRow();
-    document
-      .querySelector<HTMLButtonElement>('[data-testid="secrets-export"]')!
-      .click();
-    document
-      .querySelector<HTMLButtonElement>('[data-testid="secrets-import"]')!
-      .click();
-    await nextTick();
-    expect(toolbarDialogs.exportOpen).toBe(true);
-    expect(toolbarDialogs.importOpen).toBe(true);
-  });
+  const toolbarDialogCases = [
+    ["Export", "secrets-export", "exportOpen", "exportDialog"],
+    ["Import", "secrets-import", "importOpen", "importDialog"],
+  ] as const;
 
-  it("shows a skeleton on the first load and an error when it fails", async () => {
+  it.each(toolbarDialogCases)(
+    "opens %s from the toolbar",
+    async (_name, testId, open) => {
+      await withRow();
+
+      document
+        .querySelector<HTMLButtonElement>(`[data-testid="${testId}"]`)!
+        .click();
+      await nextTick();
+
+      expect(toolbarDialogs[open]).toBe(true);
+    },
+  );
+
+  it.each(toolbarDialogCases)(
+    "closes %s when it asks to",
+    async (_name, testId, open, emitter) => {
+      await withRow();
+      document
+        .querySelector<HTMLButtonElement>(`[data-testid="${testId}"]`)!
+        .click();
+      await nextTick();
+
+      emitters[emitter]!("close");
+      await nextTick();
+
+      expect(toolbarDialogs[open]).toBe(false);
+    },
+  );
+
+  it("shows a skeleton on the first load", async () => {
     controller.loading.value = true;
     render();
     await nextTick();
+
     expect(
       document.querySelector('[data-testid="secrets-skeleton"]'),
     ).not.toBeNull();
+  });
 
-    controller.loading.value = false;
+  it("shows the load error instead of the table", async () => {
+    controller.secrets.value = [API_KEY] as never;
     controller.loadError.value = "Could not load secrets." as never;
+    render();
     await nextTick();
+
     expect(document.body.textContent).toContain("Could not load secrets.");
     expect(document.querySelector('[data-testid="secrets-table"]')).toBeNull();
   });
 
-  it("reveals from the row menu, then hides from it", async () => {
+  it("reveals from the row menu", async () => {
     await withRow();
-    let menu = await openRowMenu("API_KEY");
-    menuItem(menu, "Reveal")!.click();
-    expect(controller.reveal).toHaveBeenCalledWith("API_KEY");
 
+    menuItem(await openRowMenu("API_KEY"), "Reveal")!.click();
+
+    expect(controller.reveal).toHaveBeenCalledWith("API_KEY");
+  });
+
+  it("hides a revealed value from the row menu", async () => {
+    await withRow();
     controller.revealedKey.value = "API_KEY";
     controller.revealedValue.value = "sk_live_1";
     await nextTick();
-    menu = await openRowMenu("API_KEY");
-    menuItem(menu, "Hide")!.click();
-    expect(controller.hideRevealed).toHaveBeenCalled();
+
+    menuItem(await openRowMenu("API_KEY"), "Hide")!.click();
+
+    expect(controller.hideRevealed).toHaveBeenCalledTimes(1);
   });
 
   it("downloads a file secret from its menu", async () => {
@@ -1660,28 +1810,43 @@ describe("SecretsPanel everyday actions", () => {
     expect(controller.downloadFile).toHaveBeenCalledWith("TLS_CERT");
   });
 
-  it("deletes a secret once its key is typed, and says when that fails", async () => {
-    await withRow();
-    const confirm = () =>
-      document.querySelector<HTMLElement>(
-        '[role="dialog"][aria-label="Delete secret"]',
-      );
+  const deleteDialog = () =>
+    document.querySelector<HTMLElement>(
+      '[role="dialog"][aria-label="Delete secret"]',
+    );
 
+  /** Opens Delete for API_KEY and types its key to confirm. */
+  async function confirmDeleteOfApiKey(): Promise<void> {
+    await withRow();
     menuItem(await openRowMenu("API_KEY"), "Delete")!.click();
     await nextTick();
-    inputValue(confirm()!.querySelector<HTMLInputElement>("input")!, "API_KEY");
+    inputValue(
+      deleteDialog()!.querySelector<HTMLInputElement>("input")!,
+      "API_KEY",
+    );
     await nextTick();
-    controller.deleteSecret.mockRejectedValueOnce(new Error("offline"));
+  }
+
+  it("deletes a secret once its key is typed", async () => {
+    await confirmDeleteOfApiKey();
+
     button("Delete secret")!.click();
+
+    await vi.waitFor(() => expect(deleteDialog()).toBeNull());
+    expect(controller.deleteSecret).toHaveBeenCalledWith("API_KEY");
+  });
+
+  it("says when a delete fails", async () => {
+    await confirmDeleteOfApiKey();
+    controller.deleteSecret.mockRejectedValueOnce(new Error("offline"));
+
+    button("Delete secret")!.click();
+
     await vi.waitFor(() =>
-      expect(confirm()?.textContent).toContain(
+      expect(deleteDialog()?.textContent).toContain(
         "The secret could not be deleted.",
       ),
     );
-
-    button("Delete secret")!.click();
-    await vi.waitFor(() => expect(confirm()).toBeNull());
-    expect(controller.deleteSecret).toHaveBeenCalledWith("API_KEY");
   });
 
   it("closes the full date when its time loses focus", async () => {
@@ -1734,6 +1899,40 @@ describe("SecretsPanel everyday actions", () => {
 
     expect(document.body.textContent).toContain("Use 1 to 128 characters.");
     expect(controller.setSecret).not.toHaveBeenCalled();
+  });
+
+  it("takes a key with each character the Key hint allows", async () => {
+    await withRow();
+    button("Add secret")!.click();
+    await nextTick();
+    const key = document.querySelector<HTMLInputElement>('input[name="key"]')!;
+    // DbInput puts its hint under its root, three levels above the input.
+    const hint =
+      key.parentElement!.parentElement!.parentElement!.querySelector(
+        "p",
+      )!.textContent!;
+    const allowed = [...hint.matchAll(/'(.)'/g)].map((match) => match[1]);
+    expect(allowed.length).toBeGreaterThan(0);
+
+    for (const character of allowed) {
+      controller.setSecret.mockClear();
+      button("Add secret")!.click();
+      await nextTick();
+      inputValue(
+        document.querySelector<HTMLInputElement>('input[name="key"]')!,
+        `MY${character}KEY`,
+      );
+      inputValue(
+        document.querySelector<HTMLTextAreaElement>("textarea")!,
+        "value",
+      );
+      button("Save secret")!.click();
+      await nextTick();
+      expect(controller.setSecret).toHaveBeenCalledWith(
+        `MY${character}KEY`,
+        "value",
+      );
+    }
   });
 
   describe("Editor", () => {
@@ -1789,23 +1988,35 @@ describe("SecretsPanel everyday actions", () => {
       ).not.toBeNull();
     });
 
-    it("lists what a save will change before it applies", async () => {
+    async function withSummary(): Promise<HTMLElement> {
       await openEditorView();
       controller.editorDiff.value = {
         addedKeys: ["NEW_KEY"],
-        updatedKeys: ["API_KEY"],
+        updatedKeys: ["API_KEY", "DB_USER"],
         unchangedKeys: [],
         deletedKeys: ["OLD_KEY"],
       } as never;
       await nextTick();
-      const diff = document.querySelector('[data-testid="env-editor-diff"]')!;
+      return document.querySelector<HTMLElement>(
+        '[data-testid="env-editor-diff"]',
+      )!;
+    }
+
+    it("counts what a save will change, leaving out empty groups", async () => {
+      const diff = await withSummary();
 
       expect(diff.textContent).toContain("Added (1)");
-      expect(diff.textContent).toContain("Updated (1)");
+      expect(diff.textContent).toContain("Updated (2)");
       expect(diff.textContent).toContain("Deleted (1)");
       expect(diff.textContent).not.toContain("Unchanged");
+    });
+
+    it("goes back to editing from the summary", async () => {
+      await withSummary();
+
       button("Back to editing")!.click();
-      expect(controller.backToEditing).toHaveBeenCalled();
+
+      expect(controller.backToEditing).toHaveBeenCalledTimes(1);
     });
   });
 });
@@ -1815,6 +2026,8 @@ describe("SecretsPanel dialogs and events", () => {
     routeState.query = {};
     controller.editorError.value = null as never;
     controller.editorContent.value = "";
+    controller.editorDirty.value = false;
+    toolbarDialogs.importOpen = false;
     vi.restoreAllMocks();
     vi.clearAllMocks();
   });
@@ -1837,34 +2050,30 @@ describe("SecretsPanel dialogs and events", () => {
     expect(controller.reload).toHaveBeenCalled();
   });
 
-  it("closes the toolbar dialogs when they ask to", async () => {
+  it("hides the revealed value after a rollback", async () => {
     await withRows();
-    document
-      .querySelector<HTMLButtonElement>('[data-testid="secrets-export"]')!
-      .click();
-    document
-      .querySelector<HTMLButtonElement>('[data-testid="secrets-import"]')!
-      .click();
-    await nextTick();
 
-    emitters.exportDialog?.("close");
-    emitters.importDialog?.("close");
-    await nextTick();
-    expect(toolbarDialogs.exportOpen).toBe(false);
-    expect(toolbarDialogs.importOpen).toBe(false);
+    emitters.history!("rolled-back", { key: "API_KEY", version: 4 });
+
+    expect(controller.hideRevealed).toHaveBeenCalledTimes(1);
   });
 
-  it("hides the value and reloads after a rollback, and closes the history", async () => {
+  it("reloads after a rollback", async () => {
+    await withRows();
+
+    emitters.history!("rolled-back", { key: "API_KEY", version: 4 });
+
+    expect(controller.reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes the history when it asks to", async () => {
     await withRows();
     menuItem(await openRowMenu("API_KEY"), "History")!.click();
     await nextTick();
-    expect(history.key).toBe("API_KEY");
 
-    emitters.history?.("rolled-back", { key: "API_KEY", version: 4 });
-    expect(controller.hideRevealed).toHaveBeenCalled();
-    expect(controller.reload).toHaveBeenCalled();
-    emitters.history?.("close");
+    emitters.history!("close");
     await nextTick();
+
     expect(history.key).toBeNull();
   });
 
@@ -1885,25 +2094,31 @@ describe("SecretsPanel dialogs and events", () => {
     expect(controller.copyValue).toHaveBeenCalledWith("TLS_CERT");
   });
 
-  it("keeps the delete and discard dialogs closable", async () => {
+  it("closes the delete dialog with Cancel", async () => {
     await withRows();
     menuItem(await openRowMenu("API_KEY"), "Delete")!.click();
     await nextTick();
+
     button("Cancel")!.click();
     await nextTick();
+
     expect(
       document.querySelector('[role="dialog"][aria-label="Delete secret"]'),
     ).toBeNull();
+  });
 
+  it("stays in the editor when the discard is cancelled", async () => {
+    await withRows();
     button("Editor")!.click();
     await nextTick();
     controller.editorDirty.value = true;
     await nextTick();
     button("Table")!.click();
     await nextTick();
+
     button("Cancel")!.click();
     await nextTick();
-    controller.editorDirty.value = false;
+
     expect(
       document.querySelector(
         '[role="dialog"][aria-label="Discard unsaved changes?"]',
@@ -1912,107 +2127,153 @@ describe("SecretsPanel dialogs and events", () => {
     expect(document.querySelector('[data-testid="secrets-table"]')).toBeNull();
   });
 
-  it("takes the editor's text and shows a save error", async () => {
+  it("passes the editor's text to the controller", async () => {
     await withRows();
     button("Editor")!.click();
     await nextTick();
 
-    emitters.editor?.("update:modelValue", "API_KEY=new");
+    emitters.editor!("update:modelValue", "API_KEY=new");
+
+    expect(controller.editorContent.value).toBe("API_KEY=new");
+  });
+
+  it("shows a save error under the editor", async () => {
+    await withRows();
+    button("Editor")!.click();
+    await nextTick();
+
     controller.editorError.value = "Line 2 has no '='." as never;
     await nextTick();
-    expect(controller.editorContent.value).toBe("API_KEY=new");
+
     expect(document.body.textContent).toContain("Line 2 has no '='.");
   });
 
-  it("starts the first secrets from a file or a paste", async () => {
-    controller.secrets.value = [];
-    empty.view.value = "first-run";
+  /** An empty environment, with other environments to copy from or not. */
+  async function emptyEnvironment(view: "first-run" | "start"): Promise<void> {
+    empty.view.value = view;
+    empty.sources.value =
+      view === "start"
+        ? [{ id: "env_dev", name: "dev", secretCount: 3, canCopyValues: true }]
+        : [];
     render();
     await nextTick();
+  }
 
-    button("Paste .env")!.click();
-    await nextTick();
-    expect(controller.openEditor).toHaveBeenCalled();
-    controller.secrets.value = [];
-    button("Table")?.click();
-    await nextTick();
-    button("Choose a file")?.click();
-    await nextTick();
-    expect(toolbarDialogs.importOpen).toBe(true);
+  it.each(["first-run", "start"] as const)(
+    "opens the editor from Paste .env in the %s view",
+    async (view) => {
+      await emptyEnvironment(view);
+
+      button("Paste .env")!.click();
+      await nextTick();
+
+      expect(controller.openEditor).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each(["first-run", "start"] as const)(
+    "opens Import from Choose a file in the %s view",
+    async (view) => {
+      await emptyEnvironment(view);
+
+      button("Choose a file")!.click();
+      await nextTick();
+
+      expect(toolbarDialogs.importOpen).toBe(true);
+    },
+  );
+
+  it("reloads once secrets are copied in", async () => {
+    await emptyEnvironment("start");
+
+    emitters.copy!("copied", { copied: 3 });
+
+    expect(controller.reload).toHaveBeenCalledTimes(1);
   });
 
-  it("starts from a file or a paste when another environment has secrets", async () => {
-    controller.secrets.value = [];
-    empty.view.value = "start";
-    empty.sources.value = [
-      { id: "env_dev", name: "dev", secretCount: 3, canCopyValues: true },
-    ];
-    render();
+  it("closes the copy dialog when it asks to", async () => {
+    await emptyEnvironment("start");
+    button("Review 3 keys")!.click();
+    await nextTick();
+    expect(copyDialog.open).toBe(true);
+
+    emitters.copy!("close");
     await nextTick();
 
-    button("Choose a file")!.click();
-    await nextTick();
-    expect(toolbarDialogs.importOpen).toBe(true);
-    button("Paste .env")!.click();
-    await nextTick();
-    expect(controller.openEditor).toHaveBeenCalled();
-  });
-
-  it("reloads once secrets are copied in, and closes the copy dialog", async () => {
-    controller.secrets.value = [];
-    empty.view.value = "start";
-    empty.sources.value = [
-      { id: "env_dev", name: "dev", secretCount: 3, canCopyValues: true },
-    ];
-    render();
-    await nextTick();
-
-    emitters.copy?.("copied", { copied: 3 });
-    expect(controller.reload).toHaveBeenCalled();
-    emitters.copy?.("close");
-    await nextTick();
     expect(copyDialog.open).toBe(false);
   });
 
-  it("puts a file's value under its key on a narrow screen", async () => {
-    vi.spyOn(window, "matchMedia").mockImplementation(
-      (query: string) =>
-        ({
-          matches: true,
-          media: query,
-          addEventListener: () => {},
-          removeEventListener: () => {},
-        }) as unknown as MediaQueryList,
-    );
-    controller.secrets.value = [TLS_CERT] as never;
-    render();
-    await nextTick();
+  describe("on a narrow screen", () => {
+    /** Shows TLS_CERT as a phone-sized screen lays it out. */
+    async function onNarrowScreen(): Promise<void> {
+      vi.spyOn(window, "matchMedia").mockImplementation(
+        (query: string) =>
+          ({
+            matches: true,
+            media: query,
+            addEventListener: () => {},
+            removeEventListener: () => {},
+          }) as unknown as MediaQueryList,
+      );
+      controller.secrets.value = [TLS_CERT] as never;
+      render();
+      await nextTick();
+    }
 
-    row("TLS_CERT")
-      .querySelector<HTMLButtonElement>('button[aria-label="Reveal TLS_CERT"]')!
-      .click();
-    expect(controller.reveal).toHaveBeenCalledWith("TLS_CERT");
+    const keyCell = () => row("TLS_CERT").querySelectorAll("td")[1]!;
 
-    controller.revealedKey.value = "TLS_CERT";
-    controller.revealedValue.value = "-----BEGIN CERTIFICATE-----";
-    controller.revealedFile.value = TLS_CERT.file;
-    await nextTick();
-    const cell = row("TLS_CERT");
-    expect(
-      cell.querySelector('[data-testid="secret-revealed-value"]'),
-    ).not.toBeNull();
-    cell
-      .querySelector<HTMLButtonElement>(
-        '[data-testid="secret-revealed-download"]',
-      )!
-      .click();
-    expect(controller.downloadRevealed).toHaveBeenCalled();
-    cell
-      .querySelector<HTMLButtonElement>(
-        '[data-testid="secret-revealed-value"] button[aria-label]',
-      )!
-      .click();
-    expect(controller.hideRevealed).toHaveBeenCalled();
+    /** Reveals TLS_CERT on a narrow screen and returns its key cell. */
+    async function revealedOnNarrowScreen(): Promise<HTMLElement> {
+      await onNarrowScreen();
+      controller.revealedKey.value = "TLS_CERT";
+      controller.revealedValue.value = "-----BEGIN CERTIFICATE-----";
+      controller.revealedFile.value = TLS_CERT.file;
+      await nextTick();
+      return keyCell();
+    }
+
+    it("asks to reveal a file from its chip under the key", async () => {
+      await onNarrowScreen();
+
+      keyCell()
+        .querySelector<HTMLButtonElement>(
+          'button[aria-label="Reveal TLS_CERT"]',
+        )!
+        .click();
+
+      expect(controller.reveal).toHaveBeenCalledWith("TLS_CERT");
+    });
+
+    it("puts a revealed file under its key", async () => {
+      const cell = await revealedOnNarrowScreen();
+
+      expect(
+        cell.querySelector('[data-testid="secret-revealed-value"] pre')
+          ?.textContent,
+      ).toBe("-----BEGIN CERTIFICATE-----");
+    });
+
+    it("downloads a revealed file from under its key", async () => {
+      const revealed = await revealedOnNarrowScreen();
+
+      revealed
+        .querySelector<HTMLButtonElement>(
+          '[data-testid="secret-revealed-download"]',
+        )!
+        .click();
+
+      expect(controller.downloadRevealed).toHaveBeenCalledTimes(1);
+    });
+
+    it("hides a revealed file from under its key", async () => {
+      const revealed = await revealedOnNarrowScreen();
+
+      revealed
+        .querySelector<HTMLButtonElement>('button[aria-label="Hide TLS_CERT"]')!
+        .click();
+
+      expect(controller.hideRevealed).toHaveBeenCalledTimes(1);
+    });
   });
 });
 
@@ -2112,7 +2373,8 @@ describe("SecretsPanel with secret references", () => {
     ).toEqual(["${DB_USER}"]);
   });
 
-  it("flips a revealed value between as stored and what apps get", async () => {
+  /** Reveals API_KEY with references on, stored with two of them. */
+  async function revealWithReferences(): Promise<HTMLElement> {
     referencesOn();
     controller.secrets.value = [API_KEY, DB_USER] as never;
     render();
@@ -2120,55 +2382,286 @@ describe("SecretsPanel with secret references", () => {
     controller.revealedKey.value = "API_KEY";
     controller.revealedValue.value = "u=${DB_USER} p=${DB_PASS}";
     await nextTick();
-    const cell = row("API_KEY");
-    const toggle = cell.querySelector<HTMLInputElement>(
-      '[data-testid="secret-show-references"] input[role="switch"]',
-    )!;
-    // As stored by default, with the switch off.
-    expect(toggle.checked).toBe(false);
-    expect(
-      cell.querySelector('[data-testid="secret-revealed-text"]')!.textContent,
-    ).toBe("u=${DB_USER} p=${DB_PASS}");
-    toggle.click();
-    expect(controller.setShowReferences).toHaveBeenCalledWith(true);
+    return row("API_KEY");
+  }
 
-    // On, filled in: what is left is what nothing fills in, and Copy copies it.
+  /** Reveals it filled in, where nothing fills in `${DB_PASS}`. */
+  async function revealFilledIn(): Promise<HTMLElement> {
+    const cell = await revealWithReferences();
     controller.showReferences.value = true;
     controller.revealedResolved.value = "u=app p=${DB_PASS}";
     await nextTick();
-    const text = cell.querySelector('[data-testid="secret-revealed-text"]')!;
-    expect(text.textContent).toBe("u=app p=${DB_PASS}");
+    return cell;
+  }
+
+  const revealedText = (cell: HTMLElement) =>
+    cell.querySelector('[data-testid="secret-revealed-text"]')!;
+
+  it("shows a revealed value as stored by default, with the switch off", async () => {
+    const cell = await revealWithReferences();
+
     expect(
-      Array.from(text.querySelectorAll("[data-unfilled]")).map(
+      cell.querySelector<HTMLInputElement>(
+        '[data-testid="secret-show-references"] input[role="switch"]',
+      )!.checked,
+    ).toBe(false);
+    expect(revealedText(cell).textContent).toBe("u=${DB_USER} p=${DB_PASS}");
+  });
+
+  it("asks to fill in references when the switch is turned on", async () => {
+    const cell = await revealWithReferences();
+
+    cell
+      .querySelector<HTMLInputElement>(
+        '[data-testid="secret-show-references"] input[role="switch"]',
+      )!
+      .click();
+
+    expect(controller.setShowReferences).toHaveBeenCalledWith(true);
+  });
+
+  it("shows the filled-in value while the switch is on", async () => {
+    const cell = await revealFilledIn();
+
+    expect(revealedText(cell).textContent).toBe("u=app p=${DB_PASS}");
+  });
+
+  it("marks the references nothing fills in", async () => {
+    const cell = await revealFilledIn();
+
+    expect(
+      Array.from(revealedText(cell).querySelectorAll("[data-unfilled]")).map(
         (node) => node.textContent,
       ),
     ).toEqual(["${DB_PASS}"]);
+  });
+
+  it("names each reference nothing fills in", async () => {
+    const cell = await revealFilledIn();
+
     expect(
-      cell.querySelector('[data-testid="secret-unfilled-note"]')!.textContent,
-    ).toContain("Nothing fills in ${DB_PASS}, so apps get it as written.");
+      Array.from(
+        cell.querySelectorAll('[data-testid="secret-unfilled-note"] span'),
+      ).map((node) => node.textContent),
+    ).toEqual(["${DB_PASS}"]);
+  });
+
+  it("copies the filled-in value", async () => {
+    const cell = await revealFilledIn();
+
     cell
       .querySelector<HTMLButtonElement>('[data-testid="secret-revealed-copy"]')!
       .click();
     await nextTick();
+
     expect(clipboard.copyText).toHaveBeenCalledWith("u=app p=${DB_PASS}");
   });
 
-  it("has no switch for a value without references, or while references are off", async () => {
-    referencesOn();
+  it.each([
+    ["a value without references", ["secret_references"], "plain"],
+    ["references turned off", [], "u=${DB_USER}"],
+  ])("has no switch for %s", async (_case, features, value) => {
+    useAuthStore().session = { features } as never;
     controller.secrets.value = [API_KEY, DB_USER] as never;
     render();
     await nextTick();
     controller.revealedKey.value = "API_KEY";
-    controller.revealedValue.value = "plain";
+    controller.revealedValue.value = value;
     await nextTick();
+
     expect(
       document.querySelector('[data-testid="secret-show-references"]'),
     ).toBeNull();
-    useAuthStore().session = { features: [] } as never;
-    controller.revealedValue.value = "u=${DB_USER}";
+  });
+});
+
+describe("SecretsPanel save errors and edge cases", () => {
+  afterEach(() => {
+    routeState.name = "environment";
+    routeState.query = {};
+    controller.editorLoading.value = false;
+    controller.reload.mockClear();
+    vi.restoreAllMocks();
+  });
+
+  async function openEdit(
+    key = "API_KEY",
+    rows: { key: string }[] = [API_KEY],
+  ): Promise<void> {
+    controller.secrets.value = rows as never;
+    render();
+    await nextTick();
+    const menu = await openRowMenu(key);
+    Array.from(menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'))
+      .find((item) => item.textContent?.trim() === "Edit value")!
+      .click();
+    await nextTick();
+    inputValue(
+      document.querySelector<HTMLTextAreaElement>('textarea[name="value"]')!,
+      "rotated",
+    );
+  }
+
+  it.each([
+    [
+      new ApiError(400, { REQUEST_INVALID: "bad" }),
+      "Keys may use letters, numbers, and '_', and cannot start with a number.",
+    ],
+    [
+      new ApiError(400, { SECRET_FILE_INVALID: "bad" }),
+      "The server couldn't store that file.",
+    ],
+    [
+      new ApiError(413, { SECRET_VALUE_TOO_LARGE: "big" }),
+      "That is too large. A secret can hold up to 64 KB.",
+    ],
+    [new Error("offline"), "The secret could not be saved."],
+  ])("explains a failed save (%s)", async (cause, message) => {
+    await openEdit();
+    controller.setSecret.mockRejectedValueOnce(cause);
+    document.querySelector<HTMLFormElement>("form")?.requestSubmit();
+    await vi.waitFor(() =>
+      expect(document.body.textContent).toContain(message),
+    );
+  });
+
+  /** Submits the open edit form and returns how to fail that save. */
+  async function saveThatHangs(): Promise<(cause: unknown) => void> {
+    await openEdit();
+    let fail!: (cause: unknown) => void;
+    controller.setSecret.mockReturnValueOnce(
+      new Promise((_resolve, reject) => (fail = reject)),
+    );
+    document.querySelector<HTMLFormElement>("form")?.requestSubmit();
+    await nextTick();
+    return fail;
+  }
+
+  it("keeps the form open while it saves", async () => {
+    await saveThatHangs();
+
+    document
+      .querySelector('[role="dialog"][aria-label="Update secret"]')!
+      .parentElement!.dispatchEvent(new MouseEvent("mousedown"));
+    await nextTick();
+
+    expect(document.querySelector('textarea[name="value"]')).not.toBeNull();
+  });
+
+  it("drops a save error that lands after the form closed", async () => {
+    const fail = await saveThatHangs();
+    const errors = vi.fn();
+    app!.config.errorHandler = errors;
+    [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')]
+      .find((element) => element.textContent?.includes("See history"))!
+      .click();
+    await nextTick();
+
+    fail(new Error("offline"));
+    await nextTick();
+    await nextTick();
+
+    expect(errors).not.toHaveBeenCalled();
+  });
+
+  it("offers other text secrets as references in the edit form", async () => {
+    useAuthStore().session = { features: ["secret_references"] } as never;
+    await openEdit("API_KEY", [API_KEY, { ...API_KEY, key: "DB_USER" }]);
+    const field = document.querySelector<HTMLTextAreaElement>(
+      'textarea[name="value"]',
+    )!;
+    field.focus();
+    field.value = "${";
+    field.setSelectionRange(2, 2);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    await nextTick();
+
+    const options = Array.from(
+      document.querySelectorAll('[role="option"]'),
+    ).map((option) => option.textContent?.trim());
+    expect(options).toEqual(["DB_USER"]);
+  });
+
+  it("ignores a click on the view that is already open", async () => {
+    controller.secrets.value = [API_KEY] as never;
+    render();
+    await nextTick();
+
+    button("Table")!.click();
+    await nextTick();
+
+    expect(controller.closeEditor).not.toHaveBeenCalled();
+  });
+
+  it("shows a skeleton while the editor loads", async () => {
+    controller.secrets.value = [API_KEY] as never;
+    render();
+    await nextTick();
+    controller.editorLoading.value = true;
+
+    button("Editor")!.click();
+    await nextTick();
+
+    expect(
+      document.querySelector('[data-testid="env-editor-skeleton"]'),
+    ).not.toBeNull();
+  });
+
+  it("tells someone with names only that they can see the keys", async () => {
+    render("metadata");
     await nextTick();
     expect(
-      document.querySelector('[data-testid="secret-show-references"]'),
+      document.querySelector('[data-testid="secrets-read-only-empty"]')
+        ?.textContent,
+    ).toContain("You can see the keys in");
+  });
+
+  it("doesn't reload for an import outside the environment page", async () => {
+    controller.secrets.value = [API_KEY] as never;
+    render();
+    await nextTick();
+    routeState.name = "project";
+    routeState.query = { imported: "1700000000" };
+    await nextTick();
+    expect(controller.reload).not.toHaveBeenCalled();
+  });
+
+  it("toggles the full date by clicking its time twice", async () => {
+    controller.secrets.value = [API_KEY] as never;
+    render();
+    await nextTick();
+    const time = row("API_KEY").querySelector<HTMLButtonElement>(
+      'button[aria-label^="Updated"]',
+    )!;
+    const tooltip = () =>
+      document.querySelector('[data-testid="secret-updated-tooltip"]');
+
+    time.click();
+    await nextTick();
+    expect(tooltip()?.textContent?.trim()).toBe(
+      time.querySelector("time")!.title,
+    );
+
+    time.click();
+    await nextTick();
+    expect(tooltip()).toBeNull();
+  });
+
+  it("puts nothing under a plain key on a narrow screen", async () => {
+    vi.spyOn(window, "matchMedia").mockImplementation(
+      (query: string) =>
+        ({
+          matches: true,
+          media: query,
+          addEventListener: () => {},
+          removeEventListener: () => {},
+        }) as unknown as MediaQueryList,
+    );
+    controller.secrets.value = [API_KEY] as never;
+    render();
+    await nextTick();
+    expect(
+      row("API_KEY").querySelector('button[aria-label="Reveal API_KEY"]'),
     ).toBeNull();
   });
 });

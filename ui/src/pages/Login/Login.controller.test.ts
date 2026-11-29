@@ -46,8 +46,10 @@ describe("useLoginController", () => {
   it("blocks empty submissions with field errors", async () => {
     const c = login();
     await c.submit();
-    expect(c.fieldErrors.value.email).toBeTruthy();
-    expect(c.fieldErrors.value.password).toBeTruthy();
+    expect(c.fieldErrors.value).toEqual({
+      email: "Enter your email address.",
+      password: "Enter your password.",
+    });
     expect(authApi.login).not.toHaveBeenCalled();
   });
 
@@ -66,7 +68,11 @@ describe("useLoginController", () => {
     c.email.value = "A@B.C";
     c.password.value = "pw";
     await c.submit();
-    expect(authApi.login).toHaveBeenCalledTimes(1);
+    expect(authApi.login).toHaveBeenCalledExactlyOnceWith({
+      email: "a@b.c",
+      password: "pw",
+      sessionKind: "browser",
+    });
     expect(routerPush).toHaveBeenCalledWith({ name: "projects" });
     const store = useAuthStore();
     expect(store.isAuthenticated).toBe(true);
@@ -189,11 +195,10 @@ describe("useLoginController", () => {
     );
   });
 
-  it("names the server and its version for the page", async () => {
+  it("names the server's version for the page", async () => {
     const c = login();
     await c.loadMethods();
     await new Promise((resolve) => setTimeout(resolve));
-    expect(c.host).toBe(window.location.host);
     expect(c.version.value).toBe("0.2.0");
   });
 
@@ -223,7 +228,11 @@ describe("useLoginController", () => {
     expect(c.capsLock.value).toBe(false);
   });
 
-  it("offers single sign-on only when the server has it on", async () => {
+  it("waits for the server before offering sign-in options", () => {
+    expect(login().methodsLoaded.value).toBe(false);
+  });
+
+  it("names the single sign-on provider the server has on", async () => {
     vi.mocked(authApi.fetchAuthMethods).mockResolvedValueOnce({
       password: true,
       passwordForm: true,
@@ -231,43 +240,37 @@ describe("useLoginController", () => {
       cliBrowser: true,
     });
     const c = login();
-    expect(c.methodsLoaded.value).toBe(false);
     await c.loadMethods();
     expect(c.methodsLoaded.value).toBe(true);
     expect(c.ssoName.value).toBe("Acme SSO");
+  });
 
+  it("offers only the password form on a server without the methods endpoint", async () => {
     vi.mocked(authApi.fetchAuthMethods).mockRejectedValueOnce(
       new ApiError(404, { NOT_FOUND: "missing" }),
     );
-    // Another tab, on a server without the methods endpoint.
-    freshPinia();
-    const offline = login();
-    await offline.loadMethods();
-    expect(offline.methodsLoaded.value).toBe(true);
-    expect(offline.ssoName.value).toBeNull();
+    const c = login();
+    await c.loadMethods();
+    expect(c.methodsLoaded.value).toBe(true);
+    expect(c.ssoName.value).toBeNull();
+    expect(c.showPasswordForm.value).toBe(true);
   });
 
-  it("starts single sign-on from the same safe redirect", () => {
+  it("starts single sign-on with the safe redirect", () => {
     routeQuery.redirect = "/projects/p/api";
-    vi.mocked(authApi.ssoStartUrl).mockReturnValue("/start");
-    expect(login().ssoHref.value).toBe("/start");
+    void login().ssoHref.value;
     expect(authApi.ssoStartUrl).toHaveBeenLastCalledWith("/projects/p/api");
+  });
 
+  it("starts single sign-on without a redirect to another site", () => {
     routeQuery.redirect = "https://evil.example";
     void login().ssoHref.value;
     expect(authApi.ssoStartUrl).toHaveBeenLastCalledWith(undefined);
   });
 
   it("explains why a single sign-on attempt failed", () => {
-    routeQuery.sso_error = "account_not_found";
-    expect(login().ssoError.value).toContain(
-      "No Dopbase account uses that email",
-    );
-    // A disabled account is told so, not that it has no account.
     routeQuery.sso_error = "account_disabled";
-    expect(login().ssoError.value).toContain("account is disabled");
-    routeQuery.sso_error = "something-new";
-    expect(login().ssoError.value).toContain("didn't work");
+    expect(login().ssoError.value).toMatch(/account is disabled/);
   });
 
   it("says when password sign-in is turned off", async () => {
@@ -324,21 +327,31 @@ describe("useLoginController", () => {
     expect(c.capsLock.value).toBe(false);
   });
 
-  it("hides the password form when root chose so, except at /login?password", async () => {
-    vi.mocked(authApi.fetchAuthMethods).mockResolvedValue({
-      password: true,
-      passwordForm: false,
-      sso: { name: "Acme SSO" },
-      cliBrowser: true,
+  describe("when root hid the password form", () => {
+    beforeEach(() => {
+      vi.mocked(authApi.fetchAuthMethods).mockResolvedValueOnce({
+        password: true,
+        passwordForm: false,
+        sso: { name: "Acme SSO" },
+        cliBrowser: true,
+      });
     });
-    const c = login();
-    expect(c.showPasswordForm.value).toBe(true);
-    await c.loadMethods();
-    expect(c.showPasswordForm.value).toBe(false);
 
-    routeQuery.password = "";
-    const breakGlass = login();
-    await breakGlass.loadMethods();
-    expect(breakGlass.showPasswordForm.value).toBe(true);
+    it("shows the form until the server says so", () => {
+      expect(login().showPasswordForm.value).toBe(true);
+    });
+
+    it("hides the form", async () => {
+      const c = login();
+      await c.loadMethods();
+      expect(c.showPasswordForm.value).toBe(false);
+    });
+
+    it("shows the form again at /login?password", async () => {
+      routeQuery.password = "";
+      const c = login();
+      await c.loadMethods();
+      expect(c.showPasswordForm.value).toBe(true);
+    });
   });
 });

@@ -42,6 +42,8 @@ function wrapper(host: HTMLElement): HTMLElement {
   return host.firstElementChild as HTMLElement;
 }
 
+const realAnimate = HTMLElement.prototype.animate;
+
 beforeEach(() => {
   contentHeight = 0;
   vi.stubGlobal("ResizeObserver", FakeResizeObserver);
@@ -64,16 +66,14 @@ afterEach(() => {
   document.body.innerHTML = "";
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  HTMLElement.prototype.animate = realAnimate;
 });
 
 describe("DbExpand", () => {
-  it("shows its content and leaves the margin alone without a gap", () => {
-    contentHeight = 20;
+  it("leaves the margin alone while empty without a gap", () => {
+    contentHeight = 0;
     const { host } = mount();
 
-    expect(host.querySelector('[data-testid="body"]')?.textContent).toBe(
-      "Hello",
-    );
     expect(wrapper(host).style.marginTop).toBe("");
   });
 
@@ -177,5 +177,73 @@ describe("DbExpand", () => {
     observed?.();
 
     expect(HTMLElement.prototype.animate).not.toHaveBeenCalled();
+  });
+  it("slides where the browser has no matchMedia", () => {
+    vi.stubGlobal("matchMedia", undefined);
+    contentHeight = 20;
+    mount();
+
+    contentHeight = 64;
+    observed?.();
+
+    expect(HTMLElement.prototype.animate).toHaveBeenCalledWith(
+      [{ height: "20px" }, { height: "64px" }],
+      expect.anything(),
+    );
+  });
+
+  it("starts a second slide from the height on screen", () => {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+      height: 42,
+    } as DOMRect);
+    contentHeight = 20;
+    mount();
+
+    contentHeight = 64;
+    observed?.();
+    contentHeight = 80;
+    observed?.();
+
+    expect(HTMLElement.prototype.animate).toHaveBeenLastCalledWith(
+      [{ height: "42px" }, { height: "80px" }],
+      expect.anything(),
+    );
+  });
+
+  it("ignores the end of a slide that another one replaced", () => {
+    const runs: Animation[] = [];
+    HTMLElement.prototype.animate = vi.fn(() => {
+      const run = { cancel: vi.fn() } as unknown as Animation;
+      runs.push(run);
+      return run;
+    });
+    contentHeight = 20;
+    const { host } = mount();
+    contentHeight = 64;
+    observed?.();
+    contentHeight = 80;
+    observed?.();
+
+    runs[0]!.onfinish?.(new Event("finish") as AnimationPlaybackEvent);
+    expect(wrapper(host).style.overflow).toBe("hidden");
+    runs[1]!.onfinish?.(new Event("finish") as AnimationPlaybackEvent);
+    expect(wrapper(host).style.overflow).toBe("");
+  });
+
+  it("ignores a resize that keeps the height", () => {
+    contentHeight = 20;
+    mount();
+
+    observed?.();
+
+    expect(HTMLElement.prototype.animate).not.toHaveBeenCalled();
+  });
+
+  it("still shows its content where ResizeObserver is missing", () => {
+    vi.stubGlobal("ResizeObserver", undefined);
+    contentHeight = 20;
+    const { host } = mount();
+    expect(host.querySelector('[data-testid="body"]')).not.toBeNull();
+    expect(observed).toBeNull();
   });
 });

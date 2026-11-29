@@ -44,7 +44,7 @@ export class ApiError extends Error {
   }
 
   hasCode(code: string): boolean {
-    return code in this.codes;
+    return Object.hasOwn(this.codes, code);
   }
 }
 

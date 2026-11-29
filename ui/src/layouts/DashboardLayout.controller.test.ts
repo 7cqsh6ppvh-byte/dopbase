@@ -59,27 +59,19 @@ describe("useDashboardLayoutController", () => {
     expect(c.email.value).toBe("a@b.c");
   });
 
-  it("shows a member only the sections their capabilities open", () => {
+  function signInMember(roleName = "Member"): void {
     useAuthStore().session = {
       adminId: "usr_2",
       email: "maya@dopbase.com",
       sessionKind: "browser",
       recentAuthentication: false,
       role: "member",
-      roleName: "Member",
+      roleName,
       capabilities: ["tokens.personal"],
     };
-    const c = useDashboardLayoutController();
+  }
 
-    expect(c.sections.value.map((section) => section.label)).toEqual([
-      "Workspace",
-      "Instance",
-    ]);
-    expect(c.roleName.value).toBe("Member");
-    expect(c.showPersonalTokens.value).toBe(true);
-  });
-
-  it("names the built-in role when the session has no role name", () => {
+  function signInRoot(): void {
     useAuthStore().session = {
       adminId: "usr_1",
       email: "root@dopbase.com",
@@ -87,12 +79,55 @@ describe("useDashboardLayoutController", () => {
       recentAuthentication: false,
       role: "root",
     };
+  }
+
+  it("shows a member only the sections their capabilities open", () => {
+    signInMember();
+    const c = useDashboardLayoutController();
+
+    expect(c.sections.value.map((section) => section.label)).toEqual([
+      "Workspace",
+      "Instance",
+    ]);
+  });
+
+  it("names the role the session gives", () => {
+    signInMember("Billing auditor");
+    const c = useDashboardLayoutController();
+
+    expect(c.roleName.value).toBe("Billing auditor");
+  });
+
+  it("offers personal tokens to a member who may hold them", () => {
+    signInMember();
+    const c = useDashboardLayoutController();
+
+    expect(c.showPersonalTokens.value).toBe(true);
+  });
+
+  it("names the built-in role when the session has no role name", () => {
+    signInRoot();
     const c = useDashboardLayoutController();
 
     expect(c.roleName.value).toBe("Root Administrator");
-    // Root has every capability but no personal tokens.
+  });
+
+  it("offers root no personal tokens, though root can do everything else", () => {
+    signInRoot();
+    const c = useDashboardLayoutController();
+
     expect(c.showPersonalTokens.value).toBe(false);
-    expect(c.sections.value).toHaveLength(3);
+  });
+
+  it("shows root every section", () => {
+    signInRoot();
+    const c = useDashboardLayoutController();
+
+    expect(c.sections.value.map((section) => section.label)).toEqual([
+      "Workspace",
+      "Access",
+      "Instance",
+    ]);
   });
 
   it("highlights the sidebar item for the current path", async () => {
@@ -157,23 +192,46 @@ describe("useDashboardLayoutController", () => {
     expect(c.pendingPage.value).toBeNull();
   });
 
-  it("logs out and routes to the login screen with loggingOut state", async () => {
+  /** A logout the test finishes by calling the returned function. */
+  function holdLogout(): () => void {
+    let finish!: () => void;
+    vi.mocked(authApi.logout).mockReturnValueOnce(
+      new Promise<void>((resolve) => (finish = resolve)),
+    );
+    return () => finish();
+  }
+
+  it("says it's logging out until the server answers", async () => {
     await loginAdmin();
-    let resolveLogout!: () => void;
-    const logoutPromise = new Promise<void>((resolve) => {
-      resolveLogout = resolve;
-    });
-    vi.mocked(authApi.logout).mockReturnValueOnce(logoutPromise);
+    const finish = holdLogout();
     const c = useDashboardLayoutController();
-    expect(c.loggingOut.value).toBe(false);
-    const callPromise = c.logout();
+
+    const pending = c.logout();
     expect(c.loggingOut.value).toBe(true);
-    resolveLogout();
-    await callPromise;
+    finish();
+    await pending;
     expect(c.loggingOut.value).toBe(false);
-    expect(authApi.logout).toHaveBeenCalledTimes(1);
+  });
+
+  it("routes to the login screen after logging out", async () => {
+    await loginAdmin();
+    vi.mocked(authApi.logout).mockResolvedValueOnce(undefined);
+    const c = useDashboardLayoutController();
+
+    await c.logout();
     expect(routerPush).toHaveBeenCalledWith({ name: "login" });
-    expect(useAuthStore().isAuthenticated).toBe(false);
+  });
+
+  it("sends one logout while one is already running", async () => {
+    await loginAdmin();
+    const finish = holdLogout();
+    const c = useDashboardLayoutController();
+
+    const first = c.logout();
+    const second = c.logout();
+    finish();
+    await Promise.all([first, second]);
+    expect(authApi.logout).toHaveBeenCalledTimes(1);
   });
 
   it("still routes to login when the logout API fails", async () => {
