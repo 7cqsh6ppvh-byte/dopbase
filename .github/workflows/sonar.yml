@@ -92,9 +92,25 @@ jobs:
       - name: Build Admin UI
         run: bun run build:ui
 
+      # Tests that stop the server binary can kill it while it writes its
+      # profile at exit, and llvm-profdata refuses to merge a run that has a
+      # truncated profile. Those profiles are dropped with a warning, so the
+      # report loses that one process's coverage instead of failing.
       - name: Rust coverage
         working-directory: app
-        run: cargo llvm-cov --locked --all-targets --all-features --lcov --output-path target/lcov.info
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo llvm-cov --no-report --locked --all-targets --all-features
+          host="$(rustc -vV | sed -n 's/^host: //p')"
+          profdata="$(rustc --print sysroot)/lib/rustlib/${host}/bin/llvm-profdata"
+          for profile in target/llvm-cov-target/*.profraw; do
+            if ! "$profdata" show "$profile" > /dev/null 2>&1; then
+              echo "::warning::Dropping unreadable coverage profile ${profile}"
+              rm -f -- "$profile"
+            fi
+          done
+          cargo llvm-cov report --lcov --output-path target/lcov.info
 
       - name: Clippy report
         working-directory: app
