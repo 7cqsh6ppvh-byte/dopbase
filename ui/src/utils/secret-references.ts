@@ -162,7 +162,7 @@ export function suggestKeys(
   const needle = typed.toLowerCase();
   const starts: string[] = [];
   const contains: string[] = [];
-  for (const key of [...keys].sort()) {
+  for (const key of [...keys].sort((a, b) => a.localeCompare(b))) {
     const lower = key.toLowerCase();
     if (lower.startsWith(needle)) starts.push(key);
     else if (needle !== "" && lower.includes(needle)) contains.push(key);
@@ -218,7 +218,7 @@ export function closestKey(
   keys: Iterable<string>,
 ): string | null {
   let best: { key: string; score: number } | null = null;
-  for (const key of [...keys].sort()) {
+  for (const key of [...keys].sort((a, b) => a.localeCompare(b))) {
     if (key === name) continue;
     const score = distance(name, key);
     const prefix = key.startsWith(name) || name.startsWith(key);
