@@ -2,7 +2,15 @@
 
 All notable changes to Dopbase are documented in this file.
 
-## 0.2.2 - Unreleased
+## 0.2.2 - 2026-11-29
+
+[Dopbase](https://dopbase.com) 0.2.2 adds `dopbase run --command` for shell
+strings, and secret references such as `${DB_PASS}`, which stay off until
+`DOPBASE_SECRET_REFERENCES=true`. The **Secrets** table can copy key names, and
+token names are optional. The server no longer runs in the background and the
+**Editor** view is off by default, both listed under **Note**. The database
+migrates on first start and 0.2.1 won't open it afterwards, so take a backup
+before you upgrade.
 
 ### Added
 
@@ -167,6 +175,8 @@ All notable changes to Dopbase are documented in this file.
 
 ### Note
 
+- **Breaking:** 0.2.2 migrates the database when it starts, and 0.2.1 won't
+  start on it afterwards. Take a backup before you upgrade.
 - **Breaking:** Dopbase no longer runs the server in the background.
   `server start --background`, `server stop`, `server restart` and
   `server logs` print what to use instead and exit 1. Run `dopbase server start`
