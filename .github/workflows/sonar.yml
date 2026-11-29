@@ -1,0 +1,109 @@
+name: Sonar
+
+# A pull request into a release branch has to pass the SonarQube Cloud
+# quality gate. The pushes analyse main and the release branches, which a
+# pull request's new code is measured against.
+on:
+  pull_request:
+    branches:
+      - "release/*"
+  push:
+    branches:
+      - main
+      - "release/*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sonar-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  BUN_VERSION: "1.4.0"
+  CARGO_TERM_COLOR: always
+  RUST_VERSION: "1.98.0"
+
+jobs:
+  sonar:
+    name: Sonar quality gate
+    # Pull requests from forks get no secrets, so SONAR_TOKEN would be empty.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      # Sonar reads the full history to tell new code from old and to blame
+      # each issue on its commit.
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install Rust
+        shell: bash
+        run: |
+          rustup toolchain install "${RUST_VERSION}" \
+            --profile minimal \
+            --component clippy \
+            --component llvm-tools-preview
+          rustup default "${RUST_VERSION}"
+
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: cargo-llvm-cov
+
+      # Coverage builds are instrumented, so they get their own cache and
+      # don't evict the CI job's.
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          workspaces: app -> target
+          key: sonar
+          cache-workspace-crates: false
+
+      - name: Install Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Cache Bun downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ env.BUN_VERSION }}-${{ hashFiles('bun.lock') }}
+          restore-keys: bun-${{ runner.os }}-${{ env.BUN_VERSION }}-
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      # Vitest writes paths relative to ui/, and Sonar resolves them from the
+      # repository root.
+      - name: UI coverage
+        shell: bash
+        run: |
+          set -euo pipefail
+          bun run --cwd ui test:coverage
+          sed -i 's#^SF:src/#SF:ui/src/#' ui/coverage/lcov.info
+
+      # The server embeds the Admin UI from ui/dist/ at compile time.
+      - name: Build Admin UI
+        run: bun run build:ui
+
+      - name: Rust coverage
+        working-directory: app
+        run: cargo llvm-cov --locked --all-targets --all-features --lcov --output-path target/lcov.info
+
+      - name: Clippy report
+        working-directory: app
+        run: cargo clippy --locked --all-targets --all-features --message-format=json > target/clippy-report.json
+
+      - name: Scan and wait for the quality gate
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        with:
+          args: >
+            -Dsonar.qualitygate.wait=true
