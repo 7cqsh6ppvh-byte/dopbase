@@ -2,7 +2,11 @@ name: Sonar
 
 # A pull request into a release branch has to pass the SonarQube Cloud
 # quality gate. The pushes analyse main and the release branches, which a
-# pull request's new code is measured against.
+# pull request's new code is measured against. Sonar reads app/ and ui/
+# only, so a change elsewhere skips the analysis. On pull requests the skip
+# happens in the job, not in the trigger: a skipped job counts as passed
+# for a required check, but a workflow that never starts leaves the check
+# waiting forever.
 on:
   pull_request:
     branches:
@@ -11,6 +15,11 @@ on:
     branches:
       - main
       - "release/*"
+    paths:
+      - "app/**"
+      - "ui/**"
+      - sonar-project.properties
+      - .github/workflows/sonar.yml
   workflow_dispatch:
 
 permissions:
@@ -26,10 +35,44 @@ env:
   RUST_VERSION: "1.98.0"
 
 jobs:
+  changes:
+    name: Detect changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      sonar: ${{ steps.filter.outputs.sonar }}
+    steps:
+      # A pull request run checks out the merge commit. Its first parent is
+      # the base branch, so two commits are enough to list what changed.
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Pick whether to analyse
+        id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          sonar=true
+          if [[ "$EVENT_NAME" == pull_request ]]; then
+            files=$(git diff --name-only HEAD^1 HEAD)
+            if ! grep -qE '^(app|ui)/|^(sonar-project\.properties|\.github/workflows/sonar\.yml)$' <<<"$files"; then
+              sonar=false
+            fi
+          fi
+          echo "sonar=$sonar" | tee -a "$GITHUB_OUTPUT"
+
   sonar:
     name: Sonar quality gate
+    needs: changes
     # Pull requests from forks get no secrets, so SONAR_TOKEN would be empty.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: >-
+      needs.changes.outputs.sonar == 'true' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
