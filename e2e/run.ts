@@ -219,6 +219,14 @@ async function main(): Promise<number> {
   if (args.agent) env.E2E_AGENT = "1";
   if (args.keep) env.E2E_KEEP = "1";
   if (args.grep) env.E2E_GREP = args.grep;
+  // node:sqlite (used by the audit tamper tests) is still experimental and
+  // prints a warning on first load in every worker.
+  env.NODE_OPTIONS = [
+    process.env.NODE_OPTIONS,
+    "--disable-warning=ExperimentalWarning",
+  ]
+    .filter(Boolean)
+    .join(" ");
   const testExit = spawnSync(
     join(ROOT, "e2e/node_modules/.bin/playwright"),
     playwrightArgs,
