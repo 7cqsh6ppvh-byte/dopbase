@@ -16,9 +16,25 @@ All notable changes to Dopbase are documented in this file.
   every key the filter shows. **Copy names** copies just the picked names, one
   per line, ready to paste into a chat with an AI.
 - A copy icon next to each key copies its name.
+- A secret's value can use another secret from the same environment: write
+  `${DB_PASS}` and `dopbase run` fills it in, so a password changed once
+  reaches every URL built from it. `${PORT:-5432}` falls back to 5432 when
+  `PORT` is missing or empty, and a name that matches no secret stays as text.
+  It is off until the server starts with `DOPBASE_SECRET_REFERENCES=true`. See
+  [Secret references](docs/guide/secret-references.md).
+- `dopbase export` writes the values apps get, and `--raw` writes them as
+  stored, with `${KEY}` left in place. **Export** in the web app has a
+  **Keep references** box for the same.
+- With references on, typing `${` in a value or in the `.env` editor lists the
+  keys of the environment, references are coloured, and a name that matches no
+  secret gets a note with the closest key. A revealed value that has references
+  gets a **Show references** switch; turn it on to see the value apps get.
 
 ### Improvement
 
+- Hovering a hidden value says a click reveals it for 30 seconds and logs it.
+  The countdown on a revealed value now reads **Hide in 28s**, and clicking it
+  hides the value.
 - `dopbase run` skips a stored secret named `ZDOTDIR` unless `--only` names
   it, because zsh loads code from that folder.
 - With no terminal, `dopbase run --mount` sends a stop signal to the command's

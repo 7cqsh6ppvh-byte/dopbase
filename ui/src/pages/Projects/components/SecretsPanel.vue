@@ -57,6 +57,7 @@ import {
 } from "~/utils/file-secret";
 import { NARROW_SCREEN, useMediaQuery } from "~/composable";
 import { reaches } from "~/services/access.api";
+import { useAuthStore } from "~/stores/auth.store";
 import type { Level } from "~/services/access.api";
 import { ApiError } from "~/services/http.client";
 import { isValidSecretKey } from "~/utils/validation";
@@ -126,6 +127,8 @@ const {
   revealedValue,
   revealedFile,
   revealCountdown,
+  showReferences,
+  revealedResolved,
   hideRevealed,
   reveal,
   editorHiddenFiles,
@@ -464,6 +467,27 @@ const hiddenFilesNote = computed(() => {
         ]
       : keys;
   return `${formatList(named)} are left out and stay as they are when you save.`;
+});
+
+const auth = useAuthStore();
+
+/** Text secrets a `${KEY}` reference can name, while references are on. */
+const referenceKeys = computed<string[] | null>(() => {
+  if (!auth.secretReferences) return null;
+  return (secrets.value ?? [])
+    .filter((secret) => !secret.file)
+    .map((secret) => secret.key);
+});
+const referenceKeySet = computed(() =>
+  referenceKeys.value ? new Set(referenceKeys.value) : null,
+);
+/** What the open form may name: every text secret but its own key. */
+const formReferenceKeys = computed<string[] | null>(() => {
+  const keys = referenceKeys.value;
+  const current = form.value;
+  if (!keys || !current) return null;
+  const own = current.mode === "edit" ? current.secret.key : current.key.trim();
+  return keys.filter((key) => key !== own);
 });
 
 /** The secret a new one would overwrite, when its key is already taken. */
@@ -893,6 +917,10 @@ async function confirmDelete(): Promise<void> {
                     "
                     :revealed-file="revealedFile"
                     :countdown="revealCountdown"
+                    :reference-keys="referenceKeySet"
+                    :show-references="showReferences"
+                    :resolved-value="revealedResolved"
+                    @update:show-references="controller.setShowReferences"
                     @reveal="reveal(secret.key)"
                     @hide="hideRevealed()"
                     @download="controller.downloadRevealed()" />
@@ -912,6 +940,10 @@ async function confirmDelete(): Promise<void> {
                     "
                     :revealed-file="revealedFile"
                     :countdown="revealCountdown"
+                    :reference-keys="referenceKeySet"
+                    :show-references="showReferences"
+                    :resolved-value="revealedResolved"
+                    @update:show-references="controller.setShowReferences"
                     @reveal="reveal(secret.key)"
                     @hide="hideRevealed()"
                     @download="controller.downloadRevealed()" />
@@ -1098,6 +1130,8 @@ async function confirmDelete(): Promise<void> {
           :disabled="editorSaving"
           :dirty="editorDirty"
           :subtitle="environmentName"
+          :references="auth.secretReferences"
+          :environment-name="environmentName"
           @save="saveDraft" />
 
         <DbAlert v-if="editorError">
@@ -1218,6 +1252,8 @@ async function confirmDelete(): Promise<void> {
               ? 'This secret will be saved with an empty value.'
               : 'Sent over HTTPS and stored encrypted, it is never shown in listings.'
           "
+          :reference-keys="formReferenceKeys"
+          :environment-name="environmentName"
           @update:kind="onFormKind"
           @update:model-value="onFormValue"
           @update:file="onFormFile" />
@@ -1296,6 +1332,7 @@ async function confirmDelete(): Promise<void> {
       :environment-name="environmentName"
       :project-name="projectName"
       :action="controller.exportSecretsFile"
+      :references="auth.secretReferences"
       @close="showExport = false" />
   </div>
 </template>

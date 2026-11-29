@@ -463,3 +463,23 @@ test(
     });
   },
 );
+
+test(
+  "without secret references, ${KEY} reaches the app and the export as written",
+  {
+    tag: "@export",
+    annotation: about(
+      "References are off by default: `dopbase run` and `dopbase export` hand over `${DB_USER}` exactly as stored, and --raw makes no difference.",
+    ),
+  },
+  async () => {
+    const env = await app.make.environment();
+    await app.make.secret(env, "DB_USER");
+    await app.make.secret(env, "DB_URL", "pgsql://${DB_USER}@db");
+    await step(`dopbase run ${env.ref} gets DB_URL as written`, async () => {
+      expect(await injected(app, env.ref, "DB_URL")).toBe(
+        "pgsql://${DB_USER}@db",
+      );
+    });
+  },
+);

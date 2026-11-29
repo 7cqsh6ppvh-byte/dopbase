@@ -14,9 +14,9 @@ use crate::constants::config::{
   DEFAULT_AUDIT_RETENTION_DAYS, DEFAULT_PORT, DEFAULT_SECRET_HISTORY_VERSIONS,
   ENV_AUDIT_RETENTION_DAYS, ENV_DATA_DIR, ENV_DOCS, ENV_HOST, ENV_MASTER_KEY_PATH, ENV_PORT,
   ENV_PUBLIC_URL, ENV_RBAC, ENV_RBAC_MAX_USERS, ENV_RBAC_ROLES, ENV_SECRET_HISTORY_VERSIONS,
-  ENV_SHUTDOWN_GRACE_SECONDS, ENV_SSO, ENV_TRUSTED_PROXIES, ENV_UPDATE_CHECK, ENV_WEB_UI,
-  MASTER_KEY_FILENAME, MAX_SECRET_HISTORY_VERSIONS, MIN_SECRET_HISTORY_VERSIONS,
-  SERVER_CONFIG_FILENAME, SERVER_HOST_PLACEHOLDER,
+  ENV_SECRET_REFERENCES, ENV_SHUTDOWN_GRACE_SECONDS, ENV_SSO, ENV_TRUSTED_PROXIES,
+  ENV_UPDATE_CHECK, ENV_WEB_UI, MASTER_KEY_FILENAME, MAX_SECRET_HISTORY_VERSIONS,
+  MIN_SECRET_HISTORY_VERSIONS, SERVER_CONFIG_FILENAME, SERVER_HOST_PLACEHOLDER,
 };
 pub use crate::constants::config::{DEFAULT_BIND_ADDRESS, DEFAULT_PUBLIC_URL};
 
@@ -121,6 +121,7 @@ struct ServerConfigFile {
   rbac: Option<bool>,
   rbac_roles: Option<bool>,
   rbac_max_users: Option<u32>,
+  secret_references: Option<bool>,
   master_key: Option<MasterKeyConfigFile>,
 }
 
@@ -149,6 +150,7 @@ pub struct EnvironmentOverrides {
   pub rbac: Option<String>,
   pub rbac_roles: Option<String>,
   pub rbac_max_users: Option<String>,
+  pub secret_references: Option<String>,
   pub master_key_path: Option<PathBuf>,
 }
 
@@ -170,6 +172,7 @@ impl EnvironmentOverrides {
       rbac: env::var(ENV_RBAC).ok(),
       rbac_roles: env::var(ENV_RBAC_ROLES).ok(),
       rbac_max_users: env::var(ENV_RBAC_MAX_USERS).ok(),
+      secret_references: env::var(ENV_SECRET_REFERENCES).ok(),
       master_key_path: env::var_os(ENV_MASTER_KEY_PATH).map(PathBuf::from),
     }
   }
@@ -333,6 +336,9 @@ impl ServerConfig {
     if let Some(value) = file.rbac_max_users {
       self.features.max_users = value;
     }
+    if let Some(value) = file.secret_references {
+      self.features.secret_references = value;
+    }
     if let Some(master_key) = file.master_key {
       if let Some(value) = master_key.provider {
         self.master_key.provider = value;
@@ -393,6 +399,10 @@ impl ServerConfig {
       self.features.max_users = value
         .parse()
         .context("invalid DOPBASE_RBAC_MAX_USERS, use 0 for no limit")?;
+    }
+    if let Some(value) = environment.secret_references {
+      self.features.secret_references =
+        value.parse().context("invalid DOPBASE_SECRET_REFERENCES")?;
     }
     if let Some(value) = environment.master_key_path {
       self.master_key.path = value;

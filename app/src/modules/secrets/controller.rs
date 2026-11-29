@@ -132,13 +132,14 @@ pub async fn delete(
 ///
 /// Decrypt and return a secret value. Requires recent password
 /// authentication and the CSRF header for browser sessions. The access is
-/// recorded in the audit log.
+/// recorded in the audit log. With `references=resolve`, the value's
+/// `${KEY}` references are filled in while secret references are on.
 #[utoipa::path(
   post,
   path = crate::constants::api::secrets::REVEAL,
   tag = "secrets",
   security(("bearerAuth" = []), ("cookieAuth" = [])),
-  params(("environment_id" = String, Path, description = "Environment id"), ("key" = String, Path, description = "Secret key")),
+  params(("environment_id" = String, Path, description = "Environment id"), ("key" = String, Path, description = "Secret key"), RevealQuery),
   responses(
     (status = 200, description = "Secret value revealed", body = inline(HttpResponseFormat<RevealedSecret>)),
     (status = 401, description = "Authentication is required", body = crate::http::ErrorBody),
@@ -151,10 +152,11 @@ pub async fn reveal(
   headers: HeaderMap,
   identity: AuthIdentity,
   Path((id, key)): Path<(String, String)>,
+  Query(query): Query<RevealQuery>,
 ) -> Result<HttpResponse<RevealedSecret>, SecretError> {
   require_mutation(&identity, &headers)?;
   Ok(HttpResponse::ok(
-    service::reveal(&state, &identity, &id, &key).await?,
+    service::reveal(&state, &identity, &id, &key, query.references).await?,
     "SECRET_REVEALED",
   ))
 }
@@ -328,7 +330,9 @@ pub async fn layout(
 ///
 /// Decrypt and return every secret with layout and revision from one snapshot.
 /// `files` says which entries are files. With `?files=exclude` file secrets
-/// are left out and never decrypted.
+/// are left out and never decrypted. With `?references=resolve` and secret
+/// references on, `${KEY}` references are filled in; otherwise values come
+/// back as stored.
 /// Browser sessions require recent password authentication and the CSRF header.
 /// Runner tokens may export only their assigned environment.
 /// Every successful export is recorded in the audit log.
@@ -356,7 +360,7 @@ pub async fn export(
     require_mutation(&identity, &headers)?;
   }
   Ok(HttpResponse::ok(
-    service::export(&state, &identity, &id, query.files).await?,
+    service::export(&state, &identity, &id, query.files, query.references).await?,
     "SECRETS_EXPORTED",
   ))
 }

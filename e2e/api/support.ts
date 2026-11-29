@@ -16,11 +16,15 @@ import { ApiClient } from "../harness/api.ts";
 import type { Level } from "../harness/helpers.ts";
 import { startServer } from "../harness/server.ts";
 
-/** Every optional feature on: people and groups, custom roles, SSO. */
+/**
+ * Every optional feature on: people and groups, custom roles, SSO and
+ * secret references.
+ */
 export const ALL_FEATURES: Record<string, string> = {
   DOPBASE_RBAC: "true",
   DOPBASE_RBAC_ROLES: "true",
   DOPBASE_SSO: "true",
+  DOPBASE_SECRET_REFERENCES: "true",
 };
 
 export const QUIET = { record: false } as const;

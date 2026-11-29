@@ -95,6 +95,14 @@
 # Environment: DOPBASE_RBAC_MAX_USERS
 # rbac_max_users = 0
 
+# Let a secret's value use other secrets from the same environment, as in
+# DB_URL = "pgsql://${DB_USER}:${DB_PASS}@db". Apps get the value filled in;
+# ${PORT:-5432} uses 5432 when PORT is missing or empty. While this is off,
+# values go out exactly as stored.
+# Accepts: true or false. Default: false.
+# Environment: DOPBASE_SECRET_REFERENCES
+# secret_references = false
+
 # Master encryption key settings.
 # Uncomment the table header before enabling settings below.
 # [master_key]

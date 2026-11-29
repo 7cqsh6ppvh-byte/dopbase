@@ -444,3 +444,105 @@ async fn a_polling_runner_writes_last_used_at_at_most_once_a_minute() {
   assert!(last_used(&state, &id).await.unwrap() > old);
   state.db.close().await;
 }
+
+/// Puts a text file secret.
+async fn set_file(
+  router: &Router,
+  root: &super::grants_access::Person,
+  environment_id: &str,
+  key: &str,
+  value: &str,
+) {
+  let (status, body) = send(
+    router,
+    "PUT",
+    &format!("/api/v1/environments/{environment_id}/secrets/{key}"),
+    root.cli(),
+    Some(json!({"value":value,"file":{"name":"cert.pem","encoding":"text"}})),
+  )
+  .await;
+  assert_eq!(status, 200, "{body}");
+}
+
+fn values(body: &Value) -> std::collections::BTreeMap<String, String> {
+  body["data"]["entries"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .map(|entry| {
+      (
+        entry["key"].as_str().unwrap().to_owned(),
+        entry["value"].as_str().unwrap().to_owned(),
+      )
+    })
+    .collect()
+}
+
+#[tokio::test]
+async fn references_are_filled_in_only_while_the_flag_is_on() {
+  let (_dir, state, router) = test_app().await;
+  let (root, env) = instance(&state, &router).await;
+  let dev = &env["payments/dev"];
+  for (key, value) in [
+    ("DB_USER", "app"),
+    ("DB_PASS", "s3cret"),
+    ("DB_URL", "pgsql://${DB_USER}:${DB_PASS}@db:5432"),
+    ("BACKUP_CMD", "tar -czf ${HOME}/backup.tgz /data"),
+    ("PORT", "${MISSING_PORT:-5432}"),
+    ("CERT_OR_NONE", "${TLS_CERT:-none}"),
+  ] {
+    assert_eq!(set_secret(&router, &root, dev, key, value).await, 200);
+  }
+  set_file(&router, &root, dev, "TLS_CERT", "cert for ${DB_USER}").await;
+  let (token, _) = runner(&router, &root, dev).await;
+
+  // On, as `Features::all()` has it: final values.
+  let (status, body, headers) = fetch(&router, &token, None).await;
+  assert_eq!(status, 200, "{body}");
+  let on = values(&body);
+  assert_eq!(on["DB_URL"], "pgsql://app:s3cret@db:5432");
+  assert_eq!(on["BACKUP_CMD"], "tar -czf ${HOME}/backup.tgz /data");
+  assert_eq!(on["PORT"], "5432");
+  assert_eq!(on["CERT_OR_NONE"], "none");
+  assert_eq!(on["TLS_CERT"], "cert for ${DB_USER}");
+  let on_tag = headers[header::ETAG].to_str().unwrap().to_owned();
+
+  // A signed-in `dopbase run` reads the other runtime route: same values.
+  let (status, signed_in) = send(
+    &router,
+    "GET",
+    &format!("/api/v1/environments/{dev}/secrets/runtime"),
+    root.cli(),
+    None,
+  )
+  .await;
+  assert_eq!(status, 200, "{signed_in}");
+  assert_eq!(values(&signed_in), on);
+
+  // After a restart with the flag off, the old tag no longer matches and
+  // values go out as written.
+  let off = with_features(
+    &state,
+    app::services::features::Features {
+      secret_references: false,
+      ..app::services::features::Features::all()
+    },
+  );
+  let (status, body, headers) = fetch(&off, &token, Some(&on_tag)).await;
+  assert_eq!(status, 200, "a flag change ends the run of 304s: {body}");
+  let written = values(&body);
+  assert_eq!(written["DB_URL"], "pgsql://${DB_USER}:${DB_PASS}@db:5432");
+  assert_eq!(written["PORT"], "${MISSING_PORT:-5432}");
+  let off_tag = headers[header::ETAG].to_str().unwrap().to_owned();
+  assert_ne!(off_tag, on_tag);
+  let (status, _, _) = fetch(&off, &token, Some(&off_tag)).await;
+  assert_eq!(status, 304);
+
+  // Changing DB_PASS reaches DB_URL with no edit to it.
+  assert_eq!(
+    set_secret(&router, &root, dev, "DB_PASS", "rotated").await,
+    200
+  );
+  let (_, body, _) = fetch(&router, &token, None).await;
+  assert_eq!(values(&body)["DB_URL"], "pgsql://app:rotated@db:5432");
+}

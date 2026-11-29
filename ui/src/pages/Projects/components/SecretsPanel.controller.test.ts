@@ -167,6 +167,79 @@ describe("useSecretsPanelController", () => {
     }
   });
 
+  it("fills in references with a second reveal, once, keeping the countdown", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(secretsApi.revealSecret)
+        .mockResolvedValueOnce({
+          key: "DATABASE_URL",
+          value: "postgres://${DB_USER}@db",
+          version: 2,
+        })
+        .mockResolvedValueOnce({
+          key: "DATABASE_URL",
+          value: "postgres://app@db",
+          version: 2,
+        });
+      const c = makeController();
+      await c.reveal("DATABASE_URL");
+      expect(c.showReferences.value).toBe(false);
+      await vi.advanceTimersByTimeAsync(5000);
+
+      await c.setShowReferences(true);
+      expect(secretsApi.revealSecret).toHaveBeenLastCalledWith(
+        "env_1",
+        "DATABASE_URL",
+        { resolve: true },
+      );
+      expect(c.showReferences.value).toBe(true);
+      expect(c.revealedResolved.value).toBe("postgres://app@db");
+      expect(c.revealedValue.value).toBe("postgres://${DB_USER}@db");
+      expect(c.revealCountdown.value).toBe("25s");
+
+      // Flipping back and forth asks the server only once.
+      await c.setShowReferences(false);
+      await c.setShowReferences(true);
+      expect(secretsApi.revealSecret).toHaveBeenCalledTimes(2);
+
+      // Hiding forgets both, and the next reveal starts as stored.
+      c.hideRevealed();
+      expect(c.revealedResolved.value).toBeNull();
+      expect(c.showReferences.value).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("drops a filled-in value that arrives after the reveal was hidden", async () => {
+    let answer!: (value: secretsApi.RevealedSecret) => void;
+    vi.mocked(secretsApi.revealSecret)
+      .mockResolvedValueOnce({
+        key: "DATABASE_URL",
+        value: "postgres://${DB_USER}@db",
+        version: 2,
+      })
+      .mockReturnValueOnce(new Promise((resolve) => (answer = resolve)))
+      .mockResolvedValueOnce({
+        key: "DATABASE_URL",
+        value: "postgres://${DB_USER}@db",
+        version: 2,
+      });
+    const c = makeController();
+    await c.reveal("DATABASE_URL");
+    const pending = c.setShowReferences(true);
+    // A second click while the first is on its way asks nothing more.
+    await c.setShowReferences(true);
+    expect(secretsApi.revealSecret).toHaveBeenCalledTimes(2);
+
+    c.hideRevealed();
+    await c.reveal("DATABASE_URL");
+    answer({ key: "DATABASE_URL", value: "postgres://app@db", version: 2 });
+    await pending;
+    expect(c.revealedResolved.value).toBeNull();
+    expect(c.showReferences.value).toBe(false);
+  });
+
   it("hideRevealed drops the plaintext immediately", async () => {
     vi.useFakeTimers();
     try {

@@ -26,6 +26,9 @@ pub struct ExportArgs {
   /// Overwrite the output file if it already exists.
   #[arg(long)]
   pub force: bool,
+  /// Write values as stored, with `${KEY}` references left in place.
+  #[arg(long)]
+  pub raw: bool,
 }
 
 pub(crate) const HELP: &str = "\
@@ -35,4 +38,5 @@ Examples:
   dopbase export payment-service/production --output secrets.json
   dopbase export payment-service/production --stdout --format yaml
   dopbase export payment-service/production --stdout --format docker
+  dopbase export payment-service/production --stdout --raw
 ";

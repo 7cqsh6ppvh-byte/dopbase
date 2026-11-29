@@ -279,7 +279,10 @@ async fn without_custom_roles_holders_keep_theirs_but_nobody_new_gets_one() {
       .any(|role| role["id"] == viewer.as_str())
   );
   let (_, session) = send(&off, "GET", "/api/v1/auth/session", root.browser(), None).await;
-  assert_eq!(session["data"]["features"], json!(["sso", "rbac"]));
+  assert_eq!(
+    session["data"]["features"],
+    json!(["sso", "rbac", "secret_references"])
+  );
   assert!(
     !session["data"]["capabilities"]
       .as_array()
