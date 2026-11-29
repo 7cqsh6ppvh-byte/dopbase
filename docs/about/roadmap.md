@@ -59,6 +59,7 @@ Done so far:
 - Access granted per project and per environment, with protected environments
 - Personal tokens, and AI agent accounts with an accountable owner in place of
   service accounts
+- Secret references such as `${DB_PASS}`, off by default
 
 Still to come:
 
@@ -77,7 +78,7 @@ pipelines and containers, and lets the master key live in a cloud key service.
 - Environment inheritance
 - GitHub Actions and GitLab CI integrations
 - Docker workflows
-- Webhooks and secret references
+- Webhooks
 - PostgreSQL as a storage backend next to SQLite
 - SDKs for Node.js, Python, and Go
 
