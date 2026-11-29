@@ -32,7 +32,5 @@ export function ssoErrorMessage(reason: unknown): string | null {
   if (typeof reason !== "string" || reason === "") return null;
   // `reason` comes from the URL, so a name like `toString` must not reach
   // the object's prototype.
-  return Object.hasOwn(messages, reason)
-    ? messages[reason]!
-    : messages.failed!;
+  return Object.hasOwn(messages, reason) ? messages[reason]! : messages.failed!;
 }
