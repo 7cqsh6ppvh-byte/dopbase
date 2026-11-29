@@ -1273,7 +1273,10 @@ async fn turning_sso_off_hides_it_and_brings_password_sign_in_back() {
   }
   let (status, session, _) = send(&off, "GET", "/api/v1/auth/session", &[root.0], None, None).await;
   assert_eq!(status, 200, "{session}");
-  assert_eq!(session["data"]["features"], json!(["rbac", "rbac.roles"]));
+  assert_eq!(
+    session["data"]["features"],
+    json!(["rbac", "rbac.roles", "secret_references", "secret_editor"])
+  );
   assert_eq!(session["data"]["ssoConfirmation"], Value::Null);
   let capabilities = session["data"]["capabilities"].as_array().unwrap();
   assert!(!capabilities.contains(&json!("sso.manage")), "{session}");

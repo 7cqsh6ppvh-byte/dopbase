@@ -88,6 +88,60 @@ fn run_preserves_child_token_flags_after_the_separator() {
 }
 
 #[test]
+fn run_takes_a_shell_string_with_c_or_command() {
+  for flag in ["-c", "--command"] {
+    let cli = Cli::try_parse_from([
+      "dopbase",
+      "run",
+      "env_482731",
+      flag,
+      "npm run migrate && npm start",
+    ])
+    .unwrap();
+    let Command::Run(RunArgs {
+      environment,
+      shell_command,
+      command,
+      ..
+    }) = cli.command
+    else {
+      panic!("expected run command");
+    };
+    assert_eq!(environment.as_deref(), Some("env_482731"));
+    assert_eq!(
+      shell_command.as_deref(),
+      Some("npm run migrate && npm start")
+    );
+    assert!(command.is_empty());
+  }
+  // Both forms still parse: `run` refuses them before signing in, with a
+  // message that names both.
+  let cli = Cli::try_parse_from(["dopbase", "run", "-c", "true", "--", "true"]).unwrap();
+  let Command::Run(RunArgs {
+    shell_command,
+    command,
+    ..
+  }) = cli.command
+  else {
+    panic!("expected run command");
+  };
+  assert_eq!(shell_command.as_deref(), Some("true"));
+  assert_eq!(command, ["true"]);
+  // `-c` after `--` belongs to the child.
+  let cli = Cli::try_parse_from(["dopbase", "run", "--", "sh", "-c", "exit 7"]).unwrap();
+  let Command::Run(RunArgs {
+    shell_command,
+    command,
+    ..
+  }) = cli.command
+  else {
+    panic!("expected run command");
+  };
+  assert_eq!(shell_command, None);
+  assert_eq!(command, ["sh", "-c", "exit 7"]);
+}
+
+#[test]
 fn run_selection_flags_repeat_and_split_on_commas() {
   let cli = Cli::try_parse_from([
     "dopbase",
@@ -167,28 +221,33 @@ fn global_output_flag_works_before_or_after_the_command() {
   assert!(after.json);
 }
 
+// The commands that managed the background server still parse, with
+// whatever followed them, so an old script reaches the notice.
 #[test]
-fn server_logs_clean_flag_parses() {
-  let cli = Cli::try_parse_from(["dopbase", "server", "logs", "--clean"]).unwrap();
-  let Command::Server {
-    command: ServerCommand::Logs {
-      lines,
-      clean,
-      watch,
-    },
-  } = cli.command
-  else {
-    panic!("expected server logs");
-  };
-  assert_eq!(lines, 100);
-  assert!(clean);
-  assert!(!watch);
-}
-
-#[test]
-fn server_logs_rejects_follow_flags() {
-  assert!(Cli::try_parse_from(["dopbase", "server", "logs", "--follow"]).is_err());
-  assert!(Cli::try_parse_from(["dopbase", "server", "logs", "-f"]).is_err());
+fn removed_server_commands_still_parse_with_their_old_flags() {
+  for arguments in [
+    vec!["dopbase", "server", "logs", "--clean", "--watch"],
+    vec!["dopbase", "server", "logs", "--lines", "50"],
+    vec!["dopbase", "server", "stop", "--timeout", "30"],
+    vec!["dopbase", "server", "restart", "--timeout", "30"],
+    vec!["dopbase", "server", "up", "--port", "9000", "--docs"],
+    vec!["dopbase", "server", "down", "--timeout", "30"],
+  ] {
+    let cli = Cli::try_parse_from(arguments.clone()).unwrap();
+    assert!(
+      matches!(
+        cli.command,
+        Command::Server {
+          command: ServerCommand::Logs(_)
+            | ServerCommand::Stop(_)
+            | ServerCommand::Restart(_)
+            | ServerCommand::Up(_)
+            | ServerCommand::Down(_)
+        }
+      ),
+      "{arguments:?}"
+    );
+  }
 }
 
 #[test]
@@ -222,8 +281,9 @@ fn docs_flags_last_flag_wins() {
     command: ServerCommand::Start(args),
   } = cli.command
   else {
-    panic!("expected background server start");
+    panic!("expected server start");
   };
+  // `-b` is accepted so the handler can say it was removed.
   assert!(args.background);
   assert_eq!(args.launch.docs(), Some(true));
   let cli = Cli::try_parse_from(["dopbase", "server", "start"]).unwrap();
@@ -258,7 +318,7 @@ fn removed_server_forms_are_rejected() {
     vec!["dopbase", "serve"],
     vec!["dopbase", "stop"],
     vec!["dopbase", "server", "run"],
-    vec!["dopbase", "server", "start", "--background", "--supervised"],
+    vec!["dopbase", "server", "start", "--supervised"],
     vec![
       "dopbase",
       "server",
@@ -589,7 +649,7 @@ fn every_visible_argument_has_a_description() {
 fn missing_subcommands_show_contextual_help() {
   let cases: &[(&[&str], &str)] = &[
     (&["dopbase"], "Quickstart:"),
-    (&["dopbase", "server"], "dopbase server logs --watch"),
+    (&["dopbase", "server"], "dopbase server start --port 9000"),
     (&["dopbase", "client"], "dopbase client connect local"),
     (
       &["dopbase", "project"],
@@ -1096,9 +1156,11 @@ fn other_incomplete_commands_show_full_help() {
     &["dopbase", "env", "clone", "payment-service/local"],
     &["dopbase", "import"],
     &["dopbase", "export", "payment-service/production"],
-    &["dopbase", "token", "create", "payment-service/production"],
+    // The name is optional, so only the environment is missing here.
+    &["dopbase", "token", "create"],
     &["dopbase", "run"],
     &["dopbase", "run", "--"],
+    &["dopbase", "run", "env_482731"],
     &["dopbase", "admin", "reset-password"],
     &["dopbase", "admin", "passcode"],
     &["dopbase", "restore"],
@@ -1213,10 +1275,7 @@ fn parses_each_public_command_and_detects_missing_cases() {
   let cases: &[&[&str]] = &[
     &["dopbase", "server", "setup"],
     &["dopbase", "server", "start"],
-    &["dopbase", "server", "stop"],
-    &["dopbase", "server", "restart"],
     &["dopbase", "server", "status"],
-    &["dopbase", "server", "logs"],
     &[
       "dopbase",
       "client",
@@ -1316,11 +1375,7 @@ fn parses_each_public_command_and_detects_missing_cases() {
 
 #[test]
 fn no_web_ui_is_a_start_only_flag() {
-  for (extra, expected) in [
-    (vec![], false),
-    (vec!["--no-web-ui"], true),
-    (vec!["--background", "--no-web-ui"], true),
-  ] {
+  for (extra, expected) in [(vec![], false), (vec!["--no-web-ui"], true)] {
     let mut arguments = vec!["dopbase", "server", "start"];
     arguments.extend(extra);
     let cli = Cli::try_parse_from(arguments).unwrap();
@@ -1332,7 +1387,7 @@ fn no_web_ui_is_a_start_only_flag() {
     };
     assert_eq!(args.no_web_ui, expected);
   }
-  for command in ["setup", "restart", "stop", "status", "logs"] {
+  for command in ["setup", "status"] {
     assert!(Cli::try_parse_from(["dopbase", "server", command, "--no-web-ui"]).is_err());
   }
   assert!(Cli::try_parse_from(["dopbase", "server", "setup", "--web", "--no-web-ui"]).is_err());

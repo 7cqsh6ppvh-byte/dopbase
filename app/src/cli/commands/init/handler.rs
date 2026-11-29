@@ -26,7 +26,9 @@ pub(crate) async fn execute(
   match (args.target, args.from) {
     (Some(target), Some(from)) => explicit(server, target, from, args.format, json_output).await,
     (None, None) => interactive(server, args.format, json_output).await,
-    _ => unreachable!("clap requires init target and --from together"),
+    // clap enforces this already. Said again so the match needs no
+    // assumption about the argument definitions.
+    _ => bail!("pass PROJECT_NAME/ENVIRONMENT_NAME and --from together"),
   }
 }
 
@@ -74,7 +76,8 @@ async fn interactive(
     );
   }
   if format.is_some() {
-    unreachable!("clap requires --from when --format is present");
+    // clap enforces this already.
+    bail!("--format needs --from");
   }
   if !io::stdin().is_terminal() {
     bail!(

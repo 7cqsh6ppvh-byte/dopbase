@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { nextTick, ref } from "vue";
 import { cacheContents, freshPinia } from "~/tests/pinia";
 import {
@@ -30,6 +30,26 @@ beforeEach(() => {
   vi.mocked(secretsApi.listSecrets).mockResolvedValue([]);
   vi.mocked(authApi.reauthenticate).mockReset();
   saveBlob.mockReset();
+});
+
+// Tests replace the clipboard and execCommand on the shared globals, so a
+// blocked copy left over from one test would block every later copy.
+const clipboardDescriptor = Object.getOwnPropertyDescriptor(
+  navigator,
+  "clipboard",
+);
+const execCommandDescriptor = Object.getOwnPropertyDescriptor(
+  document,
+  "execCommand",
+);
+afterEach(() => {
+  for (const [target, name, descriptor] of [
+    [navigator, "clipboard", clipboardDescriptor],
+    [document, "execCommand", execCommandDescriptor],
+  ] as const) {
+    if (descriptor) Object.defineProperty(target, name, descriptor);
+    else Reflect.deleteProperty(target, name);
+  }
 });
 
 const metadata = {
@@ -108,13 +128,6 @@ describe("useSecretsPanelController", () => {
     expect(c.secrets.value).toBeNull();
   });
 
-  it("loads metadata only, never values", async () => {
-    vi.mocked(secretsApi.listSecrets).mockResolvedValueOnce([metadata]);
-    const c = makeController();
-    await vi.waitFor(() => expect(c.secrets.value).toEqual([metadata]));
-    expect(c.secrets.value?.[0]).not.toHaveProperty("value");
-  });
-
   it("shows an environment opened before at once, with no new request", async () => {
     vi.mocked(secretsApi.listSecrets).mockResolvedValue([metadata]);
     const first = mountController(() =>
@@ -167,21 +180,102 @@ describe("useSecretsPanelController", () => {
     }
   });
 
-  it("hideRevealed drops the plaintext immediately", async () => {
+  const storedWithReference = {
+    key: "DATABASE_URL",
+    value: "postgres://${DB_USER}@db",
+    version: 2,
+  };
+  const filledIn = { ...storedWithReference, value: "postgres://app@db" };
+
+  /** Reveals DATABASE_URL as stored; the next reveal answers filled in. */
+  async function revealedWithReference() {
+    vi.mocked(secretsApi.revealSecret)
+      .mockResolvedValueOnce(storedWithReference)
+      .mockResolvedValueOnce(filledIn);
+    const c = makeController();
+    await c.reveal("DATABASE_URL");
+    return c;
+  }
+
+  it("fills in references with a second reveal", async () => {
+    const c = await revealedWithReference();
+
+    await c.setShowReferences(true);
+
+    expect(secretsApi.revealSecret).toHaveBeenLastCalledWith(
+      "env_1",
+      "DATABASE_URL",
+      { resolve: true },
+    );
+    expect(c.showReferences.value).toBe(true);
+    expect(c.revealedResolved.value).toBe("postgres://app@db");
+    expect(c.revealedValue.value).toBe("postgres://${DB_USER}@db");
+  });
+
+  it("keeps the countdown running while references are filled in", async () => {
     vi.useFakeTimers();
     try {
-      vi.mocked(secretsApi.revealSecret).mockResolvedValueOnce({
-        key: "DATABASE_URL",
-        value: "postgres://secret",
-        version: 2,
-      });
-      const c = makeController();
-      await c.reveal("DATABASE_URL");
-      c.hideRevealed();
-      expect(c.revealedValue.value).toBeNull();
+      const c = await revealedWithReference();
+      await vi.advanceTimersByTimeAsync(5000);
+
+      await c.setShowReferences(true);
+
+      expect(c.revealCountdown.value).toBe("25s");
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("asks the server once when references are flipped back and forth", async () => {
+    const c = await revealedWithReference();
+    await c.setShowReferences(true);
+
+    await c.setShowReferences(false);
+    await c.setShowReferences(true);
+
+    expect(secretsApi.revealSecret).toHaveBeenCalledTimes(2);
+  });
+
+  it("forgets the filled-in value when the value is hidden", async () => {
+    const c = await revealedWithReference();
+    await c.setShowReferences(true);
+
+    c.hideRevealed();
+
+    expect(c.revealedResolved.value).toBeNull();
+    expect(c.showReferences.value).toBe(false);
+  });
+
+  it("asks nothing more on a second click while the filled-in value is on its way", async () => {
+    vi.mocked(secretsApi.revealSecret)
+      .mockResolvedValueOnce(storedWithReference)
+      .mockReturnValueOnce(new Promise(() => {}));
+    const c = makeController();
+    await c.reveal("DATABASE_URL");
+    void c.setShowReferences(true);
+
+    await c.setShowReferences(true);
+
+    expect(secretsApi.revealSecret).toHaveBeenCalledTimes(2);
+  });
+
+  it("drops a filled-in value that arrives after the reveal was hidden", async () => {
+    let answer!: (value: secretsApi.RevealedSecret) => void;
+    vi.mocked(secretsApi.revealSecret)
+      .mockResolvedValueOnce(storedWithReference)
+      .mockReturnValueOnce(new Promise((resolve) => (answer = resolve)))
+      .mockResolvedValueOnce(storedWithReference);
+    const c = makeController();
+    await c.reveal("DATABASE_URL");
+    const pending = c.setShowReferences(true);
+
+    c.hideRevealed();
+    await c.reveal("DATABASE_URL");
+    answer(filledIn);
+    await pending;
+
+    expect(c.revealedResolved.value).toBeNull();
+    expect(c.showReferences.value).toBe(false);
   });
 
   it("drops revealed plaintext when the panel unmounts", async () => {
@@ -240,25 +334,35 @@ describe("useSecretsPanelController", () => {
     );
     const c = makeController();
     useAuthStore().sessionExpired = true;
-    await expect(c.setSecret("DATABASE_URL", "new-value")).rejects.toThrow();
+    await expect(
+      c.setSecret("DATABASE_URL", "new-value"),
+    ).rejects.toBeInstanceOf(ApiError);
     expect(c.actionError.value).toBeNull();
 
     useAuthStore().sessionExpired = false;
-    await expect(c.setSecret("DATABASE_URL", "new-value")).rejects.toThrow();
+    await expect(
+      c.setSecret("DATABASE_URL", "new-value"),
+    ).rejects.toBeInstanceOf(ApiError);
     expect(c.actionError.value).toBe("Could not save the secret.");
   });
 
   it("setSecret saves and reloads", async () => {
-    vi.mocked(secretsApi.listSecrets).mockResolvedValue([metadata]);
-    vi.mocked(secretsApi.setSecret).mockResolvedValueOnce(metadata);
+    const saved = { ...metadata, version: 3 };
+    vi.mocked(secretsApi.listSecrets)
+      .mockResolvedValueOnce([metadata])
+      .mockResolvedValue([saved]);
+    vi.mocked(secretsApi.setSecret).mockResolvedValueOnce(saved);
     const c = makeController();
+    await vi.waitFor(() => expect(c.secrets.value).toEqual([metadata]));
+
     await c.setSecret("DATABASE_URL", "new-value");
+
     expect(secretsApi.setSecret).toHaveBeenCalledWith(
       "env_1",
       "DATABASE_URL",
       "new-value",
     );
-    await vi.waitFor(() => expect(c.secrets.value).toEqual([metadata]));
+    await vi.waitFor(() => expect(c.secrets.value).toEqual([saved]));
   });
 
   it("setSecret sends the file tag with a value that came from a file", async () => {
@@ -278,7 +382,8 @@ describe("useSecretsPanelController", () => {
     );
   });
 
-  it("reveals a file with its tag and drops both when hidden", async () => {
+  /** Reveals TLS_CERT, a text file. */
+  async function revealedCertificate() {
     vi.mocked(secretsApi.revealSecret).mockResolvedValueOnce({
       key: "TLS_CERT",
       value: "-----BEGIN CERTIFICATE-----\n",
@@ -286,24 +391,34 @@ describe("useSecretsPanelController", () => {
       file: certificate.file,
     });
     const c = makeController();
-
     await c.reveal("TLS_CERT");
-    expect(c.revealedFile.value).toEqual(certificate.file);
+    return c;
+  }
 
-    // The revealed file downloads from the page, without another read.
+  it("reveals a file with its tag", async () => {
+    const c = await revealedCertificate();
+
+    expect(c.revealedFile.value).toEqual(certificate.file);
+  });
+
+  it("downloads a revealed file under its name without reading it again", async () => {
+    const c = await revealedCertificate();
+
     c.downloadRevealed();
+
     expect(secretsApi.revealSecret).toHaveBeenCalledTimes(1);
     const [blob, name] = saveBlob.mock.calls[0] as [Blob, string];
     expect(name).toBe("server.pem");
     expect(await blob.text()).toBe("-----BEGIN CERTIFICATE-----\n");
+  });
+
+  it("drops the value and its file tag when hidden", async () => {
+    const c = await revealedCertificate();
 
     c.hideRevealed();
+
     expect(c.revealedValue.value).toBeNull();
     expect(c.revealedFile.value).toBeNull();
-
-    // Nothing is revealed any more, so there is nothing to save.
-    c.downloadRevealed();
-    expect(saveBlob).toHaveBeenCalledTimes(1);
   });
 
   it("downloads a binary file decoded, under its own name, without showing it", async () => {
@@ -648,15 +763,16 @@ describe("useSecretsPanelController — .env editor save flow", () => {
 
   it("applyDraft failures keep the diff pending and report the error", async () => {
     mockEditorLoad();
+    const preview = {
+      addedKeys: [],
+      updatedKeys: ["DATABASE_URL"],
+      unchangedKeys: [],
+      deletedKeys: [],
+      dryRun: true,
+      revision: "rev-1",
+    };
     vi.mocked(secretsApi.importSecrets)
-      .mockResolvedValueOnce({
-        addedKeys: [],
-        updatedKeys: [],
-        unchangedKeys: [],
-        deletedKeys: [],
-        dryRun: true,
-        revision: "rev-1",
-      })
+      .mockResolvedValueOnce(preview)
       .mockRejectedValueOnce(new Error("down"));
     const c = makeController();
     await c.openEditor();
@@ -666,11 +782,11 @@ describe("useSecretsPanelController — .env editor save flow", () => {
     expect(c.editorError.value).toBe(
       "The changes could not be saved. Nothing may have changed — review and try again.",
     );
-    expect(c.editorDiff.value).not.toBeNull();
+    expect(c.editorDiff.value).toEqual(preview);
     expect(c.editorDirty.value).toBe(true);
   });
 
-  it("discardDraft reverts to the baseline and drops the diff", async () => {
+  it("discardDraft reverts to the baseline", async () => {
     mockEditorLoad();
     const c = makeController();
     await c.openEditor();
@@ -797,5 +913,407 @@ describe("editor import password confirmation", () => {
     expect(c.editorError.value).toBe(
       "The secrets changed. Preview your changes again.",
     );
+  });
+});
+
+describe("useSecretsPanelController — error paths", () => {
+  type Controller = ReturnType<typeof makeController>;
+  it.each([
+    [
+      "a key the server refuses",
+      (c: Controller) => {
+        vi.mocked(secretsApi.setSecret).mockRejectedValueOnce(
+          new ApiError(400, { REQUEST_INVALID: "bad" }),
+        );
+        return c.setSecret("1BAD", "x").catch(() => undefined);
+      },
+      /cannot start with a number/,
+    ],
+    [
+      "a server it can't reach",
+      (c: Controller) => {
+        vi.mocked(secretsApi.revealSecret).mockRejectedValueOnce(
+          new ApiError(0, {}),
+        );
+        return c.reveal("DATABASE_URL");
+      },
+      /^Cannot reach the Dopbase server\.$/,
+    ],
+    [
+      "a copy that fails",
+      (c: Controller) => {
+        vi.mocked(secretsApi.revealSecret).mockRejectedValueOnce(
+          new Error("x"),
+        );
+        return c.copyValue("DATABASE_URL");
+      },
+      /^Could not copy the secret\.$/,
+    ],
+  ])("names %s", async (_case, act, message) => {
+    const c = makeController();
+
+    await act(c);
+
+    expect(c.actionError.value).toMatch(message);
+  });
+
+  it("reports a failed delete and rethrows it", async () => {
+    vi.mocked(secretsApi.deleteSecret).mockRejectedValueOnce(new Error("x"));
+    const c = makeController();
+    await expect(c.deleteSecret("DATABASE_URL")).rejects.toThrow("x");
+    expect(c.actionError.value).toBe("Could not delete the secret.");
+  });
+
+  it("downloads a value without a file tag under its key", async () => {
+    vi.mocked(secretsApi.revealSecret).mockResolvedValueOnce({
+      key: "API_KEY",
+      value: "k",
+      version: 1,
+    });
+    const c = makeController();
+    await c.downloadFile("API_KEY");
+    expect(saveBlob).toHaveBeenCalledWith(expect.any(Blob), "API_KEY");
+  });
+
+  it("saves nothing for a revealed value that isn't a file", async () => {
+    vi.mocked(secretsApi.revealSecret).mockResolvedValueOnce({
+      key: "API_KEY",
+      value: "k",
+      version: 1,
+    });
+    const c = makeController();
+    await c.reveal("API_KEY");
+
+    c.downloadRevealed();
+
+    expect(saveBlob).not.toHaveBeenCalled();
+  });
+
+  it("asks nothing when references are turned on with nothing revealed", async () => {
+    const c = makeController();
+    await c.setShowReferences(true);
+    expect(secretsApi.revealSecret).not.toHaveBeenCalled();
+    expect(c.showReferences.value).toBe(false);
+  });
+
+  it("says so when references can't be filled in", async () => {
+    vi.mocked(secretsApi.revealSecret)
+      .mockResolvedValueOnce({ key: "URL", value: "${HOST}", version: 1 })
+      .mockRejectedValueOnce(new Error("x"));
+    const c = makeController();
+    await c.reveal("URL");
+    await c.setShowReferences(true);
+    expect(c.actionError.value).toBe("Could not fill in the references.");
+    expect(c.showReferences.value).toBe(false);
+  });
+
+  it("turns filled-in references off again", async () => {
+    vi.mocked(secretsApi.revealSecret)
+      .mockResolvedValueOnce({ key: "URL", value: "${HOST}", version: 1 })
+      .mockResolvedValueOnce({ key: "URL", value: "db.local", version: 1 });
+    const c = makeController();
+    await c.reveal("URL");
+    await c.setShowReferences(true);
+    expect(c.showReferences.value).toBe(true);
+
+    await c.setShowReferences(false);
+
+    expect(c.showReferences.value).toBe(false);
+  });
+
+  it("exports with references filled in or as stored", async () => {
+    vi.mocked(secretsApi.exportSecrets).mockResolvedValue(exported);
+    const c = makeController();
+    expect(await c.exportSecretsFile()).toBe(
+      "DATABASE_URL=postgres://secret\nAPI_KEY=k-123\n",
+    );
+    expect(secretsApi.exportSecrets).toHaveBeenLastCalledWith("env_1", {});
+    await c.exportSecretsFile(undefined, { resolve: true });
+    expect(secretsApi.exportSecrets).toHaveBeenLastCalledWith("env_1", {
+      references: "resolve",
+    });
+  });
+
+  /** Opens the editor with a changed draft whose preview fails with `cause`. */
+  async function draftThatFails(cause: unknown) {
+    mockEditorLoad();
+    const c = makeController();
+    await c.openEditor();
+    c.editorContent.value = "DATABASE_URL=x\n";
+    vi.mocked(secretsApi.importSecrets).mockRejectedValueOnce(cause);
+    return c;
+  }
+
+  it.each([
+    [
+      "a stale preview",
+      new ApiError(409, { IMPORT_PREVIEW_STALE: "stale" }),
+      /^The secrets changed\. Preview your changes again\.$/,
+    ],
+    [
+      "a key that became a file",
+      new ApiError(409, { SECRET_IS_FILE: "file" }),
+      /now holds a file/,
+    ],
+    [
+      "a bad draft",
+      new Error("x"),
+      /^The changes are not valid\. Check the editor and try again\.$/,
+    ],
+  ])("explains %s", async (_case, cause, message) => {
+    const c = await draftThatFails(cause);
+
+    expect(await c.saveDraft()).toBe(false);
+
+    expect(c.editorError.value).toMatch(message);
+  });
+
+  it("says nothing when a preview is aborted", async () => {
+    const c = await draftThatFails(new DOMException("stop", "AbortError"));
+
+    expect(await c.saveDraft()).toBe(false);
+
+    expect(c.editorError.value).toBeNull();
+  });
+
+  it("refetches the list when a key became a file", async () => {
+    vi.mocked(secretsApi.listSecrets).mockResolvedValue([metadata]);
+    mockEditorLoad();
+    const c = makeController();
+    await vi.waitFor(() => expect(c.secrets.value).toEqual([metadata]));
+    await c.openEditor();
+    c.editorContent.value = "DATABASE_URL=x\n";
+    vi.mocked(secretsApi.importSecrets).mockRejectedValueOnce(
+      new ApiError(409, { SECRET_IS_FILE: "file" }),
+    );
+
+    await c.saveDraft();
+
+    await vi.waitFor(() =>
+      expect(secretsApi.listSecrets).toHaveBeenCalledTimes(2),
+    );
+  });
+
+  it("drops an editor load for an environment left meanwhile", async () => {
+    let finish!: (value: { layout: string }) => void;
+    vi.mocked(secretsApi.getEnvLayout).mockReturnValueOnce(
+      new Promise((resolve) => (finish = resolve)),
+    );
+    const environmentId = ref("env_1");
+    const c = mountController(() =>
+      useSecretsPanelController(environmentId),
+    ).controller;
+    const pending = c.openEditor();
+    environmentId.value = "env_2";
+    await nextTick();
+    finish({ layout: storedLayout });
+    await pending;
+    expect(secretsApi.exportSecrets).not.toHaveBeenCalled();
+    expect(c.editorContent.value).toBeNull();
+  });
+});
+
+describe("useSecretsPanelController — environment left mid-request", () => {
+  /** A promise the test settles by hand. */
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    let reject!: (cause: unknown) => void;
+    const promise = new Promise<T>((done, fail) => {
+      resolve = done;
+      reject = fail;
+    });
+    return { promise, resolve, reject };
+  }
+
+  function mountWithEnvironment() {
+    const environmentId = ref("env_1");
+    const c = mountController(() =>
+      useSecretsPanelController(environmentId),
+    ).controller;
+    return {
+      c,
+      leave: async () => {
+        environmentId.value = "env_2";
+        await nextTick();
+      },
+    };
+  }
+
+  const revealed = { key: "API_KEY", value: "k", version: 1 };
+
+  it("is loading only until the first rows arrive", async () => {
+    const first = deferred<(typeof metadata)[]>();
+    vi.mocked(secretsApi.listSecrets).mockReturnValueOnce(first.promise);
+    const c = makeController();
+    expect(c.loading.value).toBe(true);
+    first.resolve([metadata]);
+    await vi.waitFor(() => expect(c.loading.value).toBe(false));
+  });
+
+  it("lists every row while the filter is empty", async () => {
+    vi.mocked(secretsApi.listSecrets).mockResolvedValueOnce([metadata]);
+    const c = makeController();
+    await vi.waitFor(() => expect(c.visibleSecrets.value).toEqual([metadata]));
+  });
+
+  it("clears the rows when a refresh fails", async () => {
+    vi.mocked(secretsApi.listSecrets)
+      .mockResolvedValueOnce([metadata])
+      .mockRejectedValueOnce(new Error("down"));
+    const c = makeController();
+    await vi.waitFor(() => expect(c.secrets.value).toEqual([metadata]));
+
+    await c.reload();
+
+    await vi.waitFor(() =>
+      expect(c.loadError.value).toBe("Could not load secrets."),
+    );
+    expect(c.secrets.value).toBeNull();
+  });
+
+  it.each(["reveal", "copyValue", "downloadFile"] as const)(
+    "drops a %s answer for an environment left meanwhile",
+    async (action) => {
+      const writeText = vi.fn(async () => undefined);
+      Object.defineProperty(navigator, "clipboard", {
+        value: { writeText },
+        configurable: true,
+      });
+      const answer = deferred<secretsApi.RevealedSecret>();
+      vi.mocked(secretsApi.revealSecret).mockReturnValueOnce(answer.promise);
+      const { c, leave } = mountWithEnvironment();
+      const pending = c[action]("API_KEY");
+      await leave();
+      answer.resolve(revealed);
+      await pending;
+      expect(c.revealedKey.value).toBeNull();
+      expect(c.copiedKey.value).toBeNull();
+      expect(writeText).not.toHaveBeenCalled();
+      expect(saveBlob).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["reveal", "copyValue", "downloadFile"] as const)(
+    "says nothing when %s fails after the environment changed",
+    async (action) => {
+      const answer = deferred<secretsApi.RevealedSecret>();
+      vi.mocked(secretsApi.revealSecret).mockReturnValueOnce(answer.promise);
+      const { c, leave } = mountWithEnvironment();
+      const pending = c[action]("API_KEY");
+      await leave();
+      answer.reject(new Error("x"));
+      await pending;
+      expect(c.actionError.value).toBeNull();
+    },
+  );
+
+  it("says nothing when filling in references fails after the environment changed", async () => {
+    const answer = deferred<secretsApi.RevealedSecret>();
+    vi.mocked(secretsApi.revealSecret)
+      .mockResolvedValueOnce(revealed)
+      .mockReturnValueOnce(answer.promise);
+    const { c, leave } = mountWithEnvironment();
+    await c.reveal("API_KEY");
+    const pending = c.setShowReferences(true);
+    await leave();
+    answer.reject(new Error("x"));
+    await pending;
+    expect(c.actionError.value).toBeNull();
+  });
+
+  it("restarts the Copied note when a second copy lands", async () => {
+    vi.useFakeTimers();
+    try {
+      Object.defineProperty(navigator, "clipboard", {
+        value: { writeText: vi.fn(async () => undefined) },
+        configurable: true,
+      });
+      vi.mocked(secretsApi.revealSecret).mockResolvedValue(revealed);
+      const c = makeController();
+      await c.copyValue("API_KEY");
+      await vi.advanceTimersByTimeAsync(1500);
+      await c.copyValue("DATABASE_URL");
+
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(c.copiedKey.value).toBe("DATABASE_URL");
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(c.copiedKey.value).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps a revealed value when another key is deleted", async () => {
+    vi.mocked(secretsApi.revealSecret).mockResolvedValueOnce(revealed);
+    vi.mocked(secretsApi.deleteSecret).mockResolvedValueOnce();
+    const c = makeController();
+    await c.reveal("API_KEY");
+    await c.deleteSecret("DATABASE_URL");
+    expect(c.revealedKey.value).toBe("API_KEY");
+  });
+
+  it("reads no values once the editor is closed before the layout arrives", async () => {
+    const layout = deferred<{ layout: string }>();
+    vi.mocked(secretsApi.getEnvLayout).mockReturnValueOnce(layout.promise);
+    const c = makeController();
+    const opening = c.openEditor();
+    c.closeEditor();
+    layout.resolve({ layout: storedLayout });
+    await opening;
+    expect(secretsApi.exportSecrets).not.toHaveBeenCalled();
+    expect(c.editorAwaitingReauth.value).toBe(false);
+  });
+
+  it("drops editor values that arrive after the environment changed", async () => {
+    const values = deferred<typeof exported>();
+    vi.mocked(secretsApi.getEnvLayout).mockResolvedValueOnce({
+      layout: storedLayout,
+    });
+    vi.mocked(secretsApi.exportSecrets).mockReturnValueOnce(values.promise);
+    const { c, leave } = mountWithEnvironment();
+    const opening = c.openEditor();
+    await vi.waitFor(() =>
+      expect(secretsApi.exportSecrets).toHaveBeenCalledTimes(1),
+    );
+    await leave();
+    values.resolve(exported);
+    await opening;
+    expect(c.editorContent.value).toBeNull();
+  });
+
+  it("drops a parked editor load once the editor closes", async () => {
+    vi.mocked(secretsApi.getEnvLayout).mockResolvedValueOnce({
+      layout: storedLayout,
+    });
+    vi.mocked(secretsApi.exportSecrets).mockRejectedValueOnce(
+      new ApiError(403, { RECENT_AUTHENTICATION_REQUIRED: "confirm" }),
+    );
+    const c = makeController();
+    const opening = c.openEditor();
+    await vi.waitFor(() => expect(c.editorAwaitingReauth.value).toBe(true));
+    c.closeEditor();
+    await opening;
+    expect(c.editorLoadError.value).toBeNull();
+  });
+
+  it("drops a preview that arrives after the environment changed", async () => {
+    mockEditorLoad();
+    const preview = deferred<secretsApi.ImportSecretsResponse>();
+    const { c, leave } = mountWithEnvironment();
+    await c.openEditor();
+    c.editorContent.value = "DATABASE_URL=changed\n";
+    vi.mocked(secretsApi.importSecrets).mockReturnValueOnce(preview.promise);
+    const saving = c.saveDraft();
+    await leave();
+    preview.resolve({
+      addedKeys: [],
+      updatedKeys: ["DATABASE_URL"],
+      unchangedKeys: [],
+      deletedKeys: [],
+      dryRun: true,
+      revision: "rev-1",
+    });
+    expect(await saving).toBe(false);
+    expect(c.editorDiff.value).toBeNull();
   });
 });

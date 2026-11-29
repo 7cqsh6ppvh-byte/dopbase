@@ -10,13 +10,15 @@ import {
   chooseAction,
   confirmPasswordWhenAsked,
   dialog,
+  setCheckbox,
   typeToConfirm,
 } from "./support.ts";
 import type { Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { auditEvents } from "../api/support.ts";
 
-const app = useServer();
+// The Editor view steps need DOPBASE_SECRET_EDITOR.
+const app = useServer({ env: { DOPBASE_SECRET_EDITOR: "true" } });
 
 const secretsUrl = (env: Environment) =>
   `/projects/${env.projectName}/${env.name}/secrets`;
@@ -59,7 +61,7 @@ test(
     });
     await step("DATABASE_URL is listed as v1", async () => {
       await expect(
-        page.getByRole("row", { name: /^DATABASE_URL .* v1 / }),
+        page.getByRole("row", { name: /^Select DATABASE_URL .* v1 / }),
       ).toBeVisible();
     });
     await step("Click Reveal on DATABASE_URL", async () => {
@@ -97,7 +99,7 @@ test(
     });
     await step("DATABASE_URL is now v2", async () => {
       await expect(
-        page.getByRole("row", { name: /^DATABASE_URL .* v2 / }),
+        page.getByRole("row", { name: /^Select DATABASE_URL .* v2 / }),
       ).toBeVisible();
     });
     await step("Reveal shows the new value", async () => {
@@ -229,7 +231,7 @@ test(
     await step("Open dev secrets", async () => {
       await page.goto(secretsUrl(env));
       await expect(
-        page.getByRole("row", { name: /^API_KEY .* v2 / }),
+        page.getByRole("row", { name: /^Select API_KEY .* v2 / }),
       ).toBeVisible();
     });
     const history = dialog(page, "Secrets history");
@@ -264,7 +266,7 @@ test(
     await step("Close history and reveal API_KEY", async () => {
       await history.getByRole("button", { name: "Close dialog" }).click();
       await expect(
-        page.getByRole("row", { name: /^API_KEY .* v3 / }),
+        page.getByRole("row", { name: /^Select API_KEY .* v3 / }),
       ).toBeVisible();
       await page.getByRole("button", { name: "Reveal API_KEY" }).click();
     });
@@ -338,13 +340,13 @@ test(
         new RegExp(`${secretsUrl(env)}(\\?imported=\\d+)?$`),
       );
       await expect(
-        page.getByRole("row", { name: /^IMPORTED_ONE / }),
+        page.getByRole("row", { name: /^Select IMPORTED_ONE / }),
       ).toBeVisible();
       await expect(
-        page.getByRole("row", { name: /^IMPORTED_TWO / }),
+        page.getByRole("row", { name: /^Select IMPORTED_TWO / }),
       ).toBeVisible();
       await expect(
-        page.getByRole("row", { name: /^EXISTING_KEY / }),
+        page.getByRole("row", { name: /^Select EXISTING_KEY / }),
       ).toBeVisible();
     });
   },
@@ -618,6 +620,156 @@ test(
       const text = JSON.stringify(events);
       expect(text).toContain("server.pem");
       expect(text).not.toContain("BEGIN CERTIFICATE");
+    });
+  },
+);
+
+test(
+  "open a long key's name, copy it, or copy the names of the picked keys",
+  {
+    tag: "@secrets",
+    annotation: about(
+      "A long key is cut with an ellipsis until it's clicked, then shows in full. Only one thing opens at a time, so revealing a value folds the name back. The copy icon next to a key copies the exact name. Ticking rows shows a bar that copies just their names, one per line, and Select all only picks the keys the filter shows.",
+    ),
+  },
+  async ({ page, context }) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    const longKey = "THIS_IS_PAYMENT_SECRETS_LONG_ITS_NOT_FIT_ON_TABLE_WIDTH";
+    const env = await app.make.environment();
+    for (const key of ["DATABASE_URL", "REDIS_URL", "STRIPE_KEY", longKey]) {
+      await app.make.secret(env, key);
+    }
+    const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
+    const row = (key: string) =>
+      page.locator(`[data-testid="secret-row"][data-key="${key}"]`);
+    await app.signIn(page);
+    await confirmPasswordWhenAsked(page);
+
+    await step("Open dev secrets", async () => {
+      await page.goto(secretsUrl(env));
+      await expect(row(longKey)).toBeVisible();
+    });
+    const name = () => row(longKey).getByTestId("secret-key");
+    // One line of the key is 22px tall.
+    const lines = async () =>
+      Math.round(((await name().boundingBox())?.height ?? 0) / 22);
+    await step("The long key is cut to one line", async () => {
+      await expect(name()).toHaveAttribute("aria-expanded", "false");
+      expect(await lines()).toBe(1);
+    });
+    await step("Click the key name", async () => {
+      await name().click();
+    });
+    await step("The full name shows over more than one line", async () => {
+      await expect(name()).toHaveAttribute("aria-expanded", "true");
+      await expect(name()).toHaveText(longKey);
+      expect(await lines()).toBeGreaterThan(1);
+    });
+    await step("Reveal DATABASE_URL", async () => {
+      await page.getByRole("button", { name: "Reveal DATABASE_URL" }).click();
+    });
+    await step("The value shows and the long key folds back", async () => {
+      await expect(page.getByTestId("secret-revealed-value")).toBeVisible();
+      await expect(name()).toHaveAttribute("aria-expanded", "false");
+    });
+    await step("Opening the long key again hides the value", async () => {
+      await name().click();
+      await expect(name()).toHaveAttribute("aria-expanded", "true");
+      await expect(page.getByTestId("secret-revealed-value")).toBeHidden();
+    });
+    await step("Click the copy icon next to it", async () => {
+      await row(longKey)
+        .getByRole("button", { name: `Copy key ${longKey}` })
+        .click();
+    });
+    await step("The exact name is on the clipboard", async () => {
+      await expect(
+        row(longKey).getByRole("button", { name: `Copied ${longKey}` }),
+      ).toBeVisible();
+      expect(await clipboard()).toBe(longKey);
+    });
+    await step("Tick STRIPE_KEY and DATABASE_URL", async () => {
+      await setCheckbox(
+        row("STRIPE_KEY").getByLabel("Select STRIPE_KEY"),
+        true,
+      );
+      await setCheckbox(
+        row("DATABASE_URL").getByLabel("Select DATABASE_URL"),
+        true,
+      );
+      await expect(page.getByTestId("secrets-selection")).toContainText(
+        "2 selected",
+      );
+    });
+    await step("Click Copy names", async () => {
+      await page.getByRole("button", { name: "Copy names" }).click();
+    });
+    await step("Both names are copied, one per line", async () => {
+      await expect(page.getByTestId("secrets-selection")).toContainText(
+        "Copied 2 key names",
+      );
+      expect(await clipboard()).toBe("DATABASE_URL\nSTRIPE_KEY");
+    });
+    await step("Clear, filter by _URL and select every key shown", async () => {
+      await page.getByRole("button", { name: "Clear", exact: true }).click();
+      await expect(page.getByTestId("secrets-selection")).toBeHidden();
+      await page.getByPlaceholder("Filter keys").fill("_URL");
+      await setCheckbox(page.getByLabel("Select every key shown"), true);
+      await expect(page.getByTestId("secrets-selection")).toContainText(
+        "2 selected",
+      );
+    });
+    await step("Copy names copies only the filtered keys", async () => {
+      await page.getByRole("button", { name: "Copy names" }).click();
+      await expect(page.getByTestId("secrets-selection")).toContainText(
+        "Copied 2 key names",
+      );
+      expect(await clipboard()).toBe("DATABASE_URL\nREDIS_URL");
+    });
+  },
+);
+
+test(
+  "without secret references the Value box and Export have no reference helpers",
+  {
+    tag: "@secrets",
+    annotation: about(
+      "References are off by default: typing ${ in Value offers nothing, a revealed ${KEY} has no Show references switch, and the Export dialog has no Keep references box.",
+    ),
+  },
+  async ({ page }) => {
+    const env = await app.make.environment();
+    await app.make.secret(env, "DB_USER");
+    await app.api.must("PUT", `/environments/${env.id}/secrets/DB_URL`, {
+      value: "pgsql://${DB_USER}@db",
+    });
+    await app.signIn(page);
+    await confirmPasswordWhenAsked(page);
+    await step("Open dev secrets and click Add secret", async () => {
+      await page.goto(secretsUrl(env));
+      await page.getByRole("button", { name: "Add secret" }).click();
+    });
+    await step("Type ${ in Value: no list opens", async () => {
+      const add = dialog(page, "Add secret");
+      const value = add.getByRole("textbox", { name: "Value" });
+      await value.click();
+      await value.pressSequentially("${DB_");
+      await expect(page.getByRole("listbox")).toHaveCount(0);
+      await expect(add.getByTestId("reference-hint")).toHaveCount(0);
+      await add.getByRole("button", { name: "Cancel" }).click();
+    });
+    await step("Reveal DB_URL: as written, with no switch", async () => {
+      await page.getByRole("button", { name: "Reveal DB_URL" }).click();
+      await expect(page.getByTestId("secret-revealed-text")).toHaveText(
+        "pgsql://${DB_USER}@db",
+      );
+      await expect(page.getByTestId("secret-show-references")).toHaveCount(0);
+    });
+    await step("Click Export: there is no Keep references box", async () => {
+      await page.getByRole("button", { name: "Export" }).click();
+      await expect(
+        dialog(page, "Export secrets").getByText("Keep references"),
+      ).toHaveCount(0);
     });
   },
 );

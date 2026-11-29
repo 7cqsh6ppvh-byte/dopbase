@@ -12,6 +12,9 @@
   <a href="https://github.com/dopbase/dopbase/releases/latest"><img src="https://img.shields.io/github/v/release/dopbase/dopbase?style=flat-square&label=release&color=863BFF" alt="Latest release" /></a>
   <a href="https://github.com/dopbase/dopbase/releases"><img src="https://img.shields.io/github/downloads/dopbase/dopbase/total?style=flat-square&color=863BFF" alt="Total release downloads" /></a>
   <a href="https://github.com/dopbase/dopbase/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/dopbase/dopbase/release.yml?style=flat-square&label=release" alt="Release workflow status" /></a>
+  <a href="https://github.com/dopbase/dopbase/actions/workflows/codeql.yml"><img src="https://img.shields.io/github/actions/workflow/status/dopbase/dopbase/codeql.yml?branch=main&style=flat-square&label=CodeQL" alt="CodeQL scan status" /></a>
+  <a href="https://sonarcloud.io/summary/new_code?id=dophq_dopbase"><img src="https://img.shields.io/sonar/quality_gate/dophq_dopbase?server=https%3A%2F%2Fsonarcloud.io&style=flat-square&label=quality%20gate" alt="SonarQube Cloud quality gate" /></a>
+  <a href="https://sonarcloud.io/component_measures?id=dophq_dopbase&metric=coverage"><img src="https://img.shields.io/sonar/coverage/dophq_dopbase?server=https%3A%2F%2Fsonarcloud.io&style=flat-square" alt="Test coverage on SonarQube Cloud" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/github/license/dopbase/dopbase?style=flat-square&color=863BFF" alt="Apache 2.0 license" /></a>
   <a href="https://dopbase.com"><img src="https://img.shields.io/badge/website-dopbase.com-863BFF?style=flat-square" alt="Dopbase website" /></a>
   <a href="./docs/guide/quick-start.md"><img src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux-863BFF?style=flat-square" alt="Supported platforms: macOS and Linux" /></a>
@@ -68,8 +71,8 @@ An initialized instance starts normally.
 To create root without browser setup, run
 `DOPBASE_ROOT_EMAIL=admin@dopbase.com dopbase server start`. Save the generated
 password shown once, then sign in. Later starts ignore this bootstrap input and
-preserve credentials. Background startup returns credentials to the launching
-command; Docker or redirected foreground output can retain them in logs.
+preserve credentials. Docker, systemd, or redirected output can retain the
+generated password in logs.
 
 `dopbase server setup` remains available for guided terminal setup;
 `server setup --email` generates a password and exits, while
@@ -90,7 +93,7 @@ Dopbase keeps application secrets in one binary: run a server, store secrets per
 Usage: dopbase [OPTIONS] <COMMAND>
 
 Commands:
-  server   Set up, start, stop, inspect, and read logs from a local Dopbase server
+  server   Set up, start and inspect a local Dopbase server
   client   Connect the CLI to a Dopbase server (`client connect <url>`)
   login    Authenticate with the active server
   logout   End the saved login on the server that issued it and remove it
@@ -132,9 +135,7 @@ Options:
 
 Quickstart:
   dopbase server setup                     # initialize the local instance once
-  dopbase server start                     # start on http://localhost:8840
-  dopbase server stop                      # stop the background server
-  dopbase server restart                   # restart with saved launch settings
+  dopbase server start                     # start on http://localhost:8840, Ctrl+C stops it
   dopbase login                            # authenticate with the active server
   dopbase init myapp/dev --from .env       # create a project + environment from a secrets file
   dopbase secret set myapp/dev API_KEY     # prompts for the value, the web UI works too
@@ -152,11 +153,10 @@ Fresh instances enter automatic setup during `server start`; completed resets
 use the same flow. Pending resets still require explicit setup. `init` creates
 a project and its first environment; it does not initialize the server.
 
-`server start` runs in the foreground. Add `--background` or `-b` to keep it running
-in the background. `server restart` preserves launch overrides and rereads configuration.
-`server up` and `server down` have been replaced by `server start --background`
-and `server stop`. The old commands show an informational migration notice and
-exit with status 1 without starting or stopping a server.
+`server start` runs in the terminal until you press Ctrl+C. To keep the server
+running, use the Docker image or a service manager such as systemd. See
+[server lifecycle](./docs/cli/serve.md) for a systemd unit and the commands
+that were removed with the background server.
 
 ## Why Dopbase
 
@@ -192,7 +192,8 @@ stay closed to project-wide grants below project manager. Single sign-on and
 people management are optional features, off by default. The audit log is a
 hash chain that `dopbase audit verify` checks, and backups are encrypted.
 0.2.1 adds file secrets, such as a `.pem` key, which `dopbase run --mount`
-hands to a command as a temporary file.
+hands to a command as a temporary file. 0.2.2 adds `dopbase run --command` for
+shell strings and opt-in secret references such as `${DB_PASS}`.
 
 See [users and AI agents](./docs/ui/users.md) and [role permissions](./docs/reference/identity.md) for how access works.
 To move a 0.1.x instance to 0.2.0, follow
@@ -274,7 +275,7 @@ internally; Dopbase has not had an independent security audit yet.
 
 | Path         | Purpose                                             | Current state                 |
 | ------------ | --------------------------------------------------- | ----------------------------- |
-| `app/`       | Rust service and command-line application           | v0.2.1 backend implementation |
+| `app/`       | Rust service and command-line application           | v0.2.2 backend implementation |
 | `app/tests/` | Rust integration tests                              | Backend and CLI test suite    |
 | `ui/`        | Vue administration interface and its unit tests     | Embedded Admin UI             |
 | `docs/`      | VitePress product documentation                     | Active public specification   |

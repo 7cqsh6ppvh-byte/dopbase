@@ -71,7 +71,7 @@ pub(crate) async fn execute(
   server: &local_config::ResolvedServer,
   json_output: bool,
 ) -> Result<i32> {
-  let command = match command {
+  match command {
     EnvCommand::Edit {
       environment,
       editor,
@@ -87,44 +87,10 @@ pub(crate) async fn execute(
       .await;
     }
     EnvCommand::Default { environment, clear } => {
-      if clear {
-        let cleared = local_config::clear_default_environment(server)?;
-        let data = json!({"server_url":server.url,"environment":Value::Null,"cleared":cleared});
-        if json_output {
-          output::print_json(&data)?;
-        } else if cleared {
-          output::print_success("Cleared the default environment.");
-        } else {
-          output::print_text("No default environment was set.");
-        }
-        return Ok(0);
-      }
-      let reference = environment.context("default environment is required")?;
-      let api = client::human_client(server).await?;
-      let environment = resolve_environment(&api, &reference).await?;
-      let id = env_id(&environment)?;
-      local_config::save_default_environment(server, id)?;
-      let data = json!({"server_url":server.url,"environment":environment,"default":true});
-      if json_output {
-        output::print_json(&data)?;
-      } else {
-        output::print_success(&format!("Set {reference} as the default environment."));
-      }
-      return Ok(0);
+      return set_default(server, environment, clear, json_output).await;
     }
-    command => command,
-  };
-  let api = if matches!(&command, EnvCommand::List { .. } | EnvCommand::Show { .. }) {
-    client::metadata_client(server).await?
-  } else {
-    client::human_client(server).await?
-  };
-  match command {
-    EnvCommand::Edit { .. } => {
-      unreachable!("editor commands are handled before client acquisition")
-    }
-    EnvCommand::Default { .. } => unreachable!(),
     EnvCommand::Create { target } => {
+      let api = client::human_client(server).await?;
       let (project, name) = target.into_parts();
       let data = api
         .request(
@@ -148,8 +114,12 @@ pub(crate) async fn execute(
       source,
       new_name,
       yes,
-    } => clone_environment(&api, source, &new_name, yes, json_output).await?,
+    } => {
+      let api = client::human_client(server).await?;
+      clone_environment(&api, source, &new_name, yes, json_output).await?;
+    }
     EnvCommand::List { project } => {
+      let api = client::metadata_client(server).await?;
       let data = list_environments(&api, project.as_deref()).await?;
       if json_output {
         output::print_json(&data)?;
@@ -158,6 +128,7 @@ pub(crate) async fn execute(
       }
     }
     EnvCommand::Show { environment } => {
+      let api = client::metadata_client(server).await?;
       let env = resolve_environment(&api, &environment).await?;
       let id = env_id(&env)?;
       let data = api
@@ -173,6 +144,7 @@ pub(crate) async fn execute(
       environment,
       new_name,
     } => {
+      let api = client::human_client(server).await?;
       let env = resolve_environment(&api, &environment).await?;
       let id = env_id(&env)?;
       let data = api
@@ -194,6 +166,7 @@ pub(crate) async fn execute(
       }
     }
     EnvCommand::Delete { environment, yes } => {
+      let api = client::human_client(server).await?;
       let env = resolve_environment(&api, &environment).await?;
       let id = env_id(&env)?;
       let secrets = api
@@ -220,6 +193,39 @@ pub(crate) async fn execute(
         print_affected(&data);
       }
     }
+  }
+  Ok(0)
+}
+
+/// `env default`: save or clear the environment commands fall back to.
+async fn set_default(
+  server: &local_config::ResolvedServer,
+  environment: Option<String>,
+  clear: bool,
+  json_output: bool,
+) -> Result<i32> {
+  if clear {
+    let cleared = local_config::clear_default_environment(server)?;
+    let data = json!({"server_url":server.url,"environment":Value::Null,"cleared":cleared});
+    if json_output {
+      output::print_json(&data)?;
+    } else if cleared {
+      output::print_success("Cleared the default environment.");
+    } else {
+      output::print_text("No default environment was set.");
+    }
+    return Ok(0);
+  }
+  let reference = environment.context("default environment is required")?;
+  let api = client::human_client(server).await?;
+  let environment = resolve_environment(&api, &reference).await?;
+  let id = env_id(&environment)?;
+  local_config::save_default_environment(server, id)?;
+  let data = json!({"server_url":server.url,"environment":environment,"default":true});
+  if json_output {
+    output::print_json(&data)?;
+  } else {
+    output::print_success(&format!("Set {reference} as the default environment."));
   }
   Ok(0)
 }

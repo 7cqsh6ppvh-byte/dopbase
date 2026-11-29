@@ -18,6 +18,22 @@ Every row has a **⋯** menu with **Reveal**, **Copy value**, **History**,
 **Edit value** and, last and in red, **Delete**. You only see the items your
 level allows.
 
+A long key ends in "…". Click it to see the whole name, and click again to
+shorten it. Only one thing opens at a time: showing a name hides a revealed
+value, and revealing a value folds the name back. The copy icon next to a key
+copies its name.
+
+## Copy key names
+
+To share which keys an environment has without their values, for example
+with an AI assistant, tick the box at the start of each row you want. The box
+in the header ticks every key the filter shows, and a key the filter hides is
+unticked, so what you copy is always what you see. A bar above the table says
+how many are picked; **Copy names** puts their names on your clipboard, one
+per line, and **Clear** unticks them. Copying names never reads a value, so
+anyone who can see the table can do it. The selection clears when you open
+another environment.
+
 ## An empty environment
 
 What an empty environment shows depends on the rest of the project and on
@@ -27,9 +43,9 @@ In a new project, where no environment has secrets yet, anyone who can write
 sees the setup timeline from **Projects** carried on: the project is done,
 adding secrets is the current step, and running the app waits until there's a
 secret. One box takes a `.env` file you drop or pick, opens the **Editor**
-view with **Paste .env**, or starts **Add secret**. Below it is the
-`dopbase import` command for this environment, and the last step shows
-`dopbase login` and `dopbase run`.
+view with **Paste .env** when the server has it on, or starts **Add secret**.
+Below it is the `dopbase import` command for this environment, and the last
+step shows `dopbase login` and `dopbase run`.
 
 When another environment in the project already has secrets, the page offers
 to start from it instead. **Copy from another environment** picks the one with
@@ -49,7 +65,11 @@ has access** takes them there to find one.
 
 - **Set a secret** by key name. Dopbase encrypts the value on the server before
   it is stored. Setting an existing key replaces its value, and **Add secret**
-  tells you when the key already exists before you save.
+  tells you when the key already exists before you save. **Trim whitespace**
+  is on by default. Like `.trim()`, it removes spaces and line breaks at the
+  start and end of a typed value when you save, so a stray space from a paste
+  doesn't end up in the secret. Spaces inside the value stay: `Hello World` is
+  saved as is. Turn it off when the spaces at the ends belong to the value.
 - **Delete** a secret from its row menu, after a confirmation.
 
 Every change is an individual record. Replacing `STRIPE_SECRET_KEY` does not
@@ -139,6 +159,10 @@ after previewing, you must confirm your password again before saving. A
 successful preview creates an audit event without changing secrets or layout.
 
 ## Editing a whole environment as `.env`
+
+The **Editor** view is off until the server sets `DOPBASE_SECRET_EDITOR=true`
+(see [optional features](/self-hosting/operations#optional-features)). While
+it's off, the Secrets page shows the table only.
 
 Switch the view from **Table** to **Editor** to edit several values together.
 The editor loads every secret in the environment as `.env` text:

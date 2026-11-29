@@ -1,11 +1,13 @@
 use super::RunArgs;
 use super::cache::{self as runtime_cache, RuntimeSource};
+use super::launch;
 use super::mount;
 use super::selection::{SelectionOptions, select};
+use super::supervise::{self, Signals};
 use crate::cli::{client, local_config};
 use crate::constants::{config::ENV_RUN_ENVIRONMENT, tokens::RUNNER_TOKEN_PREFIX};
 use anyhow::{Context, Result, bail};
-use std::env;
+use std::{collections::HashMap, env};
 
 pub(crate) async fn execute(
   server: &local_config::ResolvedServer,
@@ -17,8 +19,16 @@ pub(crate) async fn execute(
     allow_missing,
     preserve_env,
     mount,
+    shell_command,
     command,
   } = args;
+  // Flag mistakes stop here, before any sign-in or network call.
+  let launch = launch::resolve(
+    command,
+    shell_command,
+    &mount,
+    env::var_os("SHELL").as_deref(),
+  )?;
   let options = SelectionOptions {
     only,
     allow_missing,
@@ -120,31 +130,51 @@ pub(crate) async fn execute(
     1 => injected.push_str(", 1 as a file"),
     count => injected.push_str(&format!(", {count} as files")),
   }
+  // The shell's name only: never its path or the command string.
+  let shell = launch
+    .shell_name()
+    .map(|name| format!(", shell={name}"))
+    .unwrap_or_default();
   // A runner token's output usually lands in CI logs, so it keeps the
   // token's environment to itself.
   if runner {
-    eprintln!("Dopbase: {injected}, source={}", loaded.source.as_str());
+    eprintln!(
+      "Dopbase: {injected}, source={}{shell}",
+      loaded.source.as_str()
+    );
   } else {
     eprintln!(
-      "Dopbase: {}/{} ({}), {injected}, source={}",
+      "Dopbase: {}/{} ({}), {injected}, source={}{shell}",
       loaded.project,
       loaded.environment,
       loaded.environment_id,
       loaded.source.as_str(),
     );
   }
+  let signals = Signals::detect();
   if !selection.mount.is_empty() {
     // Dopbase stays alive as the parent here: it writes the files, runs the
     // child, and deletes them when the child ends.
-    return mount::run(&command, selection.inject, &selection.mount, &loaded.files).await;
+    return mount::run(
+      &launch,
+      selection.inject,
+      &selection.mount,
+      &loaded.files,
+      signals,
+    )
+    .await;
   }
-  let program = command.first().context("run requires a child command")?;
-  let mut child_command = tokio::process::Command::new(program);
-  child_command
-    .args(&command[1..])
-    .env_remove("DOPBASE_TOKEN");
+  let (program, mut child_command) = launch.command(&HashMap::new())?;
+  child_command.env_remove("DOPBASE_TOKEN");
   for entry in selection.inject {
     child_command.env(entry.key, entry.value);
+  }
+  // With no terminal to signal every step of a shell string, Dopbase stays
+  // as the parent and signals them itself. A single program gets signals
+  // directly, so it still replaces Dopbase below.
+  if signals == Signals::Group && launch.shell_name().is_some() {
+    let status = supervise::run(child_command, &program, signals).await?;
+    return Ok(supervise::exit_code(status));
   }
   #[cfg(unix)]
   {

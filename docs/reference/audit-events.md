@@ -170,8 +170,10 @@ Expired legacy records are archived the same way, to
 sit outside the chain.
 
 Retention runs once at startup and then once a day while the server is up,
-so a record can stay up to a day past its window. Each run writes at most one
-archive file and one `audit.pruned` record. Only the oldest contiguous run of records
+so a record can stay up to a day past its window. Each pass removes at most
+5,000 records and writes one archive file and one `audit.pruned` record, so a
+larger backlog, such as after you lower `audit_retention_days`, takes several
+passes in one run and gives several files. Only the oldest contiguous run of records
 is removed; a record timestamped before its predecessor, which a backwards
 clock step can produce, is kept until everything before it has expired too,
 because deleting it would leave a hole no anchor can describe.

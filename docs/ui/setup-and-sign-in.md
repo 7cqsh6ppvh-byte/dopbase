@@ -20,7 +20,7 @@ Sign in with those credentials. Existing instances ignore the bootstrap email.
 
 Guided terminal setup remains available with `dopbase server setup`, followed
 by startup. It creates no login session. See [server setup](/cli/setup) for
-background output, disabled web UI settings, and interrupted-reset recovery.
+disabled web UI settings and interrupted-reset recovery.
 
 ## Web setup
 
@@ -73,7 +73,7 @@ You land on Projects. Root can download the master key again from
 [Status](./audit-instance) or [Backups](./backups) while the server runs.
 
 The server keeps running until you stop it with Ctrl+C. Later starts use
-`dopbase server start` or `server start --background`.
+`dopbase server start`.
 
 ### Restore from a backup
 

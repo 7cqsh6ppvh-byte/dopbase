@@ -50,44 +50,76 @@ describe("useProjectSetupController", () => {
     expect(c.firstName.value).toBe("development");
   });
 
-  it("counts only the ticked ones and won't create none", async () => {
+  it("counts only the ticked ones, one or many", () => {
     const c = mount();
     row(c, "staging").selected = false;
     expect(c.submitLabel.value).toBe("Create 2 environments");
 
     row(c, "development").selected = false;
     expect(c.submitLabel.value).toBe("Create 1 environment");
-    expect(c.firstName.value).toBe("production");
-
-    row(c, "production").selected = false;
-    expect(c.canCreate.value).toBe(false);
-    await c.create();
-    expect(environmentsApi.createEnvironment).not.toHaveBeenCalled();
   });
 
-  it("adds another name only when the server would accept it", () => {
+  it("points the run commands at the first ticked row", () => {
+    const c = mount();
+    row(c, "development").selected = false;
+    row(c, "staging").selected = false;
+
+    expect(c.firstName.value).toBe("production");
+  });
+
+  it("can't create with nothing ticked", () => {
+    const c = mount();
+    for (const r of c.rows.value) r.selected = false;
+
+    expect(c.canCreate.value).toBe(false);
+  });
+
+  it.each([
+    ["a name with capitals and a space", "QA env", /lowercase letters/],
+    [
+      "a name already on the list",
+      "staging",
+      /^staging is already on the list\.$/,
+    ],
+    ["a 64-character name", "a".repeat(64), /63 characters/],
+  ])("won't add %s", (_label, name, message) => {
     const c = mount();
 
-    c.editNewName("QA env");
-    expect(c.addRow()).toBe(false);
-    expect(c.newNameError.value).toMatch(/lowercase letters/);
+    c.editNewName(name);
 
-    c.editNewName("staging");
     expect(c.addRow()).toBe(false);
-    expect(c.newNameError.value).toBe("staging is already on the list.");
+    expect(c.newNameError.value).toMatch(message);
+    expect(c.rows.value).toHaveLength(3);
+  });
 
-    c.editNewName("a".repeat(64));
-    expect(c.addRow()).toBe(false);
-    expect(c.newNameError.value).toMatch(/63 characters/);
+  it("adds a trimmed name as a ticked row of its own and empties the box", () => {
+    const c = mount();
 
     c.editNewName(" qa ");
-    expect(c.newNameError.value).toBeNull();
+
     expect(c.addRow()).toBe(true);
     expect(row(c, "qa")).toMatchObject({ selected: true, custom: true });
     expect(c.newName.value).toBe("");
+  });
+
+  it("clears the name error once the name changes", () => {
+    const c = mount();
+    c.editNewName("QA env");
+    c.addRow();
+
+    c.editNewName("qa");
+
+    expect(c.newNameError.value).toBeNull();
+  });
+
+  it("takes off only the names added with Add another", () => {
+    const c = mount();
+    c.editNewName("qa");
+    c.addRow();
 
     c.removeRow("qa");
     c.removeRow("staging");
+
     expect(c.rows.value.map((r) => r.name)).toEqual([
       "development",
       "staging",
@@ -154,5 +186,39 @@ describe("useProjectSetupController", () => {
     await c.openCreated();
 
     expect(onDone).toHaveBeenCalledWith("development");
+  });
+
+  it("asks for a name before adding a row", () => {
+    const c = mount();
+
+    c.editNewName("   ");
+
+    expect(c.addRow()).toBe(false);
+    expect(c.newNameError.value).toBe("Type a name first.");
+    expect(c.rows.value).toHaveLength(3);
+  });
+
+  it("names no count when nothing is ticked", () => {
+    const c = mount();
+
+    for (const r of c.rows.value) r.selected = false;
+
+    expect(c.submitLabel.value).toBe("Create environments");
+  });
+
+  it("creates nothing past a first failure and opens nothing", async () => {
+    vi.mocked(environmentsApi.createEnvironment).mockRejectedValue(
+      new Error("Down."),
+    );
+    const c = mount();
+
+    await c.create();
+    await c.openCreated();
+
+    expect(environmentsApi.createEnvironment).toHaveBeenCalledTimes(1);
+    expect(row(c, "development").status).toBe("failed");
+    expect(c.created.value).toEqual([]);
+    expect(c.stopped.value).toBe(false);
+    expect(onDone).not.toHaveBeenCalled();
   });
 });

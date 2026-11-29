@@ -82,7 +82,7 @@ details.
 ## Optional features
 
 `GET /api/v1/auth/session` returns `features`, the features the server has on:
-`sso`, `rbac`, and `rbac.roles`. Its `capabilities` leave out any capability a
+`sso`, `rbac`, `rbac.roles`, `secret_references` and `secret_editor`. Its `capabilities` leave out any capability a
 disabled feature takes away, for root too: `sso.manage` without `sso`,
 `groups.manage`, `grants.manage` and `roles.manage` without `rbac`, and
 `roles.manage` without `rbac.roles`.
@@ -95,6 +95,18 @@ The message names the setting that turns it on.
 | `sso`        | Every `/api/v1/sso/*` and `/api/v1/auth/sso/*` route. `GET /api/v1/auth/methods` returns `"sso": null` and `"passwordForm": true`.                                                                                        |
 | `rbac`       | Creating a person, changing someone else's email or role, group changes, and giving or removing access for a person or group. AI agents, setting a new password, and disabling, enabling or deleting accounts still work. |
 | `rbac.roles` | Creating, changing or deleting a custom role, and giving one to an account.                                                                                                                                               |
+
+`secret_references` refuses nothing. While it is on, the runtime routes fill
+in `${KEY}` references, and so do
+`POST /api/v1/environments/{id}/secrets/export?references=resolve` and
+`POST /api/v1/environments/{id}/secrets/{key}/reveal?references=resolve`. A
+filled-in reveal is logged as `secret.revealed` with `"references": "resolve"`.
+Without `references=resolve`, export and reveal return values as stored, and
+so do the version routes. See [secret references](/guide/secret-references).
+
+`secret_editor` refuses nothing either. It tells the web app to offer the
+**Editor** view on an environment's secrets. The import and layout routes that
+view uses also serve the CLI, so they answer the same with it on or off.
 
 ## Import authentication
 

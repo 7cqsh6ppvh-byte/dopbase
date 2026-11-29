@@ -39,14 +39,16 @@ only metadata.
 
 ## Optional features
 
-Three features are off until you turn them on in `server.toml` or with an
+Five features are off until you turn them on in `server.toml` or with an
 environment variable. Restart the server after changing them.
 
-| Setting      | Environment variable | What it turns on                                                        |
-| ------------ | -------------------- | ----------------------------------------------------------------------- |
-| `sso`        | `DOPBASE_SSO`        | [Single sign-on](/guide/single-sign-on) with an OpenID Connect provider |
-| `rbac`       | `DOPBASE_RBAC`       | Adding and editing people, groups, and the access they're given         |
-| `rbac_roles` | `DOPBASE_RBAC_ROLES` | Custom roles. Needs `rbac` as well                                      |
+| Setting             | Environment variable        | What it turns on                                                                                                             |
+| ------------------- | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `sso`               | `DOPBASE_SSO`               | [Single sign-on](/guide/single-sign-on) with an OpenID Connect provider                                                      |
+| `rbac`              | `DOPBASE_RBAC`              | Adding and editing people, groups, and the access they're given                                                              |
+| `rbac_roles`        | `DOPBASE_RBAC_ROLES`        | Custom roles. Needs `rbac` as well                                                                                           |
+| `secret_references` | `DOPBASE_SECRET_REFERENCES` | [`${KEY}` in a secret's value](/guide/secret-references), filled in for your apps                                            |
+| `secret_editor`     | `DOPBASE_SECRET_EDITOR`     | The [**Editor** view](/ui/managing-secrets#editing-a-whole-environment-as-env) for editing an environment as one `.env` file |
 
 ```toml
 sso = true
@@ -72,6 +74,14 @@ With `rbac_roles` off, nobody creates, edits, or deletes custom roles, or gives
 one to anyone. People who already hold a custom role keep it. Setting
 `rbac_roles` without `rbac` leaves custom roles off, and the server prints a
 warning when it starts.
+
+With `secret_references` off, every value goes to apps exactly as written,
+`${...}` included. Turning it on changes what an app gets for any stored value
+that contains `${NAME}` where `NAME` is a secret in the same environment.
+
+With `secret_editor` off, an environment's Secrets page shows the table only,
+with no **Table** and **Editor** switch and no **Paste .env**. Importing a
+`.env` file, `dopbase import` and the API work the same either way.
 
 ### People limit
 
@@ -116,7 +126,7 @@ older server used them, set `DOPBASE_SSO=true` and `DOPBASE_RBAC=true` (or
 who sign in only through single sign-on are locked out. See
 [optional features](#optional-features).
 
-The server runs database migrations when it starts, and there is no automatic downgrade. A database opened by 0.1.10 cannot be used by 0.1.9, and one opened by 0.2.1 cannot be used by 0.2.0, so to go back you restore the backup you made before the upgrade.
+The server runs database migrations when it starts, and there is no automatic downgrade. A database opened by 0.1.10 cannot be used by 0.1.9, one opened by 0.2.1 cannot be used by 0.2.0, and one opened by 0.2.2 cannot be used by 0.2.1, so to go back you restore the backup you made before the upgrade.
 
 ## Incident response
 

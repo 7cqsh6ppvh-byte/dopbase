@@ -454,6 +454,26 @@ fn creates_owner_only_data_directory() {
   );
 }
 
+// sqlx decodes `%XX` in a database URL and reads `?` as the start of
+// options, so a data directory holding either used to open another file.
+#[tokio::test]
+async fn database_url_round_trips_a_path_with_url_characters() {
+  let directory = tempfile::TempDir::new().unwrap();
+  for name in ["what?", "tag#1", "a%20b", "50% off", "plain"] {
+    let data_dir = directory.path().join(name);
+    let database = data_dir.join(DATABASE_FILENAME);
+    let url = sqlite_url(&database);
+    assert_eq!(
+      app::config::database_path(&url).unwrap(),
+      database,
+      "{name}"
+    );
+    let db = app::services::db::DbClient::connect(&url).await.unwrap();
+    db.close().await;
+    assert!(database.is_file(), "{name}: the database opened elsewhere");
+  }
+}
+
 fn uncomment_server_examples(reference: &str) -> String {
   reference
     .lines()
@@ -886,22 +906,31 @@ fn features_are_off_unless_the_file_or_environment_turns_them_on() {
   assert!(off.features.list().is_empty());
 
   let file = load(
-    Some("sso = true\nrbac = true\nrbac_roles = true\n"),
+    Some(
+      "sso = true\nrbac = true\nrbac_roles = true\nsecret_references = true\nsecret_editor = true\n",
+    ),
     EnvironmentOverrides::default(),
   )
   .unwrap();
   assert_eq!(file.features, Features::all());
   assert_eq!(
     file.features.list(),
-    [Feature::Sso, Feature::Rbac, Feature::RbacRoles]
+    [
+      Feature::Sso,
+      Feature::Rbac,
+      Feature::RbacRoles,
+      Feature::SecretReferences,
+      Feature::SecretEditor
+    ]
   );
 
   // The environment wins over the file.
   let environment = load(
-    Some("sso = true\nrbac = true\n"),
+    Some("sso = true\nrbac = true\nsecret_references = true\n"),
     EnvironmentOverrides {
       sso: Some("false".into()),
       rbac_roles: Some("true".into()),
+      secret_references: Some("false".into()),
       ..Default::default()
     },
   )
@@ -910,6 +939,24 @@ fn features_are_off_unless_the_file_or_environment_turns_them_on() {
     environment.features.list(),
     [Feature::Rbac, Feature::RbacRoles]
   );
+  let references = load(
+    None,
+    EnvironmentOverrides {
+      secret_references: Some("true".into()),
+      ..Default::default()
+    },
+  )
+  .unwrap();
+  assert_eq!(references.features.list(), [Feature::SecretReferences]);
+  let editor = load(
+    Some("secret_editor = false\n"),
+    EnvironmentOverrides {
+      secret_editor: Some("true".into()),
+      ..Default::default()
+    },
+  )
+  .unwrap();
+  assert_eq!(editor.features.list(), [Feature::SecretEditor]);
 
   for (name, environment) in [
     (
@@ -930,6 +977,20 @@ fn features_are_off_unless_the_file_or_environment_turns_them_on() {
       "invalid DOPBASE_RBAC_ROLES",
       EnvironmentOverrides {
         rbac_roles: Some("on".into()),
+        ..Default::default()
+      },
+    ),
+    (
+      "invalid DOPBASE_SECRET_REFERENCES",
+      EnvironmentOverrides {
+        secret_references: Some("yes".into()),
+        ..Default::default()
+      },
+    ),
+    (
+      "invalid DOPBASE_SECRET_EDITOR",
+      EnvironmentOverrides {
+        secret_editor: Some("on".into()),
         ..Default::default()
       },
     ),
@@ -1067,6 +1128,8 @@ fn disabled_features_block_their_capabilities() {
     rbac: true,
     rbac_roles: false,
     max_users: 0,
+    secret_references: true,
+    secret_editor: true,
   };
   let blocked: Vec<_> = gated
     .into_iter()

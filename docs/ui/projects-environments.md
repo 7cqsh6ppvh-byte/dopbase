@@ -96,7 +96,9 @@ A link to a tab you can't use opens Secrets instead.
 
 Runner token names follow the same rule as environment names: lowercase
 letters, numbers and single hyphens, starting with a letter, such as
-`deploy-prod`. The dialog that shows a new token gives the
+`deploy-prod`. Leave the name empty and Dopbase picks one, such as
+`token-7kq2mx`. Two live tokens in an environment can't share a name, but a
+revoked or expired token's name is free to use again. The dialog that shows a new token gives the
 `export DOPBASE_TOKEN` line with the whole token, ready to paste. It's the
 only time the token is shown.
 
@@ -188,14 +190,16 @@ a deployed app read this environment's values and nothing else. For your own
 scripts or an AI agent, use a personal token from your account menu instead.
 
 - **Create** one with **New runner token**. Name it after the app or
-  pipeline that uses it, such as `deploy-prod`, and pick when it expires:
+  pipeline that uses it, such as `deploy-prod`, or leave the name empty for a
+  random one. Then pick when it expires:
   7 days, 30 days, 90 days, a year, or a custom number of hours or days up to
   three years. The dialog says what the token can read and until when.
 - **Copy it** from the next dialog. Dopbase shows the plaintext once, with
   the `export DOPBASE_TOKEN=...` and `dopbase run` lines to use it. Choose
   **I've stored it** only after saving it somewhere safe.
 - **Watch expiry** in the table. Tokens that expire within a week show it in
-  amber; expired and revoked tokens are greyed out.
+  amber; expired and revoked tokens are greyed out. After 30 days they leave
+  the table, and the audit log keeps their history.
 - Each row's **⋯** menu copies the name, opens Activity, or revokes the
   token. Revocation is immediate.
 

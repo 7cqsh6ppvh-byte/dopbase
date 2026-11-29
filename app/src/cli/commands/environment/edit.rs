@@ -150,8 +150,12 @@ pub(super) async fn execute(
       .request(Method::POST, &api::secrets::export_without_files(id), None)
       .await?,
   )
+  // serde's message can quote a secret value from the snapshot, so it is
+  // dropped on purpose.
   .map_err(|_| {
-    anyhow::anyhow!("server does not support editor snapshots; upgrade the server before editing")
+    anyhow::anyhow!(
+      "the server's reply was not an editor snapshot. If the server is older than this CLI, upgrade it before editing"
+    )
   })?;
   snapshot.hidden_files = hidden;
   if snapshot.revision.is_empty() {

@@ -4,14 +4,24 @@ use super::{
 };
 use crate::utils::time::Stamp;
 use crate::{
-  constants::tokens::{PERSONAL_TOKEN_ID_PREFIX, PERSONAL_TOKEN_PREFIX},
+  constants::{
+    limits::DEAD_TOKEN_LIST_DAYS,
+    tokens::{PERSONAL_TOKEN_ID_PREFIX, PERSONAL_TOKEN_PREFIX},
+  },
   extractors::{
     require_browser, require_capability, require_mutation, require_person,
     require_recent_browser_auth,
   },
   http::HttpError,
   models::AuthIdentity,
-  modules::{accounts::Kind, common, environments, grants::model::ScopeType, projects, users},
+  modules::{
+    accounts::Kind,
+    common, environments,
+    grants::model::ScopeType,
+    projects,
+    tokens::names::{self, Siblings},
+    users,
+  },
   services::{
     authx::{self, Capability, Level},
     token,
@@ -113,7 +123,8 @@ pub async fn list(
       require_capability(identity, Capability::UsersView)?;
     }
   }
-  Ok(repository::list(state.db.pool(), &target.id).await?)
+  let cutoff = (Utc::now() - Duration::days(DEAD_TOKEN_LIST_DAYS)).stamp();
+  Ok(repository::list(state.db.pool(), &target.id, &cutoff).await?)
 }
 
 /// Who may create the token: the account for itself, the owner of an AI
@@ -257,11 +268,12 @@ pub async fn create(
     // Replacing revokes, which the agent's owner or agents.manage already
     // allows; require_issuer has checked one of them.
   }
-  let name = request.name.trim();
-  if name.is_empty() || name.chars().count() > 64 {
+  // Left out or empty, the token gets a random name.
+  let requested = names::requested(request.name.as_deref());
+  if requested.is_some_and(|name| name.chars().count() > 64) {
     return Err(invalid(
       "TOKEN_NAME_INVALID",
-      "Token names must contain between 1 and 64 characters.",
+      "Token names can have at most 64 characters.",
     ));
   }
   // The role decides what its tokens are for: project data or the audit
@@ -316,12 +328,34 @@ pub async fn create(
   let raw = token::generate(PERSONAL_TOKEN_PREFIX).map_err(|_| HttpError::internal())?;
   let now = Utc::now().stamp();
   let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
-  let inserted = repository::insert(
+  // The tokens being replaced go first, so the new one may take a name
+  // one of them had.
+  if request.replace_existing {
+    let replaced = repository::live_except(&mut tx, &target.id, &token_id, &now).await?;
+    for (old_id, old_name) in replaced {
+      repository::revoke(&mut tx, &target.id, &old_id, &now).await?;
+      common::audit(
+        &mut tx,
+        identity.audit_actor_type(),
+        Some(target.actor_id),
+        Some(target.actor_email),
+        crate::services::events::Action::PersonalTokenRevoked,
+        None,
+        None,
+        Some("personal_token"),
+        Some(&old_id),
+        serde_json::json!({"userId": target.id, "user": target.holder.email, "name": old_name}),
+      )
+      .await?;
+    }
+  }
+  let name = names::claim(&mut tx, Siblings::Account(&target.id), requested, &now).await?;
+  repository::insert(
     &mut tx,
     NewToken {
       id: &token_id,
       user_id: &target.id,
-      name,
+      name: &name,
       token_hash: token::hash(&raw),
       scope_type,
       scope_id: &scope_id,
@@ -331,16 +365,7 @@ pub async fn create(
       expires_at: &expires_at,
     },
   )
-  .await;
-  if let Err(error) = inserted {
-    if error.to_string().contains("UNIQUE") {
-      return Err(HttpError::conflict(
-        "TOKEN_ALREADY_EXISTS",
-        "A token with this name already exists.",
-      ));
-    }
-    return Err(error.into());
-  }
+  .await?;
   common::audit(
     &mut tx,
     identity.audit_actor_type(),
@@ -362,25 +387,6 @@ pub async fn create(
     }),
   )
   .await?;
-  if request.replace_existing {
-    let replaced = repository::live_except(&mut tx, &target.id, &token_id, &now).await?;
-    for (old_id, old_name) in replaced {
-      repository::revoke(&mut tx, &target.id, &old_id, &now).await?;
-      common::audit(
-        &mut tx,
-        identity.audit_actor_type(),
-        Some(target.actor_id),
-        Some(target.actor_email),
-        crate::services::events::Action::PersonalTokenRevoked,
-        None,
-        None,
-        Some("personal_token"),
-        Some(&old_id),
-        serde_json::json!({"userId": target.id, "user": target.holder.email, "name": old_name}),
-      )
-      .await?;
-    }
-  }
   let token = repository::find(&mut tx, &target.id, &token_id)
     .await?
     .ok_or_else(HttpError::internal)?;

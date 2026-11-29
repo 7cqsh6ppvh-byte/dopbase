@@ -17,7 +17,7 @@ pub struct ImportArgs {
   /// Preview what would change without applying it.
   #[arg(long)]
   pub dry_run: bool,
-  /// Overwrite existing keys and delete keys missing from the file.
+  /// Also delete keys the file leaves out, so the environment matches it.
   #[arg(long, conflicts_with = "dry_run")]
   pub replace: bool,
   /// Skip confirmation prompts (for automation).

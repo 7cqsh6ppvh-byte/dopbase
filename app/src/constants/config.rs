@@ -9,8 +9,9 @@ pub const DATABASE_FILENAME: &str = "dopbase.db";
 pub const CLIENT_CONFIG_FILENAME: &str = "config.toml";
 pub const MASTER_KEY_FILENAME: &str = "master.key";
 pub const SERVER_CONFIG_FILENAME: &str = "server.toml";
-pub const DAEMON_PID_FILENAME: &str = "dopbase.pid";
-pub const DAEMON_LOG_FILENAME: &str = "serve.log";
+/// The PID file a background server wrote in Dopbase 0.2.1 and earlier.
+/// Only read, to name a server of that kind that is still running.
+pub const LEGACY_PID_FILENAME: &str = "dopbase.pid";
 
 /// Subdirectory of the data directory where retention archives expired audit
 /// records before deleting them.
@@ -43,6 +44,8 @@ pub const ENV_SSO: &str = "DOPBASE_SSO";
 pub const ENV_RBAC: &str = "DOPBASE_RBAC";
 pub const ENV_RBAC_ROLES: &str = "DOPBASE_RBAC_ROLES";
 pub const ENV_RBAC_MAX_USERS: &str = "DOPBASE_RBAC_MAX_USERS";
+pub const ENV_SECRET_REFERENCES: &str = "DOPBASE_SECRET_REFERENCES";
+pub const ENV_SECRET_EDITOR: &str = "DOPBASE_SECRET_EDITOR";
 pub const ENV_HOST: &str = "DOPBASE_HOST";
 pub const ENV_MASTER_KEY_PATH: &str = "DOPBASE_MASTER_KEY_PATH";
 pub const ENV_PORT: &str = "DOPBASE_PORT";
@@ -73,7 +76,7 @@ pub const RUN_SHELL_RESERVED_PREFIXES: [&str; 2] = ["XDG_", "LC_"];
 /// run a command with no file on disk (`GIT_SSH_COMMAND`, `PAGER`), so a
 /// person who can write secrets could otherwise run commands wherever the
 /// environment is used.
-pub const RUN_CODE_LOADING_NAMES: [&str; 31] = [
+pub const RUN_CODE_LOADING_NAMES: [&str; 32] = [
   // Dynamic loaders.
   "LD_PRELOAD",
   "LD_LIBRARY_PATH",
@@ -97,6 +100,8 @@ pub const RUN_CODE_LOADING_NAMES: [&str; 31] = [
   // Shells.
   "BASH_ENV",
   "PROMPT_COMMAND",
+  // `zsh -c` reads `$ZDOTDIR/.zshenv` before the command.
+  "ZDOTDIR",
   // Git, SSH and the tools they start.
   "GIT_SSH",
   "GIT_SSH_COMMAND",
@@ -125,7 +130,7 @@ pub const RUN_SENSITIVE_NAMES: [&str; 5] = [
 ];
 
 /// Every environment variable read by the Dopbase executable.
-pub const fn executable_environment_names() -> [&'static str; 21] {
+pub const fn executable_environment_names() -> [&'static str; 23] {
   [
     ENV_TOKEN,
     ENV_SERVER_URL,
@@ -148,30 +153,7 @@ pub const fn executable_environment_names() -> [&'static str; 21] {
     ENV_RBAC,
     ENV_RBAC_ROLES,
     ENV_RBAC_MAX_USERS,
-  ]
-}
-
-/// Every `DOPBASE_*` environment variable the server configuration reads.
-/// The background server strips these from its child process so the daemon
-/// resolves its configuration from the captured launch inputs.
-pub const fn daemon_environment_names() -> [&'static str; 17] {
-  [
-    ENV_DATA_DIR,
-    ENV_DOCS,
-    ENV_WEB_UI,
-    ENV_UPDATE_CHECK,
-    ENV_HOST,
-    ENV_MASTER_KEY_PATH,
-    ENV_PORT,
-    ENV_PUBLIC_URL,
-    ENV_SERVER_URL,
-    ENV_SHUTDOWN_GRACE_SECONDS,
-    ENV_AUDIT_RETENTION_DAYS,
-    ENV_SECRET_HISTORY_VERSIONS,
-    ENV_TRUSTED_PROXIES,
-    ENV_SSO,
-    ENV_RBAC,
-    ENV_RBAC_ROLES,
-    ENV_RBAC_MAX_USERS,
+    ENV_SECRET_REFERENCES,
+    ENV_SECRET_EDITOR,
   ]
 }

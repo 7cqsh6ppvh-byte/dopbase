@@ -411,7 +411,7 @@ async fn client_connect_refuses_to_leave_the_local_foreground_server() {
     .args(["client", "connect", &destination.url]);
   failure(
     &output(connect, None).await,
-    &format!("{} is a foreground Dopbase server", fixture.url),
+    &format!("{} is a Dopbase server running from", fixture.url),
   );
   assert_eq!(std::fs::read(&config_path).unwrap(), before);
 }

@@ -22,13 +22,14 @@ use chrono::Utc;
 use regex::Regex;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::OnceLock;
+use std::sync::LazyLock;
 use zeroize::Zeroizing;
 pub fn validate_entry(entry: &SecretInput) -> Result<(), HttpError> {
-  static KEY: OnceLock<Regex> = OnceLock::new();
-  let valid = KEY.get_or_init(|| Regex::new(r"^[A-Za-z_][A-Za-z0-9_]*$").unwrap());
+  static KEY: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^[A-Za-z_][A-Za-z0-9_]*$").expect("the pattern is a literal that compiles")
+  });
   let mut errors = BTreeMap::new();
-  if entry.key.len() > 128 || !valid.is_match(&entry.key) {
+  if entry.key.len() > 128 || !KEY.is_match(&entry.key) {
     errors.insert(
       "SECRET_KEY_INVALID".into(),
       "Secret keys must use letters, digits, and underscores and may not begin with a digit."
@@ -54,6 +55,19 @@ async fn environment(
   needed: Level,
 ) -> Result<crate::modules::environments::model::EnvironmentResponse, HttpError> {
   crate::modules::environments::service::authorize(state, identity, id, needed).await
+}
+
+/// Like [`environment`], on the caller's write transaction, so a grant
+/// revoked a moment ago is seen.
+async fn environment_in(
+  conn: &mut sqlx::SqliteConnection,
+  identity: &AuthIdentity,
+  id: &str,
+  needed: Level,
+) -> Result<crate::modules::environments::model::EnvironmentResponse, HttpError> {
+  crate::modules::environments::service::authorize_in(conn, identity, id, needed)
+    .await
+    .map(|(environment, _)| environment)
 }
 pub async fn list(
   state: &AppState,
@@ -95,8 +109,9 @@ pub async fn set(
     .map(|file| store::file_tag(file, &input.value))
     .transpose()?;
   let account = require_account(identity)?;
-  let env = environment(state, identity, id, Level::Write).await?;
   let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
+  // Checked under the write lock, so a grant revoked a moment ago is seen.
+  let env = environment_in(&mut tx, identity, id, Level::Write).await?;
   let current = current_version(&mut tx, id, &key).await?;
   let existed = current.is_some();
   if request.create_only && existed {
@@ -207,20 +222,22 @@ pub async fn copy(
   if request.from == id {
     return Err(copy_source_invalid("Copy from a different environment."));
   }
-  let target = environment(state, identity, id, Level::Write).await?;
-  let source = environment(state, identity, &request.from, Level::Read).await?;
+  let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
+  // Both checks and the source read run under the write lock, so a grant
+  // revoked a moment ago is seen.
+  let target = environment_in(&mut tx, identity, id, Level::Write).await?;
+  let source = environment_in(&mut tx, identity, &request.from, Level::Read).await?;
   if source.project_id != target.project_id {
     return Err(copy_source_invalid(
       "Copy from an environment in the same project.",
     ));
   }
-  let row = repository::find(state.db.pool(), &source.id, &key)
+  let row = repository::find(&mut *tx, &source.id, &key)
     .await?
     .ok_or_else(secret_not_found)?;
   let value = Zeroizing::new(decrypt_row(state, &source.id, &row)?);
   // A copied file stays a file.
   let file = row.file.file();
-  let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
   let current = current_version(&mut tx, id, &key).await?;
   if current.as_ref().map(|(version, _)| *version) != request.expected_version {
     return Err(version_conflict());
@@ -286,23 +303,24 @@ pub async fn copy_many(
   if keys.len() > MAX_SECRETS_PER_ENVIRONMENT {
     return Err(secret_count_limit());
   }
-  let target = environment(state, identity, id, Level::Write).await?;
   let needed = if request.values {
     Level::Read
   } else {
     Level::Metadata
   };
-  let source = environment(state, identity, &request.from, needed).await?;
+  // The checks and the source read run in the write transaction, so a
+  // grant revoked a moment ago is seen, and what is copied and the versions
+  // the audit event records are the source as it is at the write. Only the
+  // chosen keys are read, and ciphertext only when values are copied, since
+  // the write lock is held meanwhile.
+  let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
+  let target = environment_in(&mut tx, identity, id, Level::Write).await?;
+  let source = environment_in(&mut tx, identity, &request.from, needed).await?;
   if source.project_id != target.project_id {
     return Err(copy_source_invalid(
       "Copy from an environment in the same project.",
     ));
   }
-  // The source is read in the write transaction, so what is copied and the
-  // versions the audit event records are the source as it is at the write.
-  // Only the chosen keys are read, and ciphertext only when values are
-  // copied, since the write lock is held meanwhile.
-  let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
   let chosen: Vec<&String> = keys.iter().collect();
   let source_versions: HashMap<String, i64> =
     repository::versions_of(&mut *tx, &source.id, &chosen)
@@ -347,7 +365,8 @@ pub async fn copy_many(
     } else {
       (Zeroizing::new(String::new()), None)
     };
-    values.push((key, source_versions[key], value, file));
+    let version = *source_versions.get(key).ok_or_else(secret_not_found)?;
+    values.push((key, version, value, file));
   }
   let writes: Vec<(&str, usize)> = values
     .iter()
@@ -548,8 +567,9 @@ pub async fn delete(
   key: &str,
 ) -> Result<(), HttpError> {
   let (admin_id, email) = require_account(identity)?;
-  let env = environment(state, identity, id, Level::Write).await?;
   let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
+  // Checked under the write lock, so a grant revoked a moment ago is seen.
+  let env = environment_in(&mut tx, identity, id, Level::Write).await?;
   // The version history goes with it through the foreign key cascade.
   let deleted = sqlx::query("DELETE FROM secrets WHERE environment_id=$1 AND key=$2")
     .bind(id)
@@ -585,28 +605,60 @@ fn decrypt_row(
 ) -> Result<String, HttpError> {
   let clear = state
     .crypto
-    .decrypt(&row.encrypted(), id, &row.key, row.version)
+    .decrypt(&row.encrypted, id, &row.key, row.version)
     .map_err(|error| {
       tracing::error!(%error,"secret decryption failed");
       HttpError::internal()
     })?;
   String::from_utf8(clear.to_vec()).map_err(|_| HttpError::internal())
 }
+/// `key`'s value with its references filled in, read from one snapshot of
+/// the environment the way an app gets it, and the row it came from.
+async fn resolved_value(
+  state: &AppState,
+  id: &str,
+  key: &str,
+) -> Result<(String, repository::SecretRow), HttpError> {
+  let Snapshot { mut rows, .. } = snapshot(state, id).await?;
+  let index = rows
+    .iter()
+    .position(|row| row.key == key)
+    .ok_or_else(secret_not_found)?;
+  let mut entries = decrypt_rows(state, id, &rows)?;
+  super::references::resolve_when_on(state, &mut entries, &rows);
+  // `decrypt_rows` keeps one entry per row, in order, so `index` is in both.
+  Ok((entries.swap_remove(index).value, rows.swap_remove(index)))
+}
 pub async fn reveal(
   state: &AppState,
   identity: &AuthIdentity,
   id: &str,
   key: &str,
+  references: Option<ExportReferences>,
 ) -> Result<RevealedSecret, HttpError> {
   require_recent_browser_auth(identity)?;
   let (admin_id, email) = require_account(identity)?;
   let env = environment(state, identity, id, Level::Read).await?;
-  let row = repository::find(state.db.pool(), id, key)
-    .await?
-    .ok_or_else(|| {
-      HttpError::not_found("SECRET_NOT_FOUND", "The requested secret was not found.")
-    })?;
-  let value = decrypt_row(state, id, &row)?;
+  // Asking for filled-in values while references are off gets the stored
+  // value, as export does.
+  let resolve = references == Some(ExportReferences::Resolve)
+    && state
+      .config
+      .features
+      .enabled(crate::services::features::Feature::SecretReferences);
+  let (value, row) = if resolve {
+    resolved_value(state, id, key).await?
+  } else {
+    let row = repository::find(state.db.pool(), id, key)
+      .await?
+      .ok_or_else(secret_not_found)?;
+    (decrypt_row(state, id, &row)?, row)
+  };
+  let detail = if resolve {
+    serde_json::json!({"key":key,"references":"resolve"})
+  } else {
+    serde_json::json!({"key":key})
+  };
   common::audit_standalone(
     state.db.pool(),
     identity.audit_actor_type(),
@@ -617,7 +669,7 @@ pub async fn reveal(
     Some(id),
     Some("secret"),
     Some(key),
-    serde_json::json!({"key":key}),
+    detail,
   )
   .await?;
   Ok(RevealedSecret {
@@ -652,10 +704,10 @@ fn decrypt_version(
   key: &str,
   stored: &repository::StoredVersion,
 ) -> Result<zeroize::Zeroizing<String>, HttpError> {
-  let encrypted = stored.encrypted().ok_or_else(version_expired)?;
+  let encrypted = stored.encrypted.as_ref().ok_or_else(version_expired)?;
   let clear = state
     .crypto
-    .decrypt(&encrypted, id, key, stored.version)
+    .decrypt(encrypted, id, key, stored.version)
     .map_err(|error| {
       tracing::error!(%error, version = stored.version, "secret version decryption failed");
       HttpError::internal()
@@ -751,10 +803,11 @@ pub async fn rollback(
 ) -> Result<RollbackSecretResponse, HttpError> {
   require_recent_browser_auth(identity)?;
   let (admin_id, email) = require_account(identity)?;
-  let env = environment(state, identity, id, Level::Write).await?;
-  // The write reservation is taken before reading, so the version check,
-  // the new version number, and the write are one state transition.
+  // The write reservation is taken before reading, so the access check,
+  // the version check, the new version number, and the write are one state
+  // transition.
   let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
+  let env = environment_in(&mut tx, identity, id, Level::Write).await?;
   let current: repository::SecretRow = repository::find(&mut *tx, id, key)
     .await?
     .ok_or_else(secret_not_found)?;
@@ -928,11 +981,12 @@ pub async fn import(
   validate_import(&request)?;
   let tags = import_file_tags(&request)?;
   let (admin_id, email) = require_account(identity)?;
-  let env = environment(state, identity, id, Level::Write).await?;
-  // The write lock comes first, so the diff, version selection, replacement
-  // deletes, layout, and audit are one serializable state transition. A
-  // preview reads under it too, rolls back, and only records its event.
+  // The write lock comes first, so the access check, diff, version
+  // selection, replacement deletes, layout, and audit are one serializable
+  // state transition. A preview reads under it too, rolls back, and only
+  // records its event.
   let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
+  let env = environment_in(&mut tx, identity, id, Level::Write).await?;
   let rows: Vec<repository::SecretRow> = repository::rows(&mut *tx, id).await?;
   let layout: Option<String> = repository::layout(&mut *tx, id).await?;
   let revision = collection_revision(id, rows.iter(), layout.as_deref());
@@ -1210,7 +1264,8 @@ pub(crate) async fn runtime_entries(
   id: &str,
   snapshot: &Snapshot,
 ) -> Result<Vec<SecretInput>, HttpError> {
-  let entries = decrypt_rows(state, id, &snapshot.rows)?;
+  let mut entries = decrypt_rows(state, id, &snapshot.rows)?;
+  super::references::resolve_when_on(state, &mut entries, &snapshot.rows);
   common::audit_standalone(
     state.db.pool(),
     reader.actor_type,
@@ -1244,6 +1299,7 @@ pub async fn export(
   identity: &AuthIdentity,
   id: &str,
   files: Option<ExportFiles>,
+  references: Option<ExportReferences>,
 ) -> Result<ExportSecretsResponse, HttpError> {
   let (actor_type, actor_id, actor_label) = match identity {
     AuthIdentity::Admin { .. } => {
@@ -1279,7 +1335,10 @@ pub async fn export(
   if files == Some(ExportFiles::Exclude) {
     rows.retain(|row| !row.file.is_file());
   }
-  let entries = decrypt_rows(state, id, &rows)?;
+  let mut entries = decrypt_rows(state, id, &rows)?;
+  if references == Some(ExportReferences::Resolve) {
+    super::references::resolve_when_on(state, &mut entries, &rows);
+  }
   common::audit_standalone(
     state.db.pool(),
     actor_type,

@@ -26,6 +26,7 @@ use crate::{
   http::HttpError,
   modules::common,
   services::{
+    crypto::MasterKey,
     db::{DbClient, Generation, MIGRATOR, generation},
     instance_tables::INSTANCE_TABLES,
   },
@@ -168,7 +169,7 @@ pub struct Opened {
   pub archive: Vec<u8>,
   /// The key that opened it, when it wasn't this server's: the data keys
   /// are re-wrapped from it.
-  pub rekey_from: Option<Vec<u8>>,
+  pub rekey_from: Option<MasterKey>,
   /// The file as given, to keep when nothing needs changing.
   pub file: Vec<u8>,
 }
@@ -178,10 +179,10 @@ pub struct Opened {
 pub async fn open_file(
   state: &AppState,
   file: Vec<u8>,
-  provided_key: Option<&[u8]>,
+  provided_key: Option<&MasterKey>,
 ) -> Result<Result<Opened, Unopened>, HttpError> {
   let crypto = state.crypto.clone();
-  let provided_key = provided_key.map(<[u8]>::to_vec);
+  let provided_key = provided_key.cloned();
   tokio::task::spawn_blocking(move || {
     if let Ok(archive) = crypto.decrypt_backup(&file) {
       return Ok(Opened {
@@ -347,7 +348,7 @@ async fn check(connection: &mut SqliteConnection) -> Result<(), HttpError> {
 pub async fn prepare(
   state: &AppState,
   decrypted: Vec<u8>,
-  rekey_from: Option<&[u8]>,
+  rekey_from: Option<&MasterKey>,
 ) -> Result<Prepared, HttpError> {
   let Unpacked {
     dir,
@@ -411,16 +412,12 @@ pub async fn prepare(
   check(&mut connection).await?;
   drop(connection);
   if let Some(old_key) = rekey_from {
-    crate::services::crypto::rekey_database(
-      client.pool(),
-      old_key,
-      &state.crypto.master_key_bytes(),
-    )
-    .await
-    .map_err(|error| {
-      tracing::warn!(%error, "re-keying a backup failed");
-      rekey_failed()
-    })?;
+    crate::services::crypto::rekey_database(client.pool(), old_key, state.crypto.master_key())
+      .await
+      .map_err(|error| {
+        tracing::warn!(%error, "re-keying a backup failed");
+        rekey_failed()
+      })?;
   }
   client.checkpoint().await.map_err(internal)?;
   client.close().await;
@@ -667,7 +664,9 @@ pub struct RestoreRecord<'a> {
 /// transaction. With `preserve`, that administrator's account and session
 /// survive and the backup's root is left out; the `backup.restored` record
 /// names them. Without it (restore during setup) every account comes back
-/// and the caller records the event.
+/// and the record is `backup.restored.bootstrap`, with `details` as its
+/// metadata. Either record is written in the restore's own transaction, so
+/// a restore that can't be recorded doesn't land.
 pub async fn apply(
   state: &AppState,
   prepared: &Prepared,
@@ -799,6 +798,20 @@ pub async fn apply(
         Some("backup"),
         Some(record.key),
         metadata,
+      )
+      .await?;
+    } else {
+      common::audit(
+        &mut tx,
+        "bootstrap",
+        None,
+        None,
+        crate::services::events::Action::BackupRestoredBootstrap,
+        None,
+        None,
+        Some("backup"),
+        Some(record.key),
+        record.details,
       )
       .await?;
     }

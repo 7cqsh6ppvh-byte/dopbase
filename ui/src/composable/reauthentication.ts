@@ -1,4 +1,5 @@
 import { ref } from "vue";
+import { errorMessage } from "~/services/api-errors";
 import { startSsoReauth } from "~/services/auth.api";
 import { onReauthenticationRequired } from "~/services/http.client";
 import { useAuthStore } from "~/stores/auth.store";
@@ -116,17 +117,36 @@ export function useReauthentication() {
     }
   }
 
+  /**
+   * The server answers 401 both for a wrong password and for a session that
+   * ended, so ask it which. Quiet, like the confirmation itself: an ended
+   * session goes to the waiting actions, whose pages send people to sign in.
+   */
+  async function sessionEnded(): Promise<boolean> {
+    try {
+      await auth.fetchSession({ quiet: true });
+      return false;
+    } catch (check) {
+      return isSignedOut(check);
+    }
+  }
+
   async function submit(password: string): Promise<boolean> {
     submitting.value = true;
     error.value = null;
     try {
       await auth.reauthenticate(password);
     } catch (cause) {
+      const ended = isSignedOut(cause) && (await sessionEnded());
       submitting.value = false;
       // A session that ended meanwhile is not a wrong password: hand the
       // 401 to the waiting actions so their page can send people to sign in.
-      if (isSignedOut(cause)) rejectPending(() => cause);
-      else error.value = "The password is incorrect.";
+      if (ended) rejectPending(() => cause);
+      else
+        error.value = errorMessage(
+          cause,
+          "Could not confirm your password. Try again.",
+        );
       return false;
     }
     submitting.value = false;
@@ -158,7 +178,14 @@ export function useReauthentication() {
       while (Date.now() < deadline) {
         await wait(SSO_POLL_MS);
         const closed = popup.closed;
-        await auth.fetchSession();
+        try {
+          await auth.fetchSession();
+        } catch (cause) {
+          // Only a session that ended stops the wait. A dropped connection
+          // or a 502 on one check says nothing about the popup.
+          if (isSignedOut(cause)) throw cause;
+          continue;
+        }
         if (auth.session?.recentAuthentication) {
           if (!popup.closed) popup.close();
           await resumePending();

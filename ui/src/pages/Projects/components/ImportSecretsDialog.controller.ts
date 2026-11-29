@@ -74,6 +74,9 @@ export function useImportSecretsDialogController(
       }
       return true;
     } catch {
+      // A navigation guard that throws lands here too, after the file was
+      // staged, and the review screen never opened.
+      importStore.clear();
       fileError.value = "The file could not be read.";
       return false;
     } finally {

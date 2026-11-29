@@ -73,7 +73,7 @@ fn seal_legacy(
     zip.write_all(&std::fs::read(db_path).unwrap()).unwrap();
     zip.finish().unwrap();
   }
-  CryptoService::from_key(key.to_vec())
+  CryptoService::from_key(app::services::crypto::MasterKey::from_slice(key).unwrap())
     .encrypt_backup(&buffer.into_inner())
     .unwrap()
 }
@@ -95,7 +95,8 @@ async fn legacy_backup_with(
     .await
     .unwrap();
   LEGACY_MIGRATOR.run(db.pool()).await.unwrap();
-  let old = CryptoService::from_key(old_key());
+  let old =
+    CryptoService::from_key(app::services::crypto::MasterKey::from_slice(&old_key()).unwrap());
   let now = "2026-10-01T09:30:00.123456789+00:00";
   let later = "2999-01-01T00:00:00+00:00";
   let hash = password_hash();
@@ -531,7 +532,8 @@ async fn assert_upgraded(
     state
       .crypto
       .decrypt_master(&secret, &nonce, &sso_client_secret_aad("sso_old"))
-      .unwrap(),
+      .unwrap()
+      .as_slice(),
     b"sso-client-secret"
   );
   let linked: i64 =
@@ -782,7 +784,8 @@ async fn a_backup_from_0_1_9_is_upgraded_too() {
     .run(db.pool())
     .await
     .unwrap();
-  let old = CryptoService::from_key(old_key());
+  let old =
+    CryptoService::from_key(app::services::crypto::MasterKey::from_slice(&old_key()).unwrap());
   let (verification, nonce) = old
     .encrypt_master(b"dopbase-master-key-v1", b"instance-verification")
     .unwrap();

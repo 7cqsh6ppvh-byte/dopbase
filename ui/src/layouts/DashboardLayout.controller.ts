@@ -3,6 +3,8 @@ import { useRoute, useRouter } from "vue-router";
 import { useAuthStore } from "~/stores/auth.store";
 import { modalsSuspended } from "~/composable/modal-suspension";
 import { isPageName, visibleSections } from "~/navigation/access-map";
+import { prefetchRoute } from "~/navigation/prefetch";
+import { pendingRoute } from "~/navigation/progress";
 import type { PageName } from "~/navigation/access-map";
 import { formatRole } from "~/utils/format";
 
@@ -33,6 +35,18 @@ export function useDashboardLayoutController() {
     const segment = route.path.split("/")[1];
     return isPageName(segment) ? segment : null;
   });
+  /**
+   * The sidebar item just clicked, while its page loads. The sidebar marks
+   * it at once so the click visibly registered.
+   */
+  const pendingPage = computed<PageName | null>(() => {
+    const segment = pendingRoute.value?.path.split("/")[1];
+    return isPageName(segment) && segment !== activePage.value ? segment : null;
+  });
+  /** Starts loading the page a sidebar link points at. */
+  function prefetch(name: PageName): void {
+    prefetchRoute(router, { name });
+  }
   // Root has no personal tokens; the Account page hides the card for root.
   const showPersonalTokens = computed(
     () => !auth.isRoot && auth.can("tokens.personal"),
@@ -86,6 +100,8 @@ export function useDashboardLayoutController() {
     roleName,
     sections,
     activePage,
+    pendingPage,
+    prefetch,
     showPersonalTokens,
     sessionExpired,
     loggingOut,

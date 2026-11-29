@@ -90,26 +90,28 @@ async fn load_aliased(
   let live = tokio::time::timeout(LIVE_TIMEOUT, fetch_live(api, reference)).await;
   match live {
     Ok(Ok(runtime)) => {
+      // Moved, not copied: the cache borrows the values to write them and
+      // the caller gets them back below.
       let cached = CachedRuntime {
-        project: runtime.project.clone(),
-        environment: runtime.environment.clone(),
-        environment_id: runtime.environment_id.clone(),
+        project: runtime.project,
+        environment: runtime.environment,
+        environment_id: runtime.environment_id,
         aliases,
         fetched_at: Utc::now(),
-        entries: runtime.entries.clone(),
-        files: runtime.files.clone(),
+        entries: runtime.entries,
+        files: runtime.files,
       };
       let cache_warning = store::save(server, api.credential_token()?, reference, &cached)
         .err()
         .map(|error| {
-          format!("live secrets were loaded, but the encrypted cache was not updated: {error}")
+          format!("live secrets were loaded, but the encrypted cache was not updated: {error:#}")
         });
       Ok(RuntimeLoad {
-        project: runtime.project,
-        environment: runtime.environment,
-        environment_id: runtime.environment_id,
-        entries: runtime.entries,
-        files: runtime.files,
+        project: cached.project,
+        environment: cached.environment,
+        environment_id: cached.environment_id,
+        entries: cached.entries,
+        files: cached.files,
         source: RuntimeSource::Live { cache_warning },
       })
     }
@@ -201,26 +203,28 @@ async fn load_runner_live(
     Ok(Ok(runtime)) => {
       // `store::save` adds the environment ID and `project/environment`.
       let aliases = vec![format!("{}/{}", runtime.project_id, runtime.environment)];
+      // Moved, not copied: the cache borrows the values to write them and
+      // the caller gets them back below.
       let cached = CachedRuntime {
-        project: runtime.project.clone(),
-        environment: runtime.environment.clone(),
-        environment_id: runtime.environment_id.clone(),
+        project: runtime.project,
+        environment: runtime.environment,
+        environment_id: runtime.environment_id,
         aliases,
         fetched_at: Utc::now(),
-        entries: runtime.entries.clone(),
-        files: runtime.files.clone(),
+        entries: runtime.entries,
+        files: runtime.files,
       };
       let cache_warning = store::save(server, api.credential_token()?, RUNNER_ALIAS, &cached)
         .err()
         .map(|error| {
-          format!("live secrets were loaded, but the encrypted cache was not updated: {error}")
+          format!("live secrets were loaded, but the encrypted cache was not updated: {error:#}")
         });
       Ok(RuntimeLoad {
-        project: runtime.project,
-        environment: runtime.environment,
-        environment_id: runtime.environment_id,
-        entries: runtime.entries,
-        files: runtime.files,
+        project: cached.project,
+        environment: cached.environment,
+        environment_id: cached.environment_id,
+        entries: cached.entries,
+        files: cached.files,
         source: RuntimeSource::Live { cache_warning },
       })
     }

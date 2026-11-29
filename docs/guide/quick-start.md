@@ -72,7 +72,7 @@ bootstrap email. Guided terminal setup remains available through
 
 To restore a backup, use the web setup link without supplying a bootstrap email,
 or run `dopbase server setup --web`. See [server setup](/cli/setup) for disabled
-web UI settings, background credential output, and interrupted-reset recovery.
+web UI settings and interrupted-reset recovery.
 
 The default local server exposes:
 

@@ -191,7 +191,12 @@ fn render_row(
       if index + 1 == row.len() {
         value.clone()
       } else {
-        let padding = widths.get(index).copied().unwrap_or_default() - value.chars().count();
+        // A row with more cells than headers has no width for the extras.
+        let padding = widths
+          .get(index)
+          .copied()
+          .unwrap_or_default()
+          .saturating_sub(value.chars().count());
         format!("{value}{}", " ".repeat(padding + 3))
       }
     })

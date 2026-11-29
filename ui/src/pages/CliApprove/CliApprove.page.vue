@@ -14,6 +14,7 @@ import {
   DbButton,
   DbCode,
   DbCodeInput,
+  DbExpand,
   DbSpinner,
 } from "~/components/ui";
 import {
@@ -238,7 +239,9 @@ const approveLabel = computed(() =>
         </p>
       </div>
 
-      <DbAlert v-if="formError">{{ formError }}</DbAlert>
+      <DbExpand gap="1.25rem">
+        <DbAlert v-if="formError">{{ formError }}</DbAlert>
+      </DbExpand>
 
       <div class="grid grid-cols-2 gap-2">
         <DbButton
@@ -368,7 +371,7 @@ const approveLabel = computed(() =>
 
     <!-- What the terminal should show, so both sides can be compared. -->
     <template #aside>
-      <div class="flex flex-1 flex-col justify-center px-16 py-12">
+      <div class="relative flex flex-1 flex-col justify-center px-16 py-12">
         <p class="text-[13px] text-ink-muted">What your terminal should show</p>
         <div
           class="mt-3 max-w-[600px] overflow-hidden rounded-card border border-line bg-canvas font-mono text-[13px]"

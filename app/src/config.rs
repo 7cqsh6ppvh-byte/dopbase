@@ -13,10 +13,11 @@ use crate::constants::config::{
   AUDIT_ARCHIVE_DIRECTORY_NAME, CLIENT_CONFIG_FILENAME, DATA_DIRECTORY_NAME, DATABASE_FILENAME,
   DEFAULT_AUDIT_RETENTION_DAYS, DEFAULT_PORT, DEFAULT_SECRET_HISTORY_VERSIONS,
   ENV_AUDIT_RETENTION_DAYS, ENV_DATA_DIR, ENV_DOCS, ENV_HOST, ENV_MASTER_KEY_PATH, ENV_PORT,
-  ENV_PUBLIC_URL, ENV_RBAC, ENV_RBAC_MAX_USERS, ENV_RBAC_ROLES, ENV_SECRET_HISTORY_VERSIONS,
-  ENV_SHUTDOWN_GRACE_SECONDS, ENV_SSO, ENV_TRUSTED_PROXIES, ENV_UPDATE_CHECK, ENV_WEB_UI,
-  MASTER_KEY_FILENAME, MAX_SECRET_HISTORY_VERSIONS, MIN_SECRET_HISTORY_VERSIONS,
-  SERVER_CONFIG_FILENAME, SERVER_HOST_PLACEHOLDER,
+  ENV_PUBLIC_URL, ENV_RBAC, ENV_RBAC_MAX_USERS, ENV_RBAC_ROLES, ENV_SECRET_EDITOR,
+  ENV_SECRET_HISTORY_VERSIONS, ENV_SECRET_REFERENCES, ENV_SHUTDOWN_GRACE_SECONDS, ENV_SSO,
+  ENV_TRUSTED_PROXIES, ENV_UPDATE_CHECK, ENV_WEB_UI, MASTER_KEY_FILENAME,
+  MAX_SECRET_HISTORY_VERSIONS, MIN_SECRET_HISTORY_VERSIONS, SERVER_CONFIG_FILENAME,
+  SERVER_HOST_PLACEHOLDER,
 };
 pub use crate::constants::config::{DEFAULT_BIND_ADDRESS, DEFAULT_PUBLIC_URL};
 
@@ -70,12 +71,6 @@ pub struct ServerConfig {
   /// many people RBAC allows. All off by default.
   #[serde(skip)]
   pub features: crate::services::features::Features,
-  /// True when this process runs as a supervised background server and must
-  /// manage the PID file.
-  #[serde(skip)]
-  pub daemonized: bool,
-  #[serde(skip)]
-  pub daemon_launch: Option<crate::daemon::LaunchDescriptor>,
   pub master_key: MasterKeyConfig,
   /// Records whether the public URL was configured or derived at startup.
   #[serde(skip)]
@@ -99,8 +94,6 @@ pub struct ServerOverrides {
   pub shutdown_grace_seconds: Option<u64>,
   pub docs: Option<bool>,
   pub web_ui: Option<bool>,
-  pub background: bool,
-  pub supervised: bool,
   pub master_key_path: Option<PathBuf>,
 }
 
@@ -121,6 +114,8 @@ struct ServerConfigFile {
   rbac: Option<bool>,
   rbac_roles: Option<bool>,
   rbac_max_users: Option<u32>,
+  secret_references: Option<bool>,
+  secret_editor: Option<bool>,
   master_key: Option<MasterKeyConfigFile>,
 }
 
@@ -149,6 +144,8 @@ pub struct EnvironmentOverrides {
   pub rbac: Option<String>,
   pub rbac_roles: Option<String>,
   pub rbac_max_users: Option<String>,
+  pub secret_references: Option<String>,
+  pub secret_editor: Option<String>,
   pub master_key_path: Option<PathBuf>,
 }
 
@@ -170,6 +167,8 @@ impl EnvironmentOverrides {
       rbac: env::var(ENV_RBAC).ok(),
       rbac_roles: env::var(ENV_RBAC_ROLES).ok(),
       rbac_max_users: env::var(ENV_RBAC_MAX_USERS).ok(),
+      secret_references: env::var(ENV_SECRET_REFERENCES).ok(),
+      secret_editor: env::var(ENV_SECRET_EDITOR).ok(),
       master_key_path: env::var_os(ENV_MASTER_KEY_PATH).map(PathBuf::from),
     }
   }
@@ -211,8 +210,6 @@ impl ServerConfig {
       web_ui_enabled: true,
       update_check: false,
       features: crate::services::features::Features::default(),
-      daemonized: false,
-      daemon_launch: None,
       public_url_source: PublicUrlSource::LoopbackDefault,
     }
   }
@@ -277,7 +274,11 @@ impl ServerConfig {
     // listener address.
     config.select_bind_address(
       overrides.port.or(environment_port).or(file_port),
-      overrides.host.clone().or(environment_host).or(file_host),
+      overrides
+        .host
+        .as_deref()
+        .or(environment_host.as_deref())
+        .or(file_host.as_deref()),
     )?;
     config.derive_public_url()?;
     config.master_key.path = resolve_path_from(&config.master_key.path, working_directory)?;
@@ -332,6 +333,12 @@ impl ServerConfig {
     }
     if let Some(value) = file.rbac_max_users {
       self.features.max_users = value;
+    }
+    if let Some(value) = file.secret_references {
+      self.features.secret_references = value;
+    }
+    if let Some(value) = file.secret_editor {
+      self.features.secret_editor = value;
     }
     if let Some(master_key) = file.master_key {
       if let Some(value) = master_key.provider {
@@ -394,6 +401,13 @@ impl ServerConfig {
         .parse()
         .context("invalid DOPBASE_RBAC_MAX_USERS, use 0 for no limit")?;
     }
+    if let Some(value) = environment.secret_references {
+      self.features.secret_references =
+        value.parse().context("invalid DOPBASE_SECRET_REFERENCES")?;
+    }
+    if let Some(value) = environment.secret_editor {
+      self.features.secret_editor = value.parse().context("invalid DOPBASE_SECRET_EDITOR")?;
+    }
     if let Some(value) = environment.master_key_path {
       self.master_key.path = value;
     }
@@ -417,7 +431,6 @@ impl ServerConfig {
     if let Some(value) = overrides.docs {
       self.docs_enabled = value;
     }
-    self.daemonized = overrides.background || overrides.supervised;
     if let Some(value) = &overrides.master_key_path {
       self.master_key.path.clone_from(value);
     }
@@ -449,12 +462,12 @@ impl ServerConfig {
   fn select_bind_address(
     &mut self,
     port: Option<u16>,
-    host: Option<String>,
+    host: Option<&str>,
   ) -> Result<()> {
     if port.is_none() && host.is_none() {
       return Ok(());
     }
-    let host = host.as_deref().unwrap_or("127.0.0.1");
+    let host = host.unwrap_or("127.0.0.1");
     let ip = match host {
       "localhost" => IpAddr::from([127, 0, 0, 1]),
       other => other.parse::<IpAddr>().with_context(|| {
@@ -636,7 +649,15 @@ pub fn ensure_data_dir(path: &Path) -> Result<()> {
 }
 
 pub fn sqlite_url(path: &Path) -> String {
-  format!("sqlite://{}", path.to_string_lossy().replace('\\', "/"))
+  // sqlx decodes `%XX` in the path and reads `?` as the start of options,
+  // so those characters are escaped. `%` goes first.
+  let path = path
+    .to_string_lossy()
+    .replace('\\', "/")
+    .replace('%', "%25")
+    .replace('?', "%3F")
+    .replace('#', "%23");
+  format!("sqlite://{path}")
 }
 
 pub fn database_path(url: &str) -> Result<PathBuf> {
@@ -644,7 +665,36 @@ pub fn database_path(url: &str) -> Result<PathBuf> {
     .strip_prefix("sqlite://")
     .or_else(|| url.strip_prefix("sqlite:"))
     .context("database URL is not SQLite")?;
-  Ok(PathBuf::from(path.split('?').next().unwrap_or(path)))
+  let path = path.split('?').next().unwrap_or(path);
+  // The same decoding sqlx applies, so both read one file.
+  Ok(PathBuf::from(percent_decode(path)?))
+}
+
+/// Turns each `%XX` into its byte, as sqlx does when it opens the URL. A
+/// `%` that is not followed by two hex digits stays as it is.
+fn percent_decode(path: &str) -> Result<String> {
+  let bytes = path.as_bytes();
+  let mut decoded = Vec::with_capacity(bytes.len());
+  let mut index = 0;
+  while let Some(&byte) = bytes.get(index) {
+    let escaped = (byte == b'%')
+      .then(|| bytes.get(index + 1..index + 3))
+      .flatten()
+      .filter(|hex| hex.iter().all(u8::is_ascii_hexdigit))
+      .and_then(|hex| std::str::from_utf8(hex).ok())
+      .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+    match escaped {
+      Some(value) => {
+        decoded.push(value);
+        index += 3;
+      }
+      None => {
+        decoded.push(byte);
+        index += 1;
+      }
+    }
+  }
+  String::from_utf8(decoded).context("the database URL path is not valid UTF-8")
 }
 
 fn resolve_path(path: &Path) -> Result<PathBuf> {

@@ -10,6 +10,7 @@ import {
   DbBadge,
   DbButton,
   DbCopyButton,
+  DbExpand,
   DbModal,
   DbSkeleton,
 } from "~/components/ui";
@@ -106,44 +107,53 @@ function close(): void {
         </template>
       </p>
 
-      <DbAlert v-if="notice" tone="success" data-testid="history-notice">
-        {{ notice }}
-      </DbAlert>
-      <DbAlert v-if="actionError">{{ actionError }}</DbAlert>
+      <DbExpand gap="1rem">
+        <DbAlert v-if="notice" tone="success" data-testid="history-notice">
+          {{ notice }}
+        </DbAlert>
+      </DbExpand>
+      <DbExpand gap="1rem">
+        <DbAlert v-if="actionError">{{ actionError }}</DbAlert>
+      </DbExpand>
 
       <!-- Rollback confirmation -->
-      <div
-        v-if="rollbackTarget && current"
-        class="flex flex-col gap-3 rounded-card border border-accent/40 bg-accent-soft/40 p-4"
-        data-testid="rollback-confirm">
-        <p class="text-sm text-ink-strong">
-          Save the value from v{{ rollbackTarget.version }} as a new version,
-          v{{ current.version + 1 }}?
-        </p>
-        <p class="text-xs text-ink-muted">
-          Nothing in the history changes. Apps get the new value the next time
-          they fetch secrets. Running <code class="font-mono">dopbase run</code>
-          processes keep the old value until they restart.
-        </p>
-        <DbAlert v-if="rollbackError">{{ rollbackError }}</DbAlert>
-        <div class="flex justify-end gap-2">
-          <DbButton
-            variant="ghost"
-            size="sm"
-            :disabled="rollingBack"
-            @click="cancelRollback">
-            Cancel
-          </DbButton>
-          <DbButton
-            variant="primary"
-            size="sm"
-            :loading="rollingBack"
-            data-testid="rollback-confirm-button"
-            @click="onConfirmRollback">
-            Roll back to v{{ rollbackTarget.version }}
-          </DbButton>
+      <DbExpand gap="1rem">
+        <div
+          v-if="rollbackTarget && current"
+          class="flex flex-col gap-3 rounded-card border border-accent/40 bg-accent-soft/40 p-4"
+          data-testid="rollback-confirm">
+          <p class="text-sm text-ink-strong">
+            Save the value from v{{ rollbackTarget.version }} as a new version,
+            v{{ current.version + 1 }}?
+          </p>
+          <p class="text-xs text-ink-muted">
+            Nothing in the history changes. Apps get the new value the next time
+            they fetch secrets. Running
+            <code class="font-mono">dopbase run</code>
+            processes keep the old value until they restart.
+          </p>
+          <DbExpand gap="0.75rem">
+            <DbAlert v-if="rollbackError">{{ rollbackError }}</DbAlert>
+          </DbExpand>
+          <div class="flex justify-end gap-2">
+            <DbButton
+              variant="ghost"
+              size="sm"
+              :disabled="rollingBack"
+              @click="cancelRollback">
+              Cancel
+            </DbButton>
+            <DbButton
+              variant="primary"
+              size="sm"
+              :loading="rollingBack"
+              data-testid="rollback-confirm-button"
+              @click="onConfirmRollback">
+              Roll back to v{{ rollbackTarget.version }}
+            </DbButton>
+          </div>
         </div>
-      </div>
+      </DbExpand>
 
       <div v-if="loading && !versions" class="flex flex-col gap-2">
         <DbSkeleton v-for="row in 3" :key="row" class="h-9 w-full" />
@@ -258,31 +268,36 @@ function close(): void {
               <tr
                 v-if="revealedVersion === item.version"
                 class="border-b border-line-soft bg-accent-soft/40 last:border-b-0">
-                <td colspan="5" class="max-w-0 px-3 py-2.5">
-                  <RevealedValue
-                    v-if="revealedValue !== null"
-                    :value="revealedValue"
-                    :file="revealedFile"
-                    :countdown="revealCountdown">
-                    <template #actions>
-                      <DbCopyButton
-                        v-if="revealedValue"
+                <td colspan="5" class="max-w-0 p-0">
+                  <!-- Padding sits inside, so the row slides open from nothing. -->
+                  <DbExpand appear>
+                    <div class="px-3 py-2.5">
+                      <RevealedValue
+                        v-if="revealedValue !== null"
                         :value="revealedValue"
-                        :label="
-                          revealedFile?.encoding === 'base64'
-                            ? 'Copy as base64'
-                            : 'Copy'
-                        " />
-                      <DbButton
-                        v-if="revealedFile"
-                        size="sm"
-                        data-testid="history-download"
-                        @click="downloadRevealed">
-                        <DownloadIcon class="h-3.5 w-3.5" />
-                        Download file
-                      </DbButton>
-                    </template>
-                  </RevealedValue>
+                        :file="revealedFile"
+                        :countdown="revealCountdown">
+                        <template #actions>
+                          <DbCopyButton
+                            v-if="revealedValue"
+                            :value="revealedValue"
+                            :label="
+                              revealedFile?.encoding === 'base64'
+                                ? 'Copy as base64'
+                                : 'Copy'
+                            " />
+                          <DbButton
+                            v-if="revealedFile"
+                            size="sm"
+                            data-testid="history-download"
+                            @click="downloadRevealed">
+                            <DownloadIcon class="h-3.5 w-3.5" />
+                            Download file
+                          </DbButton>
+                        </template>
+                      </RevealedValue>
+                    </div>
+                  </DbExpand>
                 </td>
               </tr>
             </template>

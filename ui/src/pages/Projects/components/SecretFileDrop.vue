@@ -2,7 +2,7 @@
 import { ref } from "vue";
 import SecretFileChip from "./SecretFileChip.vue";
 import { UploadIcon } from "~/assets/icons";
-import { DbButton } from "~/components/ui";
+import { DbButton, DbExpand } from "~/components/ui";
 import { formatBytes } from "~/utils/format";
 import {
   FileSecretError,
@@ -132,12 +132,14 @@ defineExpose({ take });
         data-testid="secret-file-input"
         @change="onPick" />
     </div>
-    <p
-      v-if="fileError"
-      class="text-xs text-crit"
-      role="alert"
-      data-testid="secret-file-error">
-      {{ fileError }}
-    </p>
+    <DbExpand gap="0.375rem">
+      <p
+        v-if="fileError"
+        class="text-xs text-crit"
+        role="alert"
+        data-testid="secret-file-error">
+        {{ fileError }}
+      </p>
+    </DbExpand>
   </div>
 </template>

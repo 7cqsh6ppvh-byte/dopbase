@@ -88,8 +88,10 @@ dopbase secret get payment-service/staging DATABASE_URL --reveal
 ```
 
 Reading metadata does not reveal a value. Reveal operations are explicit,
-permission-controlled, and audited. The official CLI requires interactive
-password confirmation every time `--reveal` is used.
+permission-controlled, and audited. With a saved login, the official CLI asks
+you to confirm your password every time you use `--reveal`. A
+[personal token](/reference/identity#personal-tokens) with read on the
+environment reveals without a prompt.
 
 ### Files
 

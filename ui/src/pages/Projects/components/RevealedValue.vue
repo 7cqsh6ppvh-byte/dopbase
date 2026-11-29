@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import SecretFileChip from "./SecretFileChip.vue";
-import { DbBadge } from "~/components/ui";
+import { EyeIcon } from "~/assets/icons";
+import { DbBadge, DbSwitch } from "~/components/ui";
 import type { SecretFile } from "~/services/secrets.api";
 import { lineCount } from "~/utils/file-secret";
+import { referenceSegments, scanReferences } from "~/utils/secret-references";
 
 /**
  * RevealedValue — a revealed secret, shown where its dots were.
@@ -16,7 +18,10 @@ import { lineCount } from "~/utils/file-secret";
  * in a box that scrolls after {@link MAX_LINES}, so a long one never
  * stretches the page. A binary file has nothing readable to show, so it
  * says so. With `hideLabel`, the countdown is a button that hides the value
- * early. Presentation-only.
+ * early. With `showReferences`, a "Show references" switch flips between
+ * the value as stored (off) and the value filled in (on); filled in, any
+ * reference left over is one that nothing fills in, and a line says so.
+ * Presentation-only.
  */
 const props = defineProps<{
   value: string;
@@ -29,9 +34,24 @@ const props = defineProps<{
    * where something else already hides the value.
    */
   hideLabel?: string;
+  /**
+   * Keys a `${KEY}` reference can name, while the server fills them in.
+   * References to them are coloured. Null or left out: one colour.
+   */
+  referenceKeys?: ReadonlySet<string> | null;
+  /** This secret's own key, which a reference can't resolve to. */
+  selfKey?: string;
+  /**
+   * Whether `value` is shown filled in (true) or as stored (false). Set it
+   * to show the "Show references" switch; leave it out for no switch.
+   */
+  showReferences?: boolean;
 }>();
 
-const emit = defineEmits<{ hide: [] }>();
+const emit = defineEmits<{
+  hide: [];
+  "update:showReferences": [on: boolean];
+}>();
 
 const MAX_LINES = 8;
 const lines = computed(() => lineCount(props.value));
@@ -40,6 +60,55 @@ const lines = computed(() => lineCount(props.value));
 const multiline = computed(
   () => props.file?.encoding === "text" || props.value.includes("\n"),
 );
+
+/**
+ * The value split into text and the references the server fills in, or
+ * null when nothing is coloured. A file's content is never read for them.
+ */
+const segments = computed<Array<{
+  text: string;
+  kind: "text" | "reference" | "unfilled";
+}> | null>(() => {
+  if (props.file) return null;
+  if (props.showReferences === true) {
+    const parts = unfilled.value.length > 0 ? splitUnfilled(props.value) : [];
+    return parts.length > 0 ? parts : null;
+  }
+  if (!props.referenceKeys) return null;
+  const keys = new Set(props.referenceKeys);
+  if (props.selfKey) keys.delete(props.selfKey);
+  const parts = referenceSegments(props.value, keys);
+  return parts.some((part) => part.kind === "reference") ? parts : null;
+});
+
+/**
+ * References still in a filled-in value: nothing filled them in, so apps
+ * get them as written. Each once, in order.
+ */
+const unfilled = computed(() =>
+  props.showReferences === true && !props.file
+    ? [...new Set(scanReferences(props.value).map((found) => found.raw))]
+    : [],
+);
+
+function splitUnfilled(text: string) {
+  const parts: Array<{ text: string; kind: "text" | "unfilled" }> = [];
+  let at = 0;
+  for (const found of scanReferences(text)) {
+    if (found.start > at)
+      parts.push({ text: text.slice(at, found.start), kind: "text" });
+    parts.push({ text: found.raw, kind: "unfilled" });
+    at = found.end;
+  }
+  if (at < text.length) parts.push({ text: text.slice(at), kind: "text" });
+  return parts;
+}
+
+const PART_CLASS = {
+  text: "text-ink-strong",
+  reference: "text-accent-strong",
+  unfilled: "text-warn",
+} as const;
 
 /** How long a plain value is, counted the way people count characters. */
 const length = computed(() => {
@@ -66,14 +135,25 @@ const length = computed(() => {
         type="button"
         class="shrink-0 cursor-pointer rounded-control"
         :aria-label="hideLabel"
-        title="Hide"
+        data-testid="secret-revealed-hide"
         @click="emit('hide')">
-        <DbBadge tone="warn">{{ countdown }}</DbBadge>
+        <DbBadge tone="warn" class="gap-1">
+          <EyeIcon class="h-3 w-3" aria-hidden="true" />
+          Hide in {{ countdown }}
+        </DbBadge>
       </button>
-      <DbBadge v-else tone="warn" class="shrink-0">{{ countdown }}</DbBadge>
+      <DbBadge v-else tone="warn" class="shrink-0">
+        Hides in {{ countdown }}
+      </DbBadge>
       <div
-        v-if="$slots.actions"
-        class="ml-auto flex flex-wrap items-center gap-2">
+        v-if="$slots.actions || showReferences !== undefined"
+        class="ml-auto flex flex-wrap items-center gap-3">
+        <DbSwitch
+          v-if="showReferences !== undefined"
+          :model-value="showReferences"
+          label="Show references"
+          data-testid="secret-show-references"
+          @update:model-value="emit('update:showReferences', $event)" />
         <slot name="actions" />
       </div>
     </div>
@@ -88,8 +168,18 @@ const length = computed(() => {
         class="max-h-[182px] overflow-auto rounded-control border border-accent/50 bg-canvas px-3 py-2.5 font-mono text-xs leading-5 text-accent-strong"
         tabindex="0"
         :aria-label="file ? `Content of ${file.name}` : 'Revealed value'"
-        :data-testid="file ? undefined : 'secret-revealed-text'"
-        >{{ value }}</pre>
+        :data-testid="
+          file ? undefined : 'secret-revealed-text'
+        "><template v-if="segments"
+          ><span
+            v-for="(part, index) in segments"
+            :key="index"
+            :class="PART_CLASS[part.kind]"
+            :data-reference="part.kind === 'reference' || undefined"
+            :data-unfilled="part.kind === 'unfilled' || undefined"
+            >{{ part.text }}</span
+          ></template
+        ><template v-else>{{ value }}</template></pre>
       <p
         v-if="lines > MAX_LINES"
         class="text-[13px] leading-[22px] text-ink-faint"
@@ -109,11 +199,28 @@ const length = computed(() => {
         tabindex="0"
         aria-label="Revealed value"
         data-testid="secret-revealed-text"
-        >{{ value }}</code
+        ><template v-if="segments"
+          ><span
+            v-for="(part, index) in segments"
+            :key="index"
+            :class="PART_CLASS[part.kind]"
+            :data-reference="part.kind === 'reference' || undefined"
+            :data-unfilled="part.kind === 'unfilled' || undefined"
+            >{{ part.text }}</span
+          ></template
+        ><template v-else>{{ value }}</template></code
       >
       <span v-else class="min-w-0 flex-1 truncate text-[13px] text-ink-faint">
         Empty value
       </span>
     </div>
+    <p
+      v-for="raw in unfilled"
+      :key="raw"
+      class="text-xs text-ink-muted"
+      data-testid="secret-unfilled-note">
+      Nothing fills in <span class="font-mono">{{ raw }}</span
+      >, so apps get it as written.
+    </p>
   </div>
 </template>

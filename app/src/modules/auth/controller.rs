@@ -170,7 +170,7 @@ pub async fn reauthenticate(
   axum::Json(request): axum::Json<ReauthenticateRequest>,
 ) -> Result<HttpResponse<serde_json::Value>, AuthError> {
   require_mutation(&identity, &headers)?;
-  service::reauthenticate(&state, &identity, &request.password).await?;
+  service::reauthenticate(&state, &identity, request.password).await?;
   Ok(HttpResponse::done("REAUTHENTICATION_SUCCEEDED"))
 }
 

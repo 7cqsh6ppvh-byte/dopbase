@@ -7,7 +7,7 @@ use crate::{
     environments::{self, model::EnvironmentResponse},
     secrets::{self, service::RuntimeReader},
   },
-  services::authx::Level,
+  services::{authx::Level, features::Feature},
   state::AppState,
 };
 use sha2::{Digest, Sha256};
@@ -56,6 +56,7 @@ pub async fn secrets(
     let tag = tag(
       &secrets::service::revision(state, environment_id).await?,
       &env,
+      references_on(state),
     );
     if etag_matches(value, &tag) {
       return Ok(RuntimeSecrets::Unchanged { tag });
@@ -71,7 +72,7 @@ pub async fn secrets(
     secrets::service::runtime_entries(state, reader, &env.project_id, environment_id, &snapshot)
       .await?;
   Ok(RuntimeSecrets::Fetched {
-    tag: tag(&snapshot.revision, &env),
+    tag: tag(&snapshot.revision, &env, references_on(state)),
     snapshot: RuntimeSnapshot {
       project_id: env.project_id,
       project: env.project_name,
@@ -84,15 +85,24 @@ pub async fn secrets(
   })
 }
 
+/// Whether values go out with their `${KEY}` references filled in.
+fn references_on(state: &AppState) -> bool {
+  state.config.features.enabled(Feature::SecretReferences)
+}
+
 /// The ETag: the revision plus the names the response carries, so renaming
-/// the project or environment also ends a run of 304s. The revision alone
-/// stays what `export` returns, since imports compare against it.
+/// the project or environment also ends a run of 304s. Whether references
+/// are filled in is part of it too, so turning them on or off reaches a
+/// polling runner without waiting for a secret to change. The revision
+/// alone stays what `export` returns, since imports compare against it.
 fn tag(
   revision: &str,
   env: &EnvironmentResponse,
+  references: bool,
 ) -> String {
+  let references = if references { "references" } else { "" };
   let mut hash = Sha256::new();
-  for part in [revision, &env.project_name, &env.name] {
+  for part in [revision, &env.project_name, &env.name, references] {
     hash.update(part.as_bytes());
     hash.update([0]);
   }

@@ -221,10 +221,8 @@ test(
         },
       );
 
-      await step("dopbase server start --background", async () => {
-        await instance
-          .cli(["server", "start", "--background", ...instance.listen])
-          .ok();
+      await step("dopbase server start", async () => {
+        await instance.startForeground();
       });
       await step("The new password signs in", async () => {
         expect(
@@ -496,28 +494,17 @@ test(
       );
 
       const missing = await step(
-        "dopbase server start --background without --master-key-file",
+        "dopbase server start without --master-key-file",
         async () =>
-          instance
-            .cli(["server", "start", "--background", ...instance.listen])
-            .fails(1),
+          instance.cli(["server", "start", ...instance.listen]).fails(1),
       );
       await step("It can't find the master key", async () => {
         expect(missing.stderr).toMatch(/master key/i);
       });
       await step(
-        "dopbase server start --background --master-key-file <keys>/master.key",
+        "dopbase server start --master-key-file <keys>/master.key",
         async () => {
-          await instance
-            .cli([
-              "server",
-              "start",
-              "--background",
-              "--master-key-file",
-              keyFile,
-              ...instance.listen,
-            ])
-            .ok();
+          await instance.startForeground(["--master-key-file", keyFile]);
           expect((await fetch(`${instance.url}/api/v1/health`)).status).toBe(
             200,
           );

@@ -82,29 +82,45 @@ describe("readSecretFile", () => {
     expect(draft.encoding).toBe("base64");
   });
 
-  it("accepts a file at each limit and refuses one byte more", async () => {
+  it("accepts a text file at the limit", async () => {
     await expect(
       readSecretFile(file("a".repeat(MAX_VALUE_BYTES), "chain.pem")),
     ).resolves.toMatchObject({ encoding: "text", size: MAX_VALUE_BYTES });
+  });
+
+  it("accepts a binary file at its limit", async () => {
     const atLimit = await readSecretFile(
       file(binary(MAX_BINARY_BYTES), "cacerts.jks"),
     );
     // A binary file at its limit encodes to exactly the value limit.
     expect(atLimit.value).toHaveLength(MAX_VALUE_BYTES);
-
-    expect(await refusal(file("a".repeat(71 * 1024), "chain.pem"))).toBe(
-      "chain.pem is 71 KB. A secret can hold up to 64 KB.",
-    );
-    expect(await refusal(file(binary(60 * 1024), "cacerts.jks"))).toBe(
-      "cacerts.jks is 60 KB. Binary files can be up to 48 KB because encoding makes them larger.",
-    );
-    await expect(
-      readSecretFile(file("a".repeat(MAX_VALUE_BYTES + 1), "chain.pem")),
-    ).rejects.toBeInstanceOf(FileSecretError);
-    await expect(
-      readSecretFile(file(binary(MAX_BINARY_BYTES + 1), "cacerts.jks")),
-    ).rejects.toBeInstanceOf(FileSecretError);
   });
+
+  it.each([
+    [MAX_VALUE_BYTES + 1, "65 KB"],
+    [MAX_VALUE_BYTES + 511, "65 KB"],
+    [71 * 1024, "71 KB"],
+  ])(
+    "refuses a %i-byte text file with a size above the limit",
+    async (size, shown) => {
+      expect(await refusal(file("a".repeat(size), "chain.pem"))).toBe(
+        `chain.pem is ${shown}. A secret can hold up to 64 KB.`,
+      );
+    },
+  );
+
+  it.each([
+    [MAX_BINARY_BYTES + 1, "49 KB"],
+    [MAX_BINARY_BYTES + 511, "49 KB"],
+    [60 * 1024, "60 KB"],
+  ])(
+    "refuses a %i-byte binary file with a size above the limit",
+    async (size, shown) => {
+      expect(await refusal(file(binary(size), "cacerts.jks"))).toBe(
+        `cacerts.jks is ${shown}. Binary files can be up to 48 KB because encoding makes them larger.`,
+      );
+    },
+  );
 
   it("carries the name the file is stored under", async () => {
     const draft = await readSecretFile(file("{}", "My JSON secrets file.json"));

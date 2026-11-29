@@ -30,24 +30,15 @@ impl FileColumns {
 pub struct SecretRow {
   pub key: String,
   pub version: i64,
-  pub ciphertext: Vec<u8>,
-  pub value_nonce: Vec<u8>,
-  pub wrapped_key: Vec<u8>,
-  pub key_nonce: Vec<u8>,
+  /// The four value columns, kept together so `decrypt` can borrow them.
+  #[sqlx(flatten)]
+  pub encrypted: EncryptedValue,
   pub created_at: String,
   pub updated_at: String,
   #[sqlx(flatten)]
   pub file: FileColumns,
 }
 impl SecretRow {
-  pub fn encrypted(&self) -> EncryptedValue {
-    EncryptedValue {
-      ciphertext: self.ciphertext.clone(),
-      value_nonce: self.value_nonce.clone(),
-      wrapped_key: self.wrapped_key.clone(),
-      key_nonce: self.key_nonce.clone(),
-    }
-  }
   pub fn metadata(&self) -> SecretMetadata {
     SecretMetadata {
       key: self.key.clone(),
@@ -330,25 +321,49 @@ pub async fn list_versions(
     .fetch_all(pool)
     .await
 }
-#[derive(sqlx::FromRow)]
 pub struct StoredVersion {
   pub version: i64,
-  pub ciphertext: Option<Vec<u8>>,
-  pub value_nonce: Option<Vec<u8>>,
-  pub wrapped_key: Option<Vec<u8>>,
-  pub key_nonce: Option<Vec<u8>>,
-  #[sqlx(flatten)]
+  /// `None` once retention expired the value.
+  pub encrypted: Option<EncryptedValue>,
   pub file: FileColumns,
 }
-impl StoredVersion {
-  /// The encrypted value, or `None` once retention expired it.
-  pub fn encrypted(&self) -> Option<EncryptedValue> {
-    Some(EncryptedValue {
-      ciphertext: self.ciphertext.clone()?,
-      value_nonce: self.value_nonce.clone()?,
-      wrapped_key: self.wrapped_key.clone()?,
-      key_nonce: self.key_nonce.clone()?,
-    })
+/// A version row as stored. Retention sets the four value columns to NULL
+/// together.
+#[derive(sqlx::FromRow)]
+struct StoredVersionRow {
+  version: i64,
+  ciphertext: Option<Vec<u8>>,
+  value_nonce: Option<Vec<u8>>,
+  wrapped_key: Option<Vec<u8>>,
+  key_nonce: Option<Vec<u8>>,
+  #[sqlx(flatten)]
+  file: FileColumns,
+}
+impl From<StoredVersionRow> for StoredVersion {
+  fn from(row: StoredVersionRow) -> Self {
+    let encrypted = match (
+      row.ciphertext,
+      row.value_nonce,
+      row.wrapped_key,
+      row.key_nonce,
+    ) {
+      (Some(ciphertext), Some(value_nonce), Some(wrapped_key), Some(key_nonce)) => {
+        Some(EncryptedValue {
+          ciphertext,
+          value_nonce,
+          wrapped_key,
+          key_nonce,
+        })
+      }
+      // A row missing any of the four cannot be decrypted, so it reads as
+      // expired.
+      _ => None,
+    };
+    Self {
+      version: row.version,
+      encrypted,
+      file: row.file,
+    }
   }
 }
 pub async fn find_version(
@@ -357,10 +372,11 @@ pub async fn find_version(
   key: &str,
   version: i64,
 ) -> Result<Option<StoredVersion>, sqlx::Error> {
-  sqlx::query_as("SELECT version,ciphertext,value_nonce,wrapped_key,key_nonce,file_name,file_encoding,file_size FROM secret_versions WHERE environment_id=$1 AND key=$2 AND version=$3")
+  let row: Option<StoredVersionRow> = sqlx::query_as("SELECT version,ciphertext,value_nonce,wrapped_key,key_nonce,file_name,file_encoding,file_size FROM secret_versions WHERE environment_id=$1 AND key=$2 AND version=$3")
     .bind(environment_id)
     .bind(key)
     .bind(version)
     .fetch_optional(conn)
-    .await
+    .await?;
+  Ok(row.map(StoredVersion::from))
 }

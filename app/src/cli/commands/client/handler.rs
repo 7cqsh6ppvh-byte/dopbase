@@ -12,7 +12,6 @@ use crate::{
       ADMIN_SESSION_PREFIX, AGENT_TOKEN_PREFIX, PERSONAL_TOKEN_PREFIX, RUNNER_TOKEN_PREFIX,
     },
   },
-  daemon::ManagedDaemonState,
 };
 use anyhow::{Result, bail};
 use reqwest::Method;
@@ -97,7 +96,6 @@ pub(crate) async fn connect(
         server_url: &target,
         reachable,
         changed: false,
-        background_server_stopped: false,
         session_removed: false,
         default_environment_cleared: false,
       },
@@ -105,47 +103,28 @@ pub(crate) async fn connect(
     return Ok(());
   }
 
-  let daemon_state = crate::daemon::inspect(&server_config.data_dir)?;
-  let switching_away_from_background_server = match &daemon_state {
-    ManagedDaemonState::Running(pid_file) => pid_file
-      .resolved_public_url()
-      .and_then(|url| local_config::normalize(&url).ok())
-      .is_some_and(|url| url == current.url),
-    ManagedDaemonState::Absent | ManagedDaemonState::Stale => false,
-  };
-  // Only a foreground server we are leaving blocks the switch. Connecting to
-  // it, or moving between two other servers, is fine.
+  // Only a local server we are leaving blocks the switch. Connecting to it,
+  // or moving between two other servers, is fine.
   let switching_away_from_local_server = crate::cli::commands::connection_is_local(
     &current.url,
     &server_config.public_url,
     &server_config.bind_address,
   );
-  let foreground_running = match &daemon_state {
-    ManagedDaemonState::Running(_) => false,
-    ManagedDaemonState::Absent | ManagedDaemonState::Stale => {
-      switching_away_from_local_server
-        && crate::server::InstanceLock::is_held(&server_config.database_url)?
-    }
-  };
-  if foreground_running {
+  if switching_away_from_local_server
+    && crate::server::InstanceLock::is_held(&server_config.database_url)?
+  {
+    let stop = match crate::server::legacy_background_pid(&server_config.data_dir) {
+      Some(pid) => crate::server::legacy_background_hint(pid),
+      None => "Stop it with Ctrl+C".to_owned(),
+    };
     bail!(
-      "{} is a foreground Dopbase server running from {}. Stop it with Ctrl+C before you switch away from it, then run `dopbase client connect` again",
+      "{} is a Dopbase server running from {}. {stop} before you switch away from it, then run `dopbase client connect` again",
       current.url,
       server_config.data_dir.display()
     );
   }
 
-  confirm_server_switch(&current.url, &target, switching_away_from_background_server).await?;
-
-  let background_server_stopped = if switching_away_from_background_server {
-    crate::daemon::stop_managed(Some(&server_config.data_dir), Duration::from_secs(10)).await?;
-    true
-  } else {
-    if matches!(&daemon_state, ManagedDaemonState::Stale) {
-      crate::daemon::remove_pid_file(&crate::daemon::pid_file_path(&server_config.data_dir))?;
-    }
-    false
-  };
+  confirm_server_switch(&current.url, &target).await?;
 
   let session_removed = client::remove_credential(&current)?;
   let default_environment_cleared = current.config.default_environment.is_some();
@@ -162,7 +141,6 @@ pub(crate) async fn connect(
       server_url: &target,
       reachable,
       changed: true,
-      background_server_stopped,
       session_removed,
       default_environment_cleared,
     },
@@ -196,12 +174,8 @@ pub fn insecure_transport_warning(server_url: &str) -> String {
 async fn confirm_server_switch(
   current: &str,
   target: &str,
-  background_server_running: bool,
 ) -> Result<()> {
   eprintln!("Change active Dopbase server?\nCurrent: {current}\nNew:     {target}\n\nThis will:");
-  if background_server_running {
-    eprintln!("- stop the managed background server");
-  }
   eprintln!("- delete the saved CLI session and session key");
   eprintln!("- clear the saved default environment");
   prompt::confirm_with_cancel("Continue?", false, client::CliCancelled::ServerSwitch)
@@ -218,7 +192,6 @@ struct ConnectionResult<'a> {
   /// because it simply has not been started.
   reachable: bool,
   changed: bool,
-  background_server_stopped: bool,
   session_removed: bool,
   default_environment_cleared: bool,
 }
@@ -234,7 +207,6 @@ fn print_connection_result(
     "connected": true,
     "server_reachable": result.reachable,
     "changed": result.changed,
-    "background_server_stopped": result.background_server_stopped,
     "session_removed": result.session_removed,
     "default_environment_cleared": result.default_environment_cleared,
   });
@@ -246,10 +218,6 @@ fn print_connection_result(
     output::print_success(&format!("Connected to {server_url}."));
     output::print_fields(&[
       ("Previous server:", result.previous_server_url.to_owned()),
-      (
-        "Background server stopped:",
-        yes_no(result.background_server_stopped).into(),
-      ),
       (
         "CLI session removed:",
         yes_no(result.session_removed).into(),

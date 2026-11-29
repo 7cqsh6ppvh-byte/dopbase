@@ -232,7 +232,7 @@ async fn factory_reset_offline(
   let _lock = crate::server::InstanceLock::acquire(&config.database_url)
     .map_err(|error| {
       anyhow::anyhow!(
-        "Dopbase must be fully stopped before factory reset. Stop every foreground or background server using this instance.\n{error}"
+        "Dopbase must be fully stopped before factory reset. Stop every server using this instance.\n{error}"
       )
     })?
     .context("factory reset requires a file-backed SQLite database")?;

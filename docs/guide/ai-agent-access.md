@@ -32,10 +32,12 @@ covers tasks such as:
 - writing an `.env.example` with empty placeholders.
 
 Give **Read** only when the agent must run something with real values, such as
-integration tests, and only on the environment it needs. An AI agent account
-can go as far as Write, for an agent that sets or rotates secrets. Give Write
-only on the environment it changes. For a deployed application, use an environment-scoped
-[runner token](./run-an-application) instead.
+integration tests, and only on the environment it needs. A Read token prints
+values with `dopbase secret get --reveal` and `dopbase export` without a
+password prompt, so the agent can see every value in its scope. An AI agent
+account can go as far as Write, for an agent that sets or rotates secrets. Give
+Write only on the environment it changes. For a deployed application, use an
+environment-scoped [runner token](./run-an-application) instead.
 
 ::: warning Names are sensitive too
 Secret names and project structure say a lot about your infrastructure. Scope

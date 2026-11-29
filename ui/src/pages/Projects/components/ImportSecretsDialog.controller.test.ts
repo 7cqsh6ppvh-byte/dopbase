@@ -74,32 +74,45 @@ describe("useImportSecretsDialogController", () => {
     expect(useImportStore().pending).toBeNull();
   });
 
-  it("keeps the dialog open and points to Add secret when the file isn't a .env file", async () => {
+  it("drops the staged file when a navigation guard throws", async () => {
+    push.mockRejectedValueOnce(new Error("guard"));
     const controller = useImportSecretsDialogController(
       ref("env_1"),
       ref("production"),
       ref(true),
     );
-    // No KEY=value line at all, as a certificate would be.
-    const certificate = new File(
-      ["-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"],
-      "server.pem",
+
+    await expect(
+      controller.processFile(new File(["A=1"], "a.env")),
+    ).resolves.toBe(false);
+    expect(useImportStore().pending).toBeNull();
+  });
+
+  it.each([
+    {
+      kind: "text with no KEY=value line",
+      file: new File(
+        ["-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"],
+        "server.pem",
+      ),
+    },
+    {
+      kind: "binary file",
+      file: new File(
+        [new Uint8Array([0xfe, 0xed, 0xfe, 0xed, 0x00, 0x02])],
+        "release.jks",
+      ),
+    },
+  ])("refuses a $kind and points to Add secret", async ({ file }) => {
+    const controller = useImportSecretsDialogController(
+      ref("env_1"),
+      ref("production"),
+      ref(true),
     );
 
-    await expect(controller.processFile(certificate)).resolves.toBe(false);
+    await expect(controller.processFile(file)).resolves.toBe(false);
     expect(controller.fileError.value).toBe(
-      "server.pem isn't a .env file. To store it as a secret, use Add secret.",
-    );
-    expect(controller.parseErrors.value).toEqual([]);
-
-    // A binary file never reaches the parser.
-    const keystore = new File(
-      [new Uint8Array([0xfe, 0xed, 0xfe, 0xed, 0x00, 0x02])],
-      "release.jks",
-    );
-    await expect(controller.processFile(keystore)).resolves.toBe(false);
-    expect(controller.fileError.value).toBe(
-      "release.jks isn't a .env file. To store it as a secret, use Add secret.",
+      `${file.name} isn't a .env file. To store it as a secret, use Add secret.`,
     );
     expect(useImportStore().pending).toBeNull();
     expect(push).not.toHaveBeenCalled();

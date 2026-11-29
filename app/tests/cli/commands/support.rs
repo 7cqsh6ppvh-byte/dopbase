@@ -416,6 +416,11 @@ pub mod terminal {
       }
     }
 
+    /// The pid of the process running in the terminal.
+    pub fn id(&self) -> u32 {
+      self.child.id()
+    }
+
     pub fn reply(
       &mut self,
       expected: &str,

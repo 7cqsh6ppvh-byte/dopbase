@@ -31,9 +31,8 @@ pub enum ClientCommand {
   /// Domains must include http:// or https://. Bare IP addresses use HTTP.
   /// The `local` alias selects this machine's own instance at its public URL
   /// (http://localhost:8840 by default), even while that server is stopped.
-  /// Changing servers requires interactive confirmation, stops the current
-  /// managed background server, clears the saved CLI session and default,
-  /// and then requires a new login.
+  /// Changing servers requires interactive confirmation, clears the saved
+  /// CLI session and default, and then requires a new login.
   #[command(after_help = CONNECT_HELP)]
   Connect {
     /// Server URL or bare IP to save, or `local` for this machine's own

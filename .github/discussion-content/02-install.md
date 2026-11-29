@@ -125,7 +125,7 @@ Default environment cleared:  no
 Run `dopbase login` to authenticate with the new server.
 ```
 
-HTTP is used for this loopback-only demo. Use HTTPS for a remote deployment. The configured endpoint changes only after validation and confirmation.
+HTTP is used for this loopback-only demo. Use HTTPS for a remote deployment. The configured endpoint changes only after validation and confirmation. Releases after 0.2.1 leave out the `Background server stopped` line.
 
 Inspect the connection before signing in:
 

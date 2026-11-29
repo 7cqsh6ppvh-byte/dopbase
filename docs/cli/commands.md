@@ -19,12 +19,8 @@ the [CLI cheat sheet](./cheat-sheet).
 | -------------------------------------- | ----------------------------------- |
 | `dopbase server setup`                 | Initialize local storage and root   |
 | `dopbase server setup --web`           | Run existing browser setup          |
-| `dopbase server start`                 | Run the server in the foreground    |
-| `dopbase server start --background`    | Start the server in the background  |
-| `dopbase server restart`               | Restart the background server       |
-| `dopbase server stop`                  | Stop the background server          |
+| `dopbase server start`                 | Run the server in this terminal     |
 | `dopbase server status`                | Check the local server process      |
-| `dopbase server logs`                  | Read background server logs         |
 | `dopbase client connect <server-url>`  | Validate and save another server    |
 | `dopbase client connect local`         | Return to this machine's server     |
 | `dopbase login`                        | Sign in or save a runner token      |
@@ -39,12 +35,11 @@ the [CLI cheat sheet](./cheat-sheet).
 
 When no server is configured, client commands use `http://localhost:8840`.
 `client connect` validates a new endpoint, asks for interactive confirmation,
-stops the current managed background server when present, deletes the previous
-encrypted CLI session, clears the saved default environment, and then saves the
-new endpoint. To switch away from a local foreground server, stop it with
-Ctrl+C first; connecting to one while it runs works. It does not select a
-project or environment, stop remote or unrelated local servers, or revoke
-browser sessions.
+deletes the previous encrypted CLI session, clears the saved default
+environment, and then saves the new endpoint. It refuses to switch away from a
+local server that is running from the data directory, so stop that server
+first; connecting to one while it runs works. It does not select a project or
+environment, stop any server, or revoke browser sessions.
 
 ## Server setup
 
@@ -59,8 +54,8 @@ rejects `--server`, and leaves the server stopped. It creates no client session
 and does not change the selected client endpoint. `dopbase init` remains the
 project and environment workflow.
 
-`server setup --web` starts the existing foreground web flow, including backup
-restore. It accepts the foreground listener options listed below, continues
+`server setup --web` starts the existing web flow in the terminal, including backup
+restore. It accepts the `server start` listener options listed below, continues
 serving after setup, and stops with Ctrl+C. `--email` or `DOPBASE_ROOT_EMAIL`
 prefills the email through the printed setup link. Web setup rejects `--json`.
 Listener options require `--web` when used with setup.
@@ -72,19 +67,16 @@ Fresh startup enters existing web setup, or creates root with a generated passwo
 when `DOPBASE_ROOT_EMAIL` is supplied. Existing instances preserve credentials.
 With the web UI disabled and no email, complete CLI setup first. Interrupted
 factory resets also require explicit setup. `server start` stays attached to the
-terminal and stops with Ctrl+C. On macOS
-and Linux, `server start --background` starts a managed background process. Use `server stop`
-to stop it, `server status` to inspect it, and `server logs` to read its output.
-`server restart` restarts a running background server with its saved CLI and
-environment overrides while rereading configuration. It accepts `--timeout`
-(default 10 seconds). Stop and start again to change explicit launch overrides.
-See [server lifecycle](./serve) for options, migration steps, and examples.
+terminal and stops with Ctrl+C. Its log goes to that terminal. To keep the
+server running, use Docker or a service manager such as systemd.
+`server status` prints whether a server is running from the data directory and
+exits with status 1 when it is stopped.
+See [server lifecycle](./serve) for options, a systemd unit, and examples.
 
-`server start` accepts these options in either mode:
+`server start` accepts these options:
 
 | Option                               | Purpose                                     |
 | ------------------------------------ | ------------------------------------------- |
-| `--background`, `-b`                 | Run a managed background server             |
 | `--config <FILE>`                    | Read a different server configuration file  |
 | `--host <HOST>`                      | Bind to an IP address, default `127.0.0.1`  |
 | `--port <PORT>`                      | Listen on a port, default `8840`            |
@@ -94,16 +86,11 @@ See [server lifecycle](./serve) for options, migration steps, and examples.
 | `--docs` / `--no-docs`               | Enable or disable API documentation         |
 | `--master-key-file <FILE>`           | Read the master key from another file       |
 
-`server stop --timeout <SECONDS>` waits 10 seconds by default. `server logs`
-accepts `--lines <COUNT>` (default 100), `--watch` or `-w`, and `--clean`.
-`--clean --watch` clears the existing log before waiting for new output.
+The commands that managed a background server were removed. See
+[removed commands](./serve#removed-commands) for what to use.
 
-`server up` and `server down` have been replaced by `server start --background`
-and `server stop`. The old commands show an informational migration notice and
-exit with status 1 without starting or stopping a server.
-
-The old top-level `serve`, `serve --background`, and `stop` commands are not supported.
-Use `server start`, `server start --background`, and `server stop` respectively.
+The old top-level `serve` and `stop` commands are not supported. Use
+`server start`, and stop the server with Ctrl+C.
 
 ## Check for updates
 
@@ -423,11 +410,13 @@ file secret comes back as the original file, decoded if it was binary, and any
 other secret is written as its value. An existing file is kept unless you
 pass `--force`. See [Files](/guide/projects-environments-secrets#files).
 
-Dopbase does not provide a plaintext `--value` argument. `--reveal` requires
-interactive password confirmation on every invocation and cannot be bypassed
-with `--json`, stdin, or a confirmation flag. Reveal and deletion operations
-are explicit, permission-controlled, and audited. Normal human and JSON output
-never contains a value.
+Dopbase does not provide a plaintext `--value` argument. With a saved login,
+`--reveal` requires interactive password confirmation on every invocation and
+cannot be bypassed with `--json`, stdin, or a confirmation flag. A personal
+token reveals without a prompt when it reaches read on the environment; a
+names-only token is refused, and so is a runner token. Reveal and deletion
+operations are explicit, permission-controlled, and audited. Normal human and
+JSON output never contains a value.
 
 ### History and rollback
 
@@ -516,6 +505,15 @@ dopbase export payment-service/staging --output .env.staging
 dopbase export payment-service/staging --output secrets.json
 dopbase export payment-service/staging --output secrets.toml
 dopbase export payment-service/staging --stdout --format yaml
+```
+
+When the server has [secret references](/guide/secret-references) on, export
+writes the values apps get, with `${KEY}` filled in. Add `--raw` to write the
+values as stored, with the references left in place, for a backup or to move
+secrets to another environment:
+
+```bash
+dopbase export payment-service/staging --stdout --raw
 ```
 
 To inject secrets into an existing container, use Docker format:
@@ -617,19 +615,23 @@ dopbase token create payment-service/production \
   --name deploy-job --expires-in 12h
 ```
 
-| Command                                                                                        | Purpose               |
-| ---------------------------------------------------------------------------------------------- | --------------------- |
-| `dopbase token create <ENVIRONMENT_REF> --name <NAME> --role runner [--expires-in <DURATION>]` | Create a runner token |
-| `dopbase token list <ENVIRONMENT_REF>`                                                         | List token metadata   |
-| `dopbase token revoke <token-id>`                                                              | Revoke a token        |
+| Command                                                                                          | Purpose               |
+| ------------------------------------------------------------------------------------------------ | --------------------- |
+| `dopbase token create <ENVIRONMENT_REF> [--name <NAME>] --role runner [--expires-in <DURATION>]` | Create a runner token |
+| `dopbase token list <ENVIRONMENT_REF>`                                                           | List token metadata   |
+| `dopbase token revoke <token-id>`                                                                | Revoke a token        |
 
+Without `--name` the server picks a name such as `token-7kq2mx`. No two live
+tokens in an environment share a name; a revoked or expired token's name can be
+used again.
 The plaintext token is displayed only once. Tokens can also be created and
 revoked on an environment's Tokens tab in the [Admin UI](/ui/projects-environments).
 Runner tokens always expire. Without `--expires-in` a token lasts 90 days; give
 a whole number followed by `h` or `d`, up to `8760h` or `365d`. Creating one
 asks you to confirm your password if you haven't signed in recently. The server
 rejects expired tokens even if the client's clock is wrong. The list shows each
-token's expiry and status.
+token's expiry and status. Tokens revoked or expired more than 30 days ago
+are left out; the audit log keeps them.
 A runner token can retrieve values for `dopbase run` and export them from its
 assigned environment. It cannot modify secrets or access another environment.
 Export audit entries identify the runner token and secret count without storing
@@ -647,13 +649,15 @@ dopbase token personal create --name laptop-agent --level metadata \
 dopbase token personal create --name siem --audit --expires-in 90d
 ```
 
-| Command                                                                                                                                              | Purpose                   |
-| ---------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------- |
-| `dopbase token personal create --name <NAME> [--level metadata\|read\|write] [--project <REF> \| --env <ENVIRONMENT_REF>] [--expires-in <DURATION>]` | Create one of your tokens |
-| `dopbase token personal create --name <NAME> --audit [--expires-in <DURATION>]`                                                                      | Create an audit token     |
-| `dopbase token personal list`                                                                                                                        | List your tokens          |
-| `dopbase token personal revoke <token-id>`                                                                                                           | Revoke one of your tokens |
+| Command                                                                                                                                                | Purpose                   |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------- |
+| `dopbase token personal create [--name <NAME>] [--level metadata\|read\|write] [--project <REF> \| --env <ENVIRONMENT_REF>] [--expires-in <DURATION>]` | Create one of your tokens |
+| `dopbase token personal create [--name <NAME>] --audit [--expires-in <DURATION>]`                                                                      | Create an audit token     |
+| `dopbase token personal list`                                                                                                                          | List your tokens          |
+| `dopbase token personal revoke <token-id>`                                                                                                             | Revoke one of your tokens |
 
+Without `--name` the server picks one such as `token-7kq2mx`. None of your
+live tokens can share a name, but a revoked or expired one's name is free again.
 `--level` defaults to `read` and stops at your role's token limit. Leave out
 `--project` and `--env` for every project you reach. `--expires-in` defaults to
 your role's default and can't be `never`. `--audit` is for roles whose tokens
@@ -793,9 +797,21 @@ Pass the environment directly:
 dopbase run payment-service/development -- npm run dev
 ```
 
+To use a secret inside the command line itself, pass the command as one string
+with `--command`, or `-c`. It runs in your shell after the secrets are loaded,
+so `$NAME`, `&&` and pipes work. Use single quotes:
+
+```bash
+dopbase run payment-service/development -c 'curl -H "Authorization: Bearer $API_TOKEN" https://api.internal/health'
+dopbase run payment-service/production -c 'npm run migrate && npm start'
+```
+
+See [Run a shell command](/guide/run-an-application#run-a-shell-command).
+
 When a command needs a secret as a file, mount it. Dopbase writes the secret
-to a private temporary file, puts the path where `{KEY}` appears and in the
-variable, and deletes the file when the command ends:
+to a private temporary file, puts the path where `{KEY}` appears after `--`
+and in the variable, and deletes the file when the command ends. In a
+`--command` string, use `"$KEY"`:
 
 ```bash
 dopbase run ops/production --mount SSH_PRIVATE -- ssh -i {SSH_PRIVATE} root@203.0.113.10
@@ -843,8 +859,9 @@ how to set the default. Use `dopbase env default --clear` to remove it. An empty
 Before starting the child, Dopbase writes the resolved project, environment,
 immutable ID, injected key count, and whether values came from the live server or
 encrypted cache to standard error. With a runner token it writes only the key
-count and the source, because that output usually ends up in CI logs. It does
-not print values.
+count and the source, because that output usually ends up in CI logs. With
+`--command` it also names the shell. It does not print values or the
+`--command` string.
 
 Choose which secrets reach the child and which inherited values win:
 
@@ -858,6 +875,7 @@ dopbase run payment-service/development --preserve-env PORT,LOG_LEVEL -- npm run
 | `--only <KEY>`         | Inject only these keys. Repeatable and comma-separated. A key that is not stored stops the run |
 | `--allow-missing`      | With `--only`, warn about keys that are not stored and start the child anyway                  |
 | `--preserve-env <KEY>` | Keep the inherited value for these keys. Repeatable and comma-separated                        |
+| `-c, --command <CMD>`  | Run one string in a shell with the secrets, instead of a command after `--`                    |
 
 Without `--preserve-env`, stored values replace same-named variables inherited
 from the parent process. Dopbase never injects its control variables

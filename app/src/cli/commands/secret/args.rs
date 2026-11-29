@@ -33,7 +33,9 @@ pub enum SecretCommand {
     environment: String,
     /// Secret key name.
     key: String,
-    /// Print the actual value after interactive password confirmation.
+    /// Print the actual value. With a saved login you confirm your password
+    /// first. A personal token with read on the environment prints it
+    /// without a prompt.
     #[arg(long)]
     reveal: bool,
     /// Write the value to this file instead of printing it. A file secret

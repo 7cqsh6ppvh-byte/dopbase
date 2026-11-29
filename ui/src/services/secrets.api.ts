@@ -140,13 +140,19 @@ export async function deleteSecret(
   });
 }
 
-/** Reveals one plaintext value. Requires recent password authentication. */
+/**
+ * Reveals one plaintext value. Requires recent password authentication.
+ * With `resolve`, its `${KEY}` references come back filled in, as an app
+ * gets them, while secret references are on.
+ */
 export async function revealSecret(
   environmentId: string,
   key: string,
+  { resolve = false }: { resolve?: boolean } = {},
 ): Promise<RevealedSecret> {
+  const query = resolve ? "?references=resolve" : "";
   const { data } = await apiRequest<RevealedSecret>(
-    `${base(environmentId)}/${encodeURIComponent(key)}/reveal`,
+    `${base(environmentId)}/${encodeURIComponent(key)}/reveal${query}`,
     { method: "POST" },
   );
   return data;
@@ -189,13 +195,20 @@ export async function importSecrets(
 /**
  * Exports every secret plaintext. Requires recent password authentication.
  * With `files: "exclude"`, file secrets are left out, for the `.env` editor.
+ * With `references: "resolve"`, `${KEY}` references are filled in the way
+ * an app gets them, when the server has them on. Without it values come
+ * back as stored, which is what anything that saves them back needs.
  */
 export async function exportSecrets(
   environmentId: string,
-  { files }: { files?: "exclude" } = {},
+  { files, references }: { files?: "exclude"; references?: "resolve" } = {},
 ): Promise<ExportSecretsResponse> {
+  const query = new URLSearchParams();
+  if (files) query.set("files", files);
+  if (references) query.set("references", references);
+  const search = query.toString();
   const { data } = await apiRequest<ExportSecretsResponse>(
-    `${base(environmentId)}/export${files ? `?files=${files}` : ""}`,
+    `${base(environmentId)}/export${search ? `?${search}` : ""}`,
     { method: "POST" },
   );
   return data;
@@ -247,9 +260,9 @@ export async function listSecretVersions(
   if (options.limit !== undefined) params.set("limit", String(options.limit));
   if (options.before !== undefined)
     params.set("before", String(options.before));
-  const query = params.size > 0 ? `?${params.toString()}` : "";
+  const search = params.toString();
   const { data } = await apiRequest<SecretVersionPage>(
-    `${base(environmentId)}/${encodeURIComponent(key)}/versions${query}`,
+    `${base(environmentId)}/${encodeURIComponent(key)}/versions${search ? `?${search}` : ""}`,
     { signal: options.signal },
   );
   return data;

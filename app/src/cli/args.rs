@@ -125,7 +125,7 @@ impl Cli {
 
 #[derive(Subcommand, Debug)]
 pub enum Command {
-  /// Set up, start, stop, inspect, and read logs from a local Dopbase server.
+  /// Set up, start and inspect a local Dopbase server.
   #[command(after_help = server::HELP)]
   Server {
     #[command(subcommand)]
@@ -171,14 +171,18 @@ pub enum Command {
   },
   /// Bulk-import secrets into an environment from a dotenv, JSON, YAML, or TOML source.
   ///
-  /// Existing keys are kept unless --replace is passed. Use --dry-run to
-  /// preview the result without changing anything.
+  /// Keys in the file are added, or updated when their value differs. Keys
+  /// the file leaves out stay as they are unless --replace is passed. Use
+  /// --dry-run to preview the result without changing anything.
   #[command(after_help = import::HELP)]
   Import(ImportArgs),
   /// Export secrets as dotenv, JSON, YAML, TOML, or a Docker env file.
   ///
   /// Requires --output <FILE> or --stdout. --force overwrites an existing
-  /// file. Every export requires interactive password confirmation.
+  /// file. With a saved login, every export asks you to confirm your
+  /// password in a terminal. A runner token exports its own environment
+  /// without a prompt, and so does a personal token with read on the
+  /// environment.
   #[command(after_help = export::HELP)]
   Export(ExportArgs),
   /// Manage runner tokens for an environment, and your personal tokens.
@@ -207,8 +211,8 @@ pub enum Command {
   /// always runs its own environment. Secret values are passed to the child
   /// process only and are never printed. A successful fetch refreshes an
   /// encrypted local cache. If the server is unavailable, the last cache for
-  /// the same server, environment, and credential is used. Everything after
-  /// `--` is the command to run.
+  /// the same server, environment, and credential is used. The command goes
+  /// after `--`, or in one string with `--command`.
   #[command(after_help = run::HELP)]
   Run(RunArgs),
   /// Inspect and clean the encrypted runtime cache for the active server.

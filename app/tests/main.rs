@@ -1701,6 +1701,8 @@ mod audit_scope;
 mod auth_cli_device;
 #[path = "modules/auth/launch.rs"]
 mod auth_launch;
+#[path = "modules/auth/sessions.rs"]
+mod auth_sessions;
 #[path = "modules/bootstrap/setup_token.rs"]
 mod bootstrap_setup_token;
 #[path = "modules/grants/access.rs"]
@@ -1719,10 +1721,14 @@ mod runtime_secrets;
 mod secrets_compare;
 #[path = "modules/secrets/copy.rs"]
 mod secrets_copy;
+#[path = "modules/secrets/export.rs"]
+mod secrets_export;
 #[path = "modules/secrets/files.rs"]
 mod secrets_files;
 #[path = "modules/secrets/import.rs"]
 mod secrets_import;
+#[path = "modules/secrets/references.rs"]
+mod secrets_references;
 #[path = "modules/secrets/versions.rs"]
 mod secrets_versions;
 #[path = "modules/sso/attacks.rs"]
