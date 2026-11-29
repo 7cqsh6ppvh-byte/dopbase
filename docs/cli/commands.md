@@ -793,9 +793,21 @@ Pass the environment directly:
 dopbase run payment-service/development -- npm run dev
 ```
 
+To use a secret inside the command line itself, pass the command as one string
+with `--command`, or `-c`. It runs in your shell after the secrets are loaded,
+so `$NAME`, `&&` and pipes work. Use single quotes:
+
+```bash
+dopbase run payment-service/development -c 'curl -H "Authorization: Bearer $API_TOKEN" https://api.internal/health'
+dopbase run payment-service/production -c 'npm run migrate && npm start'
+```
+
+See [Run a shell command](/guide/run-an-application#run-a-shell-command).
+
 When a command needs a secret as a file, mount it. Dopbase writes the secret
-to a private temporary file, puts the path where `{KEY}` appears and in the
-variable, and deletes the file when the command ends:
+to a private temporary file, puts the path where `{KEY}` appears after `--`
+and in the variable, and deletes the file when the command ends. In a
+`--command` string, use `"$KEY"`:
 
 ```bash
 dopbase run ops/production --mount SSH_PRIVATE -- ssh -i {SSH_PRIVATE} root@203.0.113.10
@@ -843,8 +855,9 @@ how to set the default. Use `dopbase env default --clear` to remove it. An empty
 Before starting the child, Dopbase writes the resolved project, environment,
 immutable ID, injected key count, and whether values came from the live server or
 encrypted cache to standard error. With a runner token it writes only the key
-count and the source, because that output usually ends up in CI logs. It does
-not print values.
+count and the source, because that output usually ends up in CI logs. With
+`--command` it also names the shell. It does not print values or the
+`--command` string.
 
 Choose which secrets reach the child and which inherited values win:
 
@@ -858,6 +871,7 @@ dopbase run payment-service/development --preserve-env PORT,LOG_LEVEL -- npm run
 | `--only <KEY>`         | Inject only these keys. Repeatable and comma-separated. A key that is not stored stops the run |
 | `--allow-missing`      | With `--only`, warn about keys that are not stored and start the child anyway                  |
 | `--preserve-env <KEY>` | Keep the inherited value for these keys. Repeatable and comma-separated                        |
+| `-c, --command <CMD>`  | Run one string in a shell with the secrets, instead of a command after `--`                    |
 
 Without `--preserve-env`, stored values replace same-named variables inherited
 from the parent process. Dopbase never injects its control variables

@@ -2,6 +2,25 @@
 
 All notable changes to Dopbase are documented in this file.
 
+## 0.2.2 - Unreleased
+
+### Added
+
+- `dopbase run --command '<command>'` (or `-c`) runs one string in your shell
+  with the secrets, so `$API_TOKEN`, `&&` and pipes work, as in
+  `dopbase run -c 'npm run migrate && npm start'`. Use single quotes. With no
+  terminal, as in CI, systemd or Kubernetes, a stop signal reaches every step
+  of the string, not only the shell. See
+  [Run a shell command](docs/guide/run-an-application.md#run-a-shell-command).
+
+### Improvement
+
+- `dopbase run` skips a stored secret named `ZDOTDIR` unless `--only` names
+  it, because zsh loads code from that folder.
+- With no terminal, `dopbase run --mount` sends a stop signal to the command's
+  whole process group, so a step that is still running doesn't outlive its
+  mounted files.
+
 ## 0.2.1 - 2026-11-22
 
 [Dopbase](https://dopbase.com) 0.2.1 can store a file such as a `.pem` key as a

@@ -508,6 +508,113 @@ async fn interactive_child_reads_from_the_terminal_and_returns_its_exit_status()
   terminal.reply("child-ready", "ping\n");
   assert_eq!(terminal.finish().code(), Some(23));
   assert!(!terminal.transcript.contains(SECRET));
+
+  // What `ssh` and `claude` need from `--command`: a real terminal on stdin
+  // and stdout, its size, and the keys typed into it. Dopbase execs the
+  // shell without --mount and stays as the parent with it.
+  let script = r#"[ -t 0 ] && [ -t 1 ] || exit 40
+[ "$(stty size)" = "40 120" ] || exit 41
+if [ -f "$API_TOKEN" ]; then token=$(cat "$API_TOKEN"); else token=$API_TOKEN; fi
+printf child-ready; IFS= read -r line
+if [ "$line" = ping ] && [ "$token" = "$EXPECTED_SECRET" ]; then exit 23; else exit 42; fi"#;
+  for flags in [&["-c"][..], &["--mount", "API_TOKEN", "-c"]] {
+    let mut command = command_for(&directory, &url);
+    command
+      .env_remove("SHELL")
+      .args(["run", "env_01CACHE"])
+      .args(flags)
+      .arg(script);
+    let mut terminal = Terminal::new(command);
+    terminal.reply("child-ready", "ping\n");
+    assert_eq!(
+      terminal.finish().code(),
+      Some(23),
+      "{flags:?}: {}",
+      terminal.transcript
+    );
+    assert!(
+      terminal.transcript.contains("shell=sh"),
+      "{}",
+      terminal.transcript
+    );
+    assert!(!terminal.transcript.contains(SECRET), "{flags:?}");
+  }
+  task.abort();
+}
+
+/// The session folders under a mount root. The root's `.lock` stays.
+#[cfg(unix)]
+fn mount_sessions(root: &std::path::Path) -> Vec<String> {
+  fs::read_dir(root)
+    .unwrap()
+    .flatten()
+    .map(|entry| entry.file_name().to_string_lossy().into_owned())
+    .filter(|name| name.starts_with("session-"))
+    .collect()
+}
+
+#[cfg(unix)]
+fn command_for(
+  directory: &TempDir,
+  url: &str,
+) -> std::process::Command {
+  let mut command = super::support::command(directory.path());
+  command
+    .env("DOPBASE_TOKEN", TOKEN)
+    .env("EXPECTED_SECRET", SECRET)
+    .args(["--server", url]);
+  command
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ctrl_c_in_the_terminal_ends_a_command_string_and_mounted_files_still_go() {
+  use super::support::terminal::Terminal;
+  use std::os::unix::process::ExitStatusExt;
+  let (_mode, url, task) = start_server().await;
+  let directory = TempDir::new().unwrap();
+  let runtime = directory.path().join("runtime");
+  fs::create_dir(&runtime).unwrap();
+  let script = "printf child-ready; sleep 30; exit 0";
+
+  // Without --mount the shell took Dopbase's place, so Ctrl-C ends it as
+  // it would end the shell on its own.
+  let mut command = command_for(&directory, &url);
+  command
+    .env_remove("SHELL")
+    .args(["run", "env_01CACHE", "-c", script]);
+  let mut terminal = Terminal::new(command);
+  terminal.reply("child-ready", "\x03");
+  let status = terminal.finish();
+  assert_eq!(
+    status.signal(),
+    Some(nix::libc::SIGINT),
+    "{}",
+    terminal.transcript
+  );
+
+  // With --mount Dopbase outlives the command, deletes the files and exits
+  // the way a shell reports Ctrl-C.
+  let mut command = command_for(&directory, &url);
+  command
+    .env_remove("SHELL")
+    .env("XDG_RUNTIME_DIR", &runtime)
+    .args(["run", "env_01CACHE", "--mount", "API_TOKEN", "-c"])
+    .arg(format!(r#"[ -f "$API_TOKEN" ] || exit 40; {script}"#));
+  let mut terminal = Terminal::new(command);
+  terminal.reply("child-ready", "\x03");
+  assert_eq!(
+    terminal.finish().code(),
+    Some(130),
+    "{}",
+    terminal.transcript
+  );
+  let root = runtime.join(format!("dopbase-run-{}", nix::unistd::geteuid()));
+  assert_eq!(
+    mount_sessions(&root),
+    Vec::<String>::new(),
+    "mounted files left behind"
+  );
   task.abort();
 }
 
@@ -593,6 +700,174 @@ fn a_runner_reference_is_optional_and_comes_from_the_argument_or_variable() {
     runner_environment(None, Ok("env_variable".into())).unwrap(),
     Some("env_variable".into())
   );
+}
+
+fn launch_error(
+  command: &[&str],
+  script: Option<&str>,
+  mount: &[&str],
+) -> String {
+  use app::cli::commands::run::launch;
+  launch::resolve(
+    command.iter().map(|part| part.to_string()).collect(),
+    script.map(str::to_owned),
+    &mount.iter().map(|key| key.to_string()).collect::<Vec<_>>(),
+    None,
+  )
+  .unwrap_err()
+  .to_string()
+}
+
+#[test]
+fn launch_takes_one_form_of_command() {
+  use app::cli::commands::run::launch::{self, Launch};
+  let program = launch::resolve(vec!["npm".into(), "start".into()], None, &[], None).unwrap();
+  assert_eq!(program, Launch::Program(vec!["npm".into(), "start".into()]));
+  assert_eq!(program.shell_name(), None);
+
+  // The string reaches the shell exactly as typed, `$NAME` and all.
+  let script =
+    r#"curl -H "Authorization: Bearer $API_TOKEN" https://api.internal/health && echo {a,b}"#;
+  let shell = launch::resolve(Vec::new(), Some(script.into()), &[], None).unwrap();
+  let Launch::Shell { script: kept, .. } = &shell else {
+    panic!("expected a shell launch, got {shell:?}");
+  };
+  assert_eq!(kept, script);
+  assert_eq!(shell.shell_name(), Some("sh"));
+
+  assert_eq!(
+    launch_error(&["npm", "start"], Some("npm start"), &[]),
+    "use --command or a command after --, not both."
+  );
+  for blank in ["", "   ", "\t\n"] {
+    assert_eq!(
+      launch_error(&[], Some(blank), &[]),
+      "--command needs a command, such as --command 'npm start'.",
+      "{blank:?}"
+    );
+  }
+}
+
+#[cfg(unix)]
+#[test]
+fn launch_picks_a_known_shell_and_falls_back_to_sh() {
+  use app::cli::commands::run::launch::{Shell, shell_from};
+  use std::ffi::OsStr;
+  let shell = |value: &str| shell_from(Some(OsStr::new(value)));
+  let named = |program: &str, name: &str| Shell {
+    program: program.into(),
+    name: name.into(),
+  };
+  for name in ["bash", "dash", "zsh", "fish", "ksh", "csh", "tcsh"] {
+    let path = format!("/usr/local/bin/{name}");
+    assert_eq!(shell(&path), named(&path, name));
+  }
+  assert_eq!(shell("/bin/zsh"), named("/bin/zsh", "zsh"));
+  // Doppler's rule: the path has to end in `/<shell>`.
+  for other in [
+    "zsh",
+    "/opt/other",
+    "/bin/zsh5",
+    "/bin/zsh/",
+    "/bin/pwsh",
+    "",
+  ] {
+    assert_eq!(shell(other), named("sh", "sh"), "{other:?}");
+  }
+  assert_eq!(shell_from(None), named("sh", "sh"));
+  {
+    use std::os::unix::ffi::OsStrExt;
+    assert_eq!(
+      shell_from(Some(OsStr::from_bytes(b"/bin/\xffzsh"))),
+      named("sh", "sh")
+    );
+  }
+}
+
+#[test]
+fn launch_refuses_a_bare_mounted_placeholder_and_keeps_shell_braces() {
+  use app::cli::commands::run::launch::{self, Launch};
+  assert_eq!(
+    launch_error(
+      &[],
+      Some("ssh -i {SSH_KEY} root@203.0.113.10"),
+      &["TLS_CERT", "SSH_KEY"]
+    ),
+    r#"--command doesn't replace {SSH_KEY}. Write "$SSH_KEY" instead; it holds the file's path."#
+  );
+  // The first bare key in --mount order is the one named.
+  assert!(
+    launch_error(
+      &[],
+      Some("cat {SSH_KEY} {TLS_CERT}"),
+      &["TLS_CERT", "SSH_KEY"]
+    )
+    .contains("{TLS_CERT}")
+  );
+  // A bare one after a braced one is still caught.
+  assert!(
+    launch_error(&[], Some(r#"cat "${SSH_KEY}" {SSH_KEY}"#), &["SSH_KEY"]).contains("{SSH_KEY}")
+  );
+
+  let mount = vec!["SSH_KEY".to_string()];
+  for script in [
+    r#"ssh -i "$SSH_KEY" root@203.0.113.10"#,
+    r#"ssh -i "${SSH_KEY}" root@203.0.113.10"#,
+    "echo {a,b} {OTHER} {SSH_KEY_2}",
+    "{ cat \"$SSH_KEY\"; }",
+  ] {
+    let launch = launch::resolve(Vec::new(), Some(script.into()), &mount, None).unwrap();
+    assert!(matches!(launch, Launch::Shell { .. }), "{script}");
+  }
+  // Without --mount there is nothing to check, and the arguments form keeps
+  // its own {KEY} replacement.
+  launch::resolve(Vec::new(), Some("echo {SSH_KEY}".into()), &[], None).unwrap();
+  launch::resolve(
+    vec!["ssh".into(), "-i".into(), "{SSH_KEY}".into()],
+    None,
+    &mount,
+    None,
+  )
+  .unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn launch_builds_the_program_or_the_shell_command() {
+  use app::cli::commands::run::launch::{self, Launch};
+  use std::collections::HashMap;
+  use std::ffi::OsStr;
+  let paths = HashMap::from([("SSH_KEY", "/run/dopbase/SSH_KEY/id".to_string())]);
+  let parts = |command: &tokio::process::Command| {
+    let command = command.as_std();
+    let mut parts = vec![command.get_program().to_string_lossy().into_owned()];
+    parts.extend(
+      command
+        .get_args()
+        .map(|arg| arg.to_string_lossy().into_owned()),
+    );
+    parts
+  };
+
+  let program = Launch::Program(vec!["ssh".into(), "-i".into(), "{SSH_KEY}".into()]);
+  let (name, command) = program.command(&paths).unwrap();
+  assert_eq!(name, "ssh");
+  assert_eq!(parts(&command), ["ssh", "-i", "/run/dopbase/SSH_KEY/id"]);
+
+  // A shell string is never run through {KEY} replacement.
+  let script = r#"cat "${SSH_KEY}" && echo {SSH_KEY}"#;
+  let shell = launch::resolve(
+    Vec::new(),
+    Some(script.into()),
+    &[],
+    Some(OsStr::new("/bin/zsh")),
+  )
+  .unwrap();
+  let (name, command) = shell.command(&paths).unwrap();
+  assert_eq!(name, "zsh");
+  assert_eq!(parts(&command), ["/bin/zsh", "-c", script]);
+
+  assert!(Launch::Program(Vec::new()).command(&paths).is_err());
 }
 
 #[cfg(unix)]
@@ -717,6 +992,148 @@ async fn run_with_a_runner_token_refuses_another_environment_before_the_child_st
 use app::cli::commands::{SelectionOptions, select};
 use app::models::SecretInput;
 
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn run_command_runs_a_shell_string_with_the_secrets() {
+  use super::support::{Fixture, output};
+  let fixture = Fixture::new().await;
+  let id = fixture.environment().await;
+  for (key, value) in [
+    ("API_KEY", "runtime-private-marker"),
+    ("SHELL", "/bin/false"),
+  ] {
+    fixture
+      .request(
+        reqwest::Method::PUT,
+        &format!("/api/v1/environments/{id}/secrets/{key}"),
+        Some(json!({ "value": value })),
+      )
+      .await;
+  }
+  // A stand-in zsh: the banner names it, and it runs the string with sh.
+  let bin = fixture.directory.path().join("bin");
+  fs::create_dir(&bin).unwrap();
+  let zsh = bin.join("zsh");
+  fs::write(&zsh, "#!/bin/sh\nexec /bin/sh \"$@\"\n").unwrap();
+  {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(&zsh, fs::Permissions::from_mode(0o755)).unwrap();
+  }
+  // The stored SHELL reaches the command like any secret, but the shell
+  // came from Dopbase's own environment.
+  let script = r#"[ "$API_KEY" = runtime-private-marker ] || exit 41
+[ "$SHELL" = /bin/false ] || exit 42
+[ -z "$DOPBASE_TOKEN" ] || exit 43
+printf ok | tr a-z A-Z && exit 23"#;
+  let mut command = fixture.command();
+  command.env("SHELL", &zsh).args(["run", &id, "-c", script]);
+  let result = output(command, None).await;
+  let stderr = String::from_utf8_lossy(&result.stderr);
+  assert_eq!(result.status.code(), Some(23), "{stderr}");
+  assert_eq!(result.stdout, b"OK");
+  assert!(
+    stderr.contains(&format!("({id}), 2 key(s), source=live, shell=zsh")),
+    "{stderr}"
+  );
+  // The string can hold a token typed in by hand, so it never shows.
+  assert!(!stderr.contains("tr a-z"), "{stderr}");
+  assert!(!stderr.contains("runtime-private-marker"), "{stderr}");
+
+  for shell in [None, Some("/opt/other/zsh5")] {
+    let mut command = fixture.command();
+    match shell {
+      Some(shell) => command.env("SHELL", shell),
+      None => command.env_remove("SHELL"),
+    };
+    command.args(["run", &id, "--command", script]);
+    let result = output(command, None).await;
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert_eq!(result.status.code(), Some(23), "{shell:?}: {stderr}");
+    assert!(stderr.contains("shell=sh"), "{stderr}");
+  }
+
+  // A runner token's banner still leaves out its environment.
+  let created = fixture
+    .json(&["token", "create", &id, "--name", "runner"])
+    .await;
+  let token = created["plaintextToken"].as_str().unwrap();
+  let mut command = fixture.command();
+  command
+    .env_remove("SHELL")
+    .env("DOPBASE_TOKEN", token)
+    .args(["run", "-c", script]);
+  let result = output(command, None).await;
+  let stderr = String::from_utf8_lossy(&result.stderr);
+  assert_eq!(result.status.code(), Some(23), "{stderr}");
+  assert!(
+    stderr.contains("Dopbase: 2 key(s), source=live, shell=sh"),
+    "{stderr}"
+  );
+  assert!(!stderr.contains(&id), "{stderr}");
+
+  // A run without --command keeps its banner as it was.
+  let mut command = fixture.command();
+  command.args(["run", &id, "--", "true"]);
+  let result = output(command, None).await;
+  let stderr = String::from_utf8_lossy(&result.stderr);
+  assert!(result.status.success(), "{stderr}");
+  assert!(stderr.contains("source=live\n"), "{stderr}");
+  assert!(!stderr.contains("shell="), "{stderr}");
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn run_command_flag_mistakes_stop_before_sign_in() {
+  use super::support::{Fixture, failure, output};
+  let fixture = Fixture::new().await;
+  let id = fixture.environment().await;
+  let marker = fixture.directory.path().join("child-was-started");
+  let touch = format!("touch {}", marker.display());
+  // No credential at all: each mistake is caught before Dopbase would ask
+  // for one.
+  for (arguments, expected) in [
+    (
+      vec![
+        "run",
+        &id,
+        "-c",
+        &touch,
+        "--",
+        "touch",
+        marker.to_str().unwrap(),
+      ],
+      "use --command or a command after --, not both.",
+    ),
+    (
+      vec!["run", &id, "-c", ""],
+      "--command needs a command, such as --command 'npm start'.",
+    ),
+    (vec!["run", &id, "-c", "  "], "--command needs a command"),
+    (
+      vec![
+        "run",
+        &id,
+        "--mount",
+        "SSH_KEY",
+        "-c",
+        "ssh -i {SSH_KEY} host",
+      ],
+      r#"--command doesn't replace {SSH_KEY}. Write "$SSH_KEY" instead; it holds the file's path."#,
+    ),
+  ] {
+    let mut command = super::support::command(&fixture.directory.path().join("signed-out"));
+    command.arg("--server").arg(&fixture.url).args(&arguments);
+    let result = output(command, None).await;
+    assert_eq!(result.status.code(), Some(1), "{arguments:?}");
+    failure(&result, expected);
+    assert!(
+      !String::from_utf8_lossy(&result.stderr).contains("authentication"),
+      "{arguments:?}"
+    );
+  }
+  assert!(!marker.exists());
+}
+
 fn entries(keys: &[&str]) -> Vec<SecretInput> {
   keys
     .iter()
@@ -823,20 +1240,28 @@ fn select_preserves_only_named_keys_the_parent_defines() {
 
 #[test]
 fn select_blocks_code_loading_names_unless_only_names_them() {
-  let stored = entries(&["NODE_OPTIONS", "LD_PRELOAD", "HOSTNAME", "API_KEY"]);
+  // `zsh -c` reads `$ZDOTDIR/.zshenv`, so `run --command` under zsh would
+  // load code from a folder a stored secret named.
+  let stored = entries(&[
+    "NODE_OPTIONS",
+    "LD_PRELOAD",
+    "ZDOTDIR",
+    "HOSTNAME",
+    "API_KEY",
+  ]);
   let selection = select(stored.clone(), &SelectionOptions::default(), |_| false).unwrap();
   assert_eq!(injected(&selection), ["HOSTNAME", "API_KEY"]);
-  assert_eq!(selection.blocked, ["NODE_OPTIONS", "LD_PRELOAD"]);
+  assert_eq!(selection.blocked, ["NODE_OPTIONS", "LD_PRELOAD", "ZDOTDIR"]);
   assert_eq!(selection.dangerous, ["HOSTNAME"]);
 
   let options = SelectionOptions {
-    only: vec!["API_KEY".into(), "NODE_OPTIONS".into()],
+    only: vec!["API_KEY".into(), "NODE_OPTIONS".into(), "ZDOTDIR".into()],
     ..Default::default()
   };
   let selection = select(stored.clone(), &options, |_| false).unwrap();
-  assert_eq!(injected(&selection), ["NODE_OPTIONS", "API_KEY"]);
+  assert_eq!(injected(&selection), ["NODE_OPTIONS", "ZDOTDIR", "API_KEY"]);
   assert!(selection.blocked.is_empty());
-  assert_eq!(selection.dangerous, ["NODE_OPTIONS"]);
+  assert_eq!(selection.dangerous, ["NODE_OPTIONS", "ZDOTDIR"]);
 
   let options = SelectionOptions {
     only: vec!["API_KEY".into(), "LD_PRELOAD".into()],
@@ -1382,6 +1807,64 @@ exit 23
 
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
+async fn run_command_reads_mounted_files_through_their_variables() {
+  use super::support::{failure, output};
+  let (fixture, id) = mount_fixture().await;
+  let directory = fixture.directory.path();
+  let pem = directory.join("expect.pem");
+  fs::write(&pem, MOUNT_PEM).unwrap();
+  let key = directory.join("expect.key");
+  fs::write(&key, format!("{MOUNT_PASTED_KEY}\n")).unwrap();
+  let runtime = directory.join("runtime");
+  fs::create_dir(&runtime).unwrap();
+  let root = runtime.join(format!("dopbase-run-{}", nix::unistd::geteuid()));
+
+  // `${KEY}` and `{a,b}` are shell syntax: they reach the shell untouched,
+  // and the variables hold the file paths.
+  let script = r#"cmp -s "${SSH_PRIVATE}" "$EXPECT_KEY" || exit 41
+cmp -s "$TLS_CERT" "$EXPECT_PEM" || exit 42
+case "$TLS_CERT" in */TLS_CERT/server.pem) ;; *) exit 43 ;; esac
+[ "$API_KEY" = plain-value ] || exit 44
+[ "$(echo {a,b})" = "{a,b}" ] || [ "$(echo {a,b})" = "a b" ] || exit 45
+dirname "$SSH_PRIVATE" && exit 23"#;
+  let mut command = fixture.command();
+  command
+    .env_remove("SHELL")
+    .env("XDG_RUNTIME_DIR", &runtime)
+    .env("EXPECT_PEM", &pem)
+    .env("EXPECT_KEY", &key)
+    .args(["run", &id, "--mount", "SSH_PRIVATE,TLS_CERT", "-c", script]);
+  let result = output(command, None).await;
+  let stderr = String::from_utf8_lossy(&result.stderr);
+  assert_eq!(result.status.code(), Some(23), "{stderr}");
+  assert!(
+    stderr.contains("4 key(s), 2 as files, source=live, shell=sh"),
+    "{stderr}"
+  );
+  let session = String::from_utf8(result.stdout).unwrap();
+  let session = std::path::Path::new(session.trim());
+  assert!(session.starts_with(&root), "{}", session.display());
+  assert!(!session.exists(), "the mounted files were removed");
+
+  // A bare {KEY} is refused before any file is written or the command runs.
+  let marker = directory.join("child-was-started");
+  let mut command = fixture.command();
+  command
+    .env("XDG_RUNTIME_DIR", &runtime)
+    .args(["run", &id, "--mount", "SSH_PRIVATE", "-c"])
+    .arg(format!("touch {}; cat {{SSH_PRIVATE}}", marker.display()));
+  let result = output(command, None).await;
+  failure(&result, r#"Write "$SSH_PRIVATE" instead"#);
+  assert!(!marker.exists());
+  assert_eq!(
+    mount_sessions(&root),
+    Vec::<String>::new(),
+    "mounted files left behind"
+  );
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
 async fn a_stop_signal_reaches_the_mounted_command_and_the_files_still_go() {
   use nix::sys::signal::{Signal, kill};
   use nix::unistd::Pid;
@@ -1437,4 +1920,160 @@ async fn a_stop_signal_reaches_the_mounted_command_and_the_files_still_go() {
   assert_eq!(status.code(), Some(143));
   assert!(!mounted.exists(), "the mounted file was removed");
   assert!(!mounted.parent().unwrap().parent().unwrap().exists());
+}
+
+/// Starts `dopbase` the way CI, `docker` or systemd do: no controlling
+/// terminal, its own session.
+#[cfg(unix)]
+fn without_a_terminal(command: std::process::Command) -> tokio::process::Command {
+  use std::os::unix::process::CommandExt;
+  use std::process::Stdio;
+  let mut command = command;
+  // SAFETY: setsid is async-signal-safe and touches no Rust state.
+  unsafe {
+    command.pre_exec(|| {
+      nix::unistd::setsid().map_err(std::io::Error::from)?;
+      Ok(())
+    });
+  }
+  let mut command = tokio::process::Command::from(command);
+  command
+    .kill_on_drop(true)
+    .stdin(Stdio::null())
+    .stdout(Stdio::null())
+    .stderr(Stdio::piped());
+  command
+}
+
+/// Waits until `path` holds a pid and returns it.
+#[cfg(unix)]
+async fn pid_in(path: &std::path::Path) -> nix::unistd::Pid {
+  tokio::time::timeout(std::time::Duration::from_secs(15), async {
+    loop {
+      if let Ok(text) = fs::read_to_string(path)
+        && let Ok(pid) = text.trim().parse::<i32>()
+      {
+        return nix::unistd::Pid::from_raw(pid);
+      }
+      tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+  })
+  .await
+  .expect("the chain step never started")
+}
+
+/// Whether `pid` is gone, waiting a moment for it to be reaped.
+#[cfg(unix)]
+async fn ended(pid: nix::unistd::Pid) -> bool {
+  for _ in 0..100 {
+    if nix::sys::signal::kill(pid, None).is_err() {
+      return true;
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+  }
+  false
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn in_a_terminal_the_command_keeps_dopbase_s_process_group() {
+  use super::support::terminal::Terminal;
+  use nix::sys::signal::{Signal, kill};
+  use nix::unistd::Pid;
+  let (_mode, url, task) = start_server().await;
+  let directory = TempDir::new().unwrap();
+  let runtime = directory.path().join("runtime");
+  fs::create_dir(&runtime).unwrap();
+  // The shell shares the group of its parent, Dopbase, so the terminal's
+  // Ctrl-C, resizes and job control reach it as they always did.
+  let script = r#"[ "$(ps -o pgid= -p $$)" = "$(ps -o pgid= -p $PPID)" ] || exit 40
+printf child-ready; sleep 30"#;
+  let mut command = command_for(&directory, &url);
+  command
+    .env_remove("SHELL")
+    .env("XDG_RUNTIME_DIR", &runtime)
+    .args(["run", "env_01CACHE", "--mount", "API_TOKEN", "-c", script]);
+  let mut terminal = Terminal::new(command);
+  terminal.reply("child-ready", "");
+  // A stop sent to Dopbase alone is still passed on, and the files go.
+  kill(
+    Pid::from_raw(i32::try_from(terminal.id()).unwrap()),
+    Signal::SIGTERM,
+  )
+  .unwrap();
+  assert_eq!(
+    terminal.finish().code(),
+    Some(143),
+    "{}",
+    terminal.transcript
+  );
+  let root = runtime.join(format!("dopbase-run-{}", nix::unistd::geteuid()));
+  assert_eq!(mount_sessions(&root), Vec::<String>::new());
+  task.abort();
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_signal_outside_a_terminal_reaches_every_step_of_a_chain() {
+  use nix::sys::signal::{Signal, kill};
+  use nix::unistd::Pid;
+  let (fixture, id) = mount_fixture().await;
+  let directory = fixture.directory.path();
+  let runtime = directory.join("runtime");
+  fs::create_dir(&runtime).unwrap();
+  let root = runtime.join(format!("dopbase-run-{}", nix::unistd::geteuid()));
+  // `&& true` keeps the outer shell waiting on the step, the way
+  // `npm run migrate && npm start` does. The step writes its own pid.
+  let chain = r#"sh -c 'echo $$ > "$STEP_PID"; exec sleep 30' && true"#;
+  for (case, flags, signal, code) in [
+    ("-c", vec!["-c", chain], Signal::SIGTERM, 143),
+    ("-c, SIGINT", vec!["-c", chain], Signal::SIGINT, 130),
+    (
+      "--mount -c",
+      vec!["--mount", "SSH_PRIVATE", "-c", chain],
+      Signal::SIGTERM,
+      143,
+    ),
+    (
+      "--mount -- sh -c",
+      vec!["--mount", "SSH_PRIVATE", "--", "sh", "-c", chain],
+      Signal::SIGHUP,
+      129,
+    ),
+  ] {
+    let step = directory.join(format!("step-{}.pid", case.replace([' ', ','], "-")));
+    let mut command = fixture.command();
+    command
+      .env_remove("SHELL")
+      .env("XDG_RUNTIME_DIR", &runtime)
+      .env("STEP_PID", &step)
+      .args(["run", &id])
+      .args(&flags);
+    let mut dopbase = without_a_terminal(command).spawn().unwrap();
+    let step_pid = pid_in(&step).await;
+    let dopbase_pid = Pid::from_raw(i32::try_from(dopbase.id().unwrap()).unwrap());
+    assert_ne!(
+      nix::unistd::getpgid(Some(step_pid)).unwrap(),
+      nix::unistd::getpgid(Some(dopbase_pid)).unwrap(),
+      "{case}: the command has a process group of its own"
+    );
+    kill(
+      Pid::from_raw(i32::try_from(dopbase.id().unwrap()).unwrap()),
+      signal,
+    )
+    .unwrap();
+    let status = tokio::time::timeout(std::time::Duration::from_secs(15), dopbase.wait())
+      .await
+      .unwrap_or_else(|_| panic!("{case}: dopbase did not exit after {signal}"))
+      .unwrap();
+    let step_ended = ended(step_pid).await;
+    if !step_ended {
+      let _ = kill(step_pid, Signal::SIGKILL);
+    }
+    assert!(step_ended, "{case}: the chain step outlived {signal}");
+    assert_eq!(status.code(), Some(code), "{case}");
+    if flags[0] == "--mount" {
+      assert_eq!(mount_sessions(&root), Vec::<String>::new(), "{case}");
+    }
+  }
 }

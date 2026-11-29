@@ -24,6 +24,57 @@ The environment may be an immutable `env_...` ID or a readable
 `project/environment` reference. An environment already belongs to one project,
 so no active project selection is needed.
 
+## Run a shell command
+
+After `--`, your command goes to the program as typed. Your own shell reads
+the line first, so `$API_TOKEN` in an argument is replaced before Dopbase has
+loaded anything, usually with nothing. `&&` and `|` are also handled by your
+shell, not by the command.
+
+Pass the whole command as one string with `--command`, or `-c`, instead.
+Dopbase loads the secrets and then runs the string in a shell that has them:
+
+```bash
+dopbase run payment-service/development --command 'curl -H "Authorization: Bearer $API_TOKEN" https://api.internal/health'
+dopbase run payment-service/production -c 'npm run migrate && npm start'
+```
+
+Use single quotes. In double quotes your shell expands `$API_TOKEN` before
+Dopbase starts, and the command gets an empty value.
+
+The string runs in the shell that `SHELL` names when that is bash, dash, zsh,
+fish, ksh, csh or tcsh. Otherwise it runs in `sh`, which is also what happens
+in most CI jobs and containers, where `SHELL` isn't set. The run banner names
+the shell, as in `shell=zsh`. A stored secret called `SHELL` reaches the
+command like any other secret but never picks the shell. Dopbase never prints
+the string, because it can hold a token you typed in.
+
+The shell isn't interactive, so it skips `.zshrc` and `.bashrc`, and aliases or
+functions defined there don't exist in the string. zsh still reads `~/.zshenv`.
+Programs on your `PATH` work, including interactive ones such as `ssh` or
+`claude`: they get your terminal, its size and what you type.
+
+`--command` can't be combined with a command after `--`. `dopbase run` exits
+with the shell's exit code, which is the exit code of the last command it ran.
+
+A stop has to reach every step of a string such as
+`npm run migrate && npm start`, and not only the shell that runs them. In your
+terminal, Ctrl-C already does that. With no terminal, as in CI, systemd,
+Kubernetes or `docker` without `-t`, Dopbase stays running as the parent,
+gives the command a process group of its own, and sends every stop, hang-up,
+interrupt or quit it receives to that whole group. A `kill <pid>` from another
+terminal tab, or on a run started with `&`, still reaches only the shell. Stop
+such a job with `kill %1` from the shell that started it, which signals the
+whole job.
+
+With `--mount`, read the file's path from the variable, as `"$SSH_PRIVATE"` or
+`"${SSH_PRIVATE}"`. `{KEY}` is only replaced in arguments after `--`, so a bare
+`{SSH_PRIVATE}` in a `--command` string stops the run before anything starts:
+
+```bash
+dopbase run ops/production --mount SSH_PRIVATE -c 'ssh -i "$SSH_PRIVATE" root@203.0.113.10 uptime && echo done'
+```
+
 ## Deployment configuration
 
 Application servers should use a runner token. A runner token belongs to one
@@ -226,7 +277,7 @@ dopbase run ops/production --mount SSH_PRIVATE -- ssh -i {SSH_PRIVATE} root@203.
 For each mounted secret, Dopbase:
 
 1. writes the secret to a temporary file only you can read;
-2. replaces `{SSH_PRIVATE}` in the command with the file's path;
+2. replaces `{SSH_PRIVATE}` in the arguments after `--` with the file's path;
 3. sets the `SSH_PRIVATE` variable to the same path, where it would
    otherwise hold the content;
 4. deletes the file when the command ends, fails, or is stopped.
@@ -272,7 +323,8 @@ command runs.
 A plain `dopbase run` replaces itself with your command. A mounted run can't,
 because something has to delete the files afterwards, so Dopbase stays running
 as the parent, passes the terminal through, forwards a stop signal to the
-command, and exits with the command's exit code. If Dopbase itself is killed
+command, and exits with the command's exit code. With no terminal, the signal
+goes to the command's whole process group, as for `--command`. If Dopbase itself is killed
 before it can clean up, the next `dopbase run` removes what was left.
 
 ### How `--only` and `--preserve-env` differ
@@ -332,7 +384,7 @@ name them in `--only`:
 - Runtimes: `NODE_OPTIONS`, `NODE_PATH`, `PERL5OPT`, `PERL5LIB`,
   `PYTHONWARNINGS`, `PYTHONPATH`, `RUBYOPT`, `RUBYLIB`, `JAVA_TOOL_OPTIONS`,
   `JDK_JAVA_OPTIONS`, `_JAVA_OPTIONS`, `PHPRC`.
-- Shells: `BASH_ENV`, `PROMPT_COMMAND`.
+- Shells: `BASH_ENV`, `PROMPT_COMMAND`, `ZDOTDIR`.
 - Git, SSH and the programs they open: every name starting with
   `GIT_CONFIG_`, plus `GIT_SSH`, `GIT_SSH_COMMAND`, `GIT_PROXY_COMMAND`,
   `GIT_EXTERNAL_DIFF`, `GIT_ASKPASS`, `SSH_ASKPASS`, `GIT_PAGER`,

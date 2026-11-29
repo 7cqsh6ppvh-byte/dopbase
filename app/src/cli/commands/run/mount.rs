@@ -2,13 +2,14 @@
 //!
 //! Some tools only take a path: `ssh -i`, a Java keystore, a service account
 //! file. A mounted secret is written to a file only the current user can
-//! read, its variable is set to that path, and `{KEY}` in the command is
-//! replaced by it. A binary file secret is decoded first.
+//! read, its variable is set to that path, and `{KEY}` in the arguments
+//! after `--` is replaced by it. A `--command` string is left alone: it
+//! reads the path from `$KEY`. A binary file secret is decoded first.
 //!
 //! A plain `dopbase run` replaces itself with the command. A mounted run
 //! can't, because something has to delete the files afterwards, so Dopbase
 //! stays alive as the parent, passes the terminal through, and exits with
-//! the command's exit code.
+//! the command's exit code. `supervise` decides how signals reach it.
 //!
 //! Each run gets its own folder and holds a lock on it. A run that was
 //! killed before it could clean up leaves a folder nobody holds, and the
@@ -19,13 +20,14 @@ use std::{
   fs::{self, File, OpenOptions},
   io::{ErrorKind, Write},
   path::{Component, Path, PathBuf},
-  process::ExitStatus,
 };
 
 use anyhow::{Context, Result, bail};
 use tempfile::TempDir;
 use zeroize::Zeroizing;
 
+use super::launch::Launch;
+use super::supervise::{self, Signals};
 use crate::{cli::secret_file, models::SecretInput, modules::secrets::model::SecretFile};
 
 const SESSION_PREFIX: &str = "session-";
@@ -187,10 +189,11 @@ pub fn substitute(
 /// Writes the mounted secrets, runs the command with their paths, deletes
 /// the files and returns the command's exit code.
 pub(super) async fn run(
-  command: &[String],
+  launch: &Launch,
   inject: Vec<SecretInput>,
   mount: &[SecretInput],
   files: &BTreeMap<String, SecretFile>,
+  signals: Signals,
 ) -> Result<i32> {
   let session = Session::create(&root())?;
   let mut paths = HashMap::with_capacity(mount.len());
@@ -202,30 +205,20 @@ pub(super) async fn run(
       .map_err(|_| anyhow::anyhow!("the folder for mounted secrets has a path that is not text"))?;
     paths.insert(secret.key.as_str(), path);
   }
-  let arguments: Vec<String> = command
-    .iter()
-    .map(|argument| substitute(argument, &paths))
-    .collect();
-  let (program, rest) = arguments
-    .split_first()
-    .context("run requires a child command")?;
-  let mut child = tokio::process::Command::new(program);
-  child.args(rest).env_remove("DOPBASE_TOKEN");
+  let (program, mut child) = launch.command(&paths)?;
+  child.env_remove("DOPBASE_TOKEN");
   for entry in inject {
     child.env(entry.key, entry.value);
   }
   for (key, path) in &paths {
     child.env(key, path);
   }
-  let status = match child.spawn() {
-    Ok(child) => wait(child).await,
-    Err(error) => Err(error).with_context(|| format!("failed to start {program}")),
-  };
+  let status = supervise::run(child, &program, signals).await;
   // The files go whether the command ran, failed or never started.
   let removed = session.remove();
   let status = status?;
   removed?;
-  Ok(exit_code(status))
+  Ok(supervise::exit_code(status))
 }
 
 /// A file name that is one plain path part: no folders, no `.` or `..`.
@@ -326,60 +319,4 @@ fn sweep(root: &Path) -> Result<()> {
     }
   }
   Ok(())
-}
-
-#[cfg(unix)]
-async fn wait(mut child: tokio::process::Child) -> Result<ExitStatus> {
-  use nix::sys::signal::Signal;
-  use tokio::signal::unix::{SignalKind, signal};
-
-  // Ctrl-C and Ctrl-\ reach the command straight from the terminal, so
-  // listening for them here only keeps Dopbase alive to clean up. A stop
-  // or hang-up signal is usually sent to Dopbase alone, so it is passed on.
-  let mut interrupt = signal(SignalKind::interrupt())?;
-  let mut quit = signal(SignalKind::quit())?;
-  let mut terminate = signal(SignalKind::terminate())?;
-  let mut hangup = signal(SignalKind::hangup())?;
-  loop {
-    tokio::select! {
-      status = child.wait() => return status.context("failed to wait for the command"),
-      _ = interrupt.recv() => {}
-      _ = quit.recv() => {}
-      _ = terminate.recv() => forward(&child, Signal::SIGTERM),
-      _ = hangup.recv() => forward(&child, Signal::SIGHUP),
-    }
-  }
-}
-
-#[cfg(unix)]
-fn forward(
-  child: &tokio::process::Child,
-  signal: nix::sys::signal::Signal,
-) {
-  let Some(pid) = child.id().and_then(|id| i32::try_from(id).ok()) else {
-    return;
-  };
-  // The command may have just ended, and then there is nobody to signal.
-  let _ = nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), signal);
-}
-
-#[cfg(not(unix))]
-async fn wait(mut child: tokio::process::Child) -> Result<ExitStatus> {
-  child.wait().await.context("failed to wait for the command")
-}
-
-/// The command's own exit code, or 128 plus the signal that ended it, as
-/// shells report it.
-fn exit_code(status: ExitStatus) -> i32 {
-  if let Some(code) = status.code() {
-    return code;
-  }
-  #[cfg(unix)]
-  {
-    use std::os::unix::process::ExitStatusExt;
-    if let Some(signal) = status.signal() {
-      return 128 + signal;
-    }
-  }
-  1
 }
