@@ -12,6 +12,9 @@
   <a href="https://github.com/dopbase/dopbase/releases/latest"><img src="https://img.shields.io/github/v/release/dopbase/dopbase?style=flat-square&label=release&color=863BFF" alt="Latest release" /></a>
   <a href="https://github.com/dopbase/dopbase/releases"><img src="https://img.shields.io/github/downloads/dopbase/dopbase/total?style=flat-square&color=863BFF" alt="Total release downloads" /></a>
   <a href="https://github.com/dopbase/dopbase/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/dopbase/dopbase/release.yml?style=flat-square&label=release" alt="Release workflow status" /></a>
+  <a href="https://github.com/dopbase/dopbase/actions/workflows/codeql.yml"><img src="https://img.shields.io/github/actions/workflow/status/dopbase/dopbase/codeql.yml?branch=main&style=flat-square&label=CodeQL" alt="CodeQL scan status" /></a>
+  <a href="https://sonarcloud.io/summary/new_code?id=dophq_dopbase"><img src="https://img.shields.io/sonar/quality_gate/dophq_dopbase?server=https%3A%2F%2Fsonarcloud.io&style=flat-square&label=quality%20gate" alt="SonarQube Cloud quality gate" /></a>
+  <a href="https://sonarcloud.io/component_measures?id=dophq_dopbase&metric=coverage"><img src="https://img.shields.io/sonar/coverage/dophq_dopbase?server=https%3A%2F%2Fsonarcloud.io&style=flat-square" alt="Test coverage on SonarQube Cloud" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/github/license/dopbase/dopbase?style=flat-square&color=863BFF" alt="Apache 2.0 license" /></a>
   <a href="https://dopbase.com"><img src="https://img.shields.io/badge/website-dopbase.com-863BFF?style=flat-square" alt="Dopbase website" /></a>
   <a href="./docs/guide/quick-start.md"><img src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux-863BFF?style=flat-square" alt="Supported platforms: macOS and Linux" /></a>
