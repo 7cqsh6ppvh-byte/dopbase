@@ -94,8 +94,7 @@ async fn seal_file(
   name: String,
   audit_archives: Vec<PathBuf>,
 ) -> Result<Vec<u8>, HttpError> {
-  // A stat call, cheap enough to run on the async worker.
-  let size = std::fs::metadata(&db_path).map_err(internal)?.len();
+  let size = tokio::fs::metadata(&db_path).await.map_err(internal)?.len();
   if !within_backup_limit(size) {
     return Err(HttpError::conflict(
       "BACKUP_DATABASE_TOO_LARGE",
