@@ -59,11 +59,21 @@ const ssoOnly = computed(
     <DbAlert v-if="notice" tone="info" class="mt-6">{{ notice }}</DbAlert>
     <DbAlert v-if="ssoError" class="mt-6">{{ ssoError }}</DbAlert>
 
-    <!-- Wait for the sign-in options so a hidden form never flashes. -->
-    <DbSkeleton
+    <!-- Wait for the sign-in options so a hidden form never flashes. The
+         placeholder has the password form's shape, so the page doesn't
+         jump when the form arrives. -->
+    <div
       v-if="!methodsLoaded"
-      class="mt-8 h-11 rounded-control"
-      data-testid="login-loading" />
+      class="mt-8 flex flex-col gap-3"
+      aria-hidden="true"
+      data-testid="login-loading">
+      <DbSkeleton class="h-[68px] rounded-control" />
+      <DbSkeleton class="h-[68px] rounded-control" />
+      <div class="flex h-[21px] items-center justify-end">
+        <DbSkeleton class="h-3 w-28" />
+      </div>
+      <DbSkeleton class="h-10 rounded-control" />
+    </div>
 
     <!-- Passwords are turned off: the provider is the way in. -->
     <div

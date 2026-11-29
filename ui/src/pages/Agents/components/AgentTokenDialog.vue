@@ -94,7 +94,7 @@ async function save(): Promise<void> {
         :placeholder="namePlaceholder"
         mono
         :error="nameError"
-        hint="Name it after where it's used." />
+        hint="Optional. Name it after where it's used, or leave it empty for a random name." />
       <div class="flex flex-col gap-1.5" role="radiogroup" aria-label="Can">
         <p class="text-sm font-medium text-ink-muted">Can</p>
         <DbRadioCard

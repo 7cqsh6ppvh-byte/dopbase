@@ -626,19 +626,23 @@ dopbase token create payment-service/production \
   --name deploy-job --expires-in 12h
 ```
 
-| Command                                                                                        | Purpose               |
-| ---------------------------------------------------------------------------------------------- | --------------------- |
-| `dopbase token create <ENVIRONMENT_REF> --name <NAME> --role runner [--expires-in <DURATION>]` | Create a runner token |
-| `dopbase token list <ENVIRONMENT_REF>`                                                         | List token metadata   |
-| `dopbase token revoke <token-id>`                                                              | Revoke a token        |
+| Command                                                                                          | Purpose               |
+| ------------------------------------------------------------------------------------------------ | --------------------- |
+| `dopbase token create <ENVIRONMENT_REF> [--name <NAME>] --role runner [--expires-in <DURATION>]` | Create a runner token |
+| `dopbase token list <ENVIRONMENT_REF>`                                                           | List token metadata   |
+| `dopbase token revoke <token-id>`                                                                | Revoke a token        |
 
+Without `--name` the server picks a name such as `token-7kq2mx`. No two live
+tokens in an environment share a name; a revoked or expired token's name can be
+used again.
 The plaintext token is displayed only once. Tokens can also be created and
 revoked on an environment's Tokens tab in the [Admin UI](/ui/projects-environments).
 Runner tokens always expire. Without `--expires-in` a token lasts 90 days; give
 a whole number followed by `h` or `d`, up to `8760h` or `365d`. Creating one
 asks you to confirm your password if you haven't signed in recently. The server
 rejects expired tokens even if the client's clock is wrong. The list shows each
-token's expiry and status.
+token's expiry and status. Tokens revoked or expired more than 30 days ago
+are left out; the audit log keeps them.
 A runner token can retrieve values for `dopbase run` and export them from its
 assigned environment. It cannot modify secrets or access another environment.
 Export audit entries identify the runner token and secret count without storing
@@ -656,13 +660,15 @@ dopbase token personal create --name laptop-agent --level metadata \
 dopbase token personal create --name siem --audit --expires-in 90d
 ```
 
-| Command                                                                                                                                              | Purpose                   |
-| ---------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------- |
-| `dopbase token personal create --name <NAME> [--level metadata\|read\|write] [--project <REF> \| --env <ENVIRONMENT_REF>] [--expires-in <DURATION>]` | Create one of your tokens |
-| `dopbase token personal create --name <NAME> --audit [--expires-in <DURATION>]`                                                                      | Create an audit token     |
-| `dopbase token personal list`                                                                                                                        | List your tokens          |
-| `dopbase token personal revoke <token-id>`                                                                                                           | Revoke one of your tokens |
+| Command                                                                                                                                                | Purpose                   |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------- |
+| `dopbase token personal create [--name <NAME>] [--level metadata\|read\|write] [--project <REF> \| --env <ENVIRONMENT_REF>] [--expires-in <DURATION>]` | Create one of your tokens |
+| `dopbase token personal create [--name <NAME>] --audit [--expires-in <DURATION>]`                                                                      | Create an audit token     |
+| `dopbase token personal list`                                                                                                                          | List your tokens          |
+| `dopbase token personal revoke <token-id>`                                                                                                             | Revoke one of your tokens |
 
+Without `--name` the server picks one such as `token-7kq2mx`. None of your
+live tokens can share a name, but a revoked or expired one's name is free again.
 `--level` defaults to `read` and stops at your role's token limit. Leave out
 `--project` and `--env` for every project you reach. `--expires-in` defaults to
 your role's default and can't be `never`. `--audit` is for roles whose tokens

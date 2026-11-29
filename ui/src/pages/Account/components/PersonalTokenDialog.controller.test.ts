@@ -158,13 +158,20 @@ describe("usePersonalTokenDialog", () => {
     );
   });
 
-  it("refuses a name that isn't a slug", async () => {
+  it("leaves an empty name out so the server picks one", async () => {
     const { dialog } = await openDialog();
 
-    expect(await dialog.submit()).toBe(false);
-    expect(dialog.nameError.value).toBe(
-      "Name it after where it's used, like claude-laptop.",
-    );
+    expect(await dialog.submit()).toBe(true);
+    expect(dialog.nameError.value).toBeNull();
+    expect(tokensApi.createPersonalToken).toHaveBeenCalledWith("me", {
+      level: "metadata",
+      expiresIn: "30d",
+      scopeType: "all",
+    });
+  });
+
+  it("refuses a name that isn't a slug", async () => {
+    const { dialog } = await openDialog();
     dialog.name.value = "Claude Laptop";
     expect(await dialog.submit()).toBe(false);
     expect(dialog.nameError.value).toBe(
@@ -240,7 +247,7 @@ describe("usePersonalTokenDialog", () => {
 
     expect(await dialog.submit()).toBe(false);
     expect(dialog.nameError.value).toBe(
-      "You already have a token with that name.",
+      "One of your live tokens already has this name. Revoke it or pick another name.",
     );
     expect(dialog.saving.value).toBe(false);
   });

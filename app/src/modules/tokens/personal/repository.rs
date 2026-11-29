@@ -46,14 +46,18 @@ impl TokenRow {
   }
 }
 
+/// The account's tokens, newest first, leaving out those revoked or
+/// expired before `cutoff`.
 pub async fn list(
   pool: &SqlitePool,
   user_id: &str,
+  cutoff: &str,
 ) -> Result<Vec<PersonalTokenResponse>, sqlx::Error> {
   let rows: Vec<TokenRow> = sqlx::query_as(&format!(
-    "{SELECT} WHERE t.account_id = $1 ORDER BY t.created_at DESC"
+    "{SELECT} WHERE t.account_id = $1 AND t.expires_at > $2 AND (t.revoked_at IS NULL OR t.revoked_at > $2) ORDER BY t.created_at DESC"
   ))
   .bind(user_id)
+  .bind(cutoff)
   .fetch_all(pool)
   .await?;
   Ok(rows.into_iter().filter_map(TokenRow::response).collect())
