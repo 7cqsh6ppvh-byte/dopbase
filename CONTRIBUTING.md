@@ -333,6 +333,65 @@ shellcheck scripts/release/*.sh
 
 If an existing unrelated failure prevents a check from passing, describe the failure and the command output in the pull request. Do not hide or silently skip it.
 
+## Documentation versions
+
+[docs.dopbase.com](https://docs.dopbase.com) serves the latest docs at the
+root and older versions under their own path, such as `/v0.1/`. Every version
+lives on `main`:
+
+| Version | Folder                | URL      |
+| ------- | --------------------- | -------- |
+| Latest  | `docs/`               | `/`      |
+| 0.1.x   | `docs/versions/v0.1/` | `/v0.1/` |
+
+An older version is a frozen copy of the docs from its last release, with its
+own `.vitepress` config and theme. It builds as a separate site, so its search
+and sidebar only cover that version. Its pages are `noindex`, it has no
+`robots.txt` or sitemap, and it shows a banner that links to the latest docs.
+`docs/.vitepress/versions.json` lists the older versions and fills the version
+menu.
+
+Where a docs change goes:
+
+- For the latest version, edit the page under `docs/`.
+- For 0.1.x only, edit the page under `docs/versions/v0.1/`.
+- For both, edit both copies.
+
+Preview the 0.1 docs:
+
+```bash
+bun run --cwd docs dev:v0.1
+```
+
+Build the whole site into `docs/.vitepress/dist/`:
+
+```bash
+bun run build:docs:all
+```
+
+The script builds the latest docs and then each older version, and fails if
+an older page could be indexed by search engines. `CI` runs it on every pull
+request that touches `docs/`.
+
+To publish, run the **Docs** workflow from the Actions tab. It builds every
+version and uploads the site to Bunny, then purges the cache. Tick
+**dry_run** to build and list the files without uploading. The workflow reads
+the repository variables `BUNNY_STORAGE_ZONE`, `BUNNY_STORAGE_HOST` and
+`BUNNY_PULL_ZONE_ID`, and the secrets `BUNNY_STORAGE_KEY` and `BUNNY_API_KEY`.
+With the same values in your shell, `bun run deploy:docs` uploads from your
+machine, and `bun run deploy:docs --dry-run` only lists the files.
+
+When a new minor version ships and the previous one still needs docs, do this
+before the new docs replace the old ones on `main`:
+
+1. Copy `docs/` (without `versions/`, `node_modules/`, `scripts/` and
+   `package.json`) to `docs/versions/v<minor>/`.
+2. Adapt its `.vitepress` files the way `docs/versions/v0.1/.vitepress` does:
+   set `base`, `outDir` and `cacheDir`, pin the version in `version.ts`, add
+   the `noindex` tag and the banner, and drop `robots.txt` and the sitemap.
+3. Add the version to `docs/.vitepress/versions.json` and a `dev:v<minor>`
+   script to `docs/package.json`.
+
 ## Publish a release
 
 Releases use annotated semantic-version tags. Before tagging, update the

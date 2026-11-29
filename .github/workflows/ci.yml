@@ -276,8 +276,9 @@ jobs:
       - name: Tests
         run: bun run test:docs
 
+      # Builds the latest docs and every older version under docs/versions/.
       - name: Build
-        run: bun run build:docs
+        run: bun run build:docs:all
 
   # Format, lint, typecheck and unit tests ran in the jobs above on this same
   # commit, so this job only builds the release binary and runs the suites.

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readdir, readFile } from "node:fs/promises";
+import { access, readdir, readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { Window } from "happy-dom";
 import { createMarkdownRenderer } from "vitepress";
@@ -10,6 +10,10 @@ import {
   documentationVersionPlugin,
   replaceVersionPlaceholder,
 } from "../.vitepress/version.ts";
+import {
+  archivedDocumentation,
+  documentationVersionLinks,
+} from "../.vitepress/versions.ts";
 
 const docsDirectory = new URL("..", import.meta.url).pathname;
 
@@ -17,7 +21,8 @@ async function collectMarkdownFiles(directory) {
   const files = [];
 
   for (const entry of await readdir(directory, { withFileTypes: true })) {
-    if (entry.name === "node_modules") continue;
+    // Older versions under versions/ are frozen and built on their own.
+    if (entry.name === "node_modules" || entry.name === "versions") continue;
     const path = join(directory, entry.name);
     if (entry.isDirectory()) {
       files.push(...(await collectMarkdownFiles(path)));
@@ -224,9 +229,43 @@ async function testHeadTags() {
   console.log("Head tags carry branded titles, dates, and breadcrumbs.");
 }
 
+async function testDocumentationVersions() {
+  const links = documentationVersionLinks("v0.2 (latest)");
+  assert.deepEqual(links[0], {
+    text: "v0.2 (latest)",
+    link: "https://docs.dopbase.com/",
+    target: "_self",
+    rel: "",
+  });
+  assert.equal(links.length, archivedDocumentation.length + 1);
+
+  for (const version of archivedDocumentation) {
+    assert.match(version.base, /^\/v\d+\.\d+\/$/);
+    assert(
+      links.some(
+        (link) => link.link === `https://docs.dopbase.com${version.base}`,
+      ),
+      `${version.label} must be in the version menu`,
+    );
+    await assert.doesNotReject(
+      access(join(docsDirectory, version.dir, ".vitepress/config.mts")),
+      `${version.label} needs its own config in ${version.dir}/.vitepress`,
+    );
+  }
+
+  assert(
+    config.srcExclude.includes("versions/**"),
+    "The latest docs must not build the older versions as pages.",
+  );
+  console.log(
+    `Version menu lists the latest docs and ${archivedDocumentation.length} older version(s).`,
+  );
+}
+
 await testMermaidDiagrams();
 await testMermaidViewer();
 await testImageViewer();
 await testDocumentationVersion();
 await testPageMetadata();
 await testHeadTags();
+await testDocumentationVersions();

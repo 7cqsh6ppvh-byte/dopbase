@@ -8,8 +8,10 @@ import {
   documentationVersionLabel,
   documentationVersionPlugin,
 } from "./version.ts";
+import { documentationSiteUrl, documentationVersionLinks } from "./versions.ts";
 
-const siteUrl = "https://docs.dopbase.com";
+const siteUrl = documentationSiteUrl;
+const minorVersion = documentationVersion.split(".").slice(0, 2).join(".");
 const siteName = "Dopbase";
 const projectUrl = "https://github.com/dopbase/dopbase";
 const siteDescription =
@@ -122,6 +124,8 @@ const config = defineConfig({
   lang: "en-US",
   cleanUrls: true,
   lastUpdated: true,
+  // Older versions are separate builds with their own config.
+  srcExclude: ["versions/**"],
   sitemap: { hostname: siteUrl },
   mermaid: {
     startOnLoad: false,
@@ -275,6 +279,7 @@ const config = defineConfig({
       {
         text: documentationVersionLabel,
         items: [
+          ...documentationVersionLinks(`v${minorVersion} (latest)`),
           { text: "Roadmap", link: "/about/roadmap" },
           { text: "Releases", link: `${projectUrl}/releases` },
         ],
