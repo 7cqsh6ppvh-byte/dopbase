@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, nextTick, ref, useId, watch } from "vue";
 import ReferenceSuggestions from "./ReferenceSuggestions.vue";
 import { useAnchoredPopup } from "~/composable/anchored-popup";
 import {
@@ -47,7 +47,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{ "update:modelValue": [value: string] }>();
 
-const id = `secret-value-${Math.random().toString(36).slice(2)}`;
+const id = useId();
 const listId = `${id}-suggestions`;
 const textarea = ref<HTMLTextAreaElement | null>(null);
 

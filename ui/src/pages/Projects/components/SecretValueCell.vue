@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, useId } from "vue";
 import RevealedValue from "./RevealedValue.vue";
 import SecretFileChip from "./SecretFileChip.vue";
 import { DownloadIcon } from "~/assets/icons";
@@ -58,7 +58,7 @@ const shown = computed(() =>
     : props.revealedValue,
 );
 
-const tipId = `reveal-tip-${Math.random().toString(36).slice(2)}`;
+const tipId = useId();
 
 const BINARY_TIP =
   "Binary (base64) files can't be revealed. Download the file instead.";

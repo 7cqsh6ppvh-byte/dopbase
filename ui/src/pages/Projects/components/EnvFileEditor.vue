@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, nextTick, ref, useId, watch } from "vue";
 import ReferenceSuggestions from "./ReferenceSuggestions.vue";
 import { useAnchoredPopup } from "~/composable/anchored-popup";
 import { highlightEnvContent, type EnvTokenType } from "~/utils/env-highlight";
@@ -162,7 +162,7 @@ function syncCaret(el: HTMLTextAreaElement): void {
 const focused = ref(false);
 const dismissed = ref(false);
 const active = ref(0);
-const listId = `env-editor-${Math.random().toString(36).slice(2)}-suggestions`;
+const listId = `${useId()}-suggestions`;
 
 const openReference = computed(() => {
   if (!props.references || !focused.value || dismissed.value) return null;
