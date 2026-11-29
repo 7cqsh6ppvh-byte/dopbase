@@ -244,7 +244,9 @@ export function useAccountController() {
         () =>
           requestConfirmation("Confirm it's you before setting a password."),
       );
-      router.push({
+      // The password is already changed here, so a failed navigation must
+      // not reach the catch below and report the change as failed.
+      void router.push({
         name: "login",
         query: { notice: "password-changed" },
       });
