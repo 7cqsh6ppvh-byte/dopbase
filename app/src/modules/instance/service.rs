@@ -333,7 +333,7 @@ pub async fn factory_reset(
       for entry in entries.flatten() {
         let path = entry.path();
         if path.extension().is_some_and(|x| x == "dop") {
-          std::fs::remove_file(&path).map_err(|error| {
+          tokio::fs::remove_file(&path).await.map_err(|error| {
             tracing::error!(%error, path = %path.display(), "factory reset could not remove a backup");
             HttpError::internal()
           })?;
@@ -343,7 +343,7 @@ pub async fn factory_reset(
     // The marker goes before setup reopens. If it can't be removed, the
     // reset fails here with maintenance mode still on: the next start runs
     // the wipe again, so nothing new may be written until then.
-    match std::fs::remove_file(&marker) {
+    match tokio::fs::remove_file(&marker).await {
       Ok(()) => {}
       Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
       Err(error) => {
