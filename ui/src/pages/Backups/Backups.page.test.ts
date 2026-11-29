@@ -1,4 +1,5 @@
-import { createApp, h } from "vue";
+/* eslint-disable vue/one-component-per-file */
+import { createApp, defineComponent, h } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as backupsApi from "~/services/backups.api";
 import { freshPinia, installQueryLayer } from "~/tests/pinia";
@@ -48,6 +49,15 @@ async function mountPage(): Promise<HTMLElement> {
   document.body.append(host);
   app = createApp({ render: () => h(BackupsPage) });
   installQueryLayer(app);
+  app.component(
+    "RouterLink",
+    defineComponent({
+      props: { to: { type: [Object, String], required: true } },
+      setup(_, { slots, attrs }) {
+        return () => h("a", { ...attrs, href: "#" }, slots.default?.());
+      },
+    }),
+  );
   app.mount(host);
   await settle();
   return host;
