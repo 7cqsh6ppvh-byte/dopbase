@@ -19,9 +19,8 @@ async function mount(props: Record<string, unknown>): Promise<HTMLElement> {
   app = createApp({
     render: () => h(PageHeader, { title: "Give access", ...props }),
   });
-  app.use(router);
   await router.push("/agents");
-  await router.isReady();
+  app.use(router);
   app.mount(host);
   return host;
 }

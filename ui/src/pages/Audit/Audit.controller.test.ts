@@ -92,19 +92,21 @@ beforeEach(() => {
 describe("useAuditController", () => {
   it("describes the audit scope the viewer's capabilities allow", () => {
     signInAs([]);
-    expect(useAuditController().scopeDescription.value).toBe(
-      "Your own actions on this server. Values never appear here.",
-    );
+    expect(
+      mountController(useAuditController).controller.scopeDescription.value,
+    ).toBe("Your own actions on this server. Values never appear here.");
 
     signInAs(["audit.read"]);
-    expect(useAuditController().scopeDescription.value).toBe(
+    expect(
+      mountController(useAuditController).controller.scopeDescription.value,
+    ).toBe(
       "Events on this server's settings and on the projects you reach. Values never appear here.",
     );
 
     signInAs(["audit.read_all"]);
-    expect(useAuditController().scopeDescription.value).toBe(
-      "Every event on this server. Values never appear here.",
-    );
+    expect(
+      mountController(useAuditController).controller.scopeDescription.value,
+    ).toBe("Every event on this server. Values never appear here.");
   });
 
   it("loads the first page with a page-size limit and no empty filters", async () => {

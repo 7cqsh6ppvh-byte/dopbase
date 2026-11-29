@@ -23,9 +23,8 @@ async function mount(active: string): Promise<HTMLElement> {
       },
     ],
   });
-  app.use(router);
   await router.push("/users/usr_maya");
-  await router.isReady();
+  app.use(router);
   app.mount(host);
   return host;
 }
