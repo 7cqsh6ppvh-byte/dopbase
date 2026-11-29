@@ -81,6 +81,14 @@ fn seal_legacy(
 /// A 0.1.x backup with one of everything, made with [`old_key`]. With
 /// `broken`, an account has no role, which the upgrade must refuse.
 async fn legacy_backup(broken: bool) -> Vec<u8> {
+  legacy_backup_with(broken, None).await
+}
+
+/// [`legacy_backup`], with `damage` run on the 0.1.x database last.
+async fn legacy_backup_with(
+  broken: bool,
+  damage: Option<&str>,
+) -> Vec<u8> {
   let directory = TempDir::new().unwrap();
   let path = directory.path().join("dopbase.db");
   let db = DbClient::connect(&format!("sqlite://{}", path.display()))
@@ -296,6 +304,9 @@ async fn legacy_backup(broken: bool) -> Vec<u8> {
       .execute(db.pool())
       .await
       .unwrap();
+  }
+  if let Some(damage) = damage {
+    sqlx::query(damage).execute(db.pool()).await.unwrap();
   }
   db.checkpoint().await.unwrap();
   db.close().await;
@@ -707,6 +718,29 @@ async fn a_backup_that_cannot_be_upgraded_changes_nothing() {
     .await
     .unwrap();
   assert_eq!(after, before);
+  state.db.close().await;
+}
+
+// Production review, must fix 5: an old audit row whose column didn't
+// decode panicked the request instead of failing the upgrade.
+#[tokio::test]
+async fn a_damaged_0_1_x_audit_row_fails_the_upgrade_instead_of_the_request() {
+  let (_dir, state, router, token) = admin_setup().await;
+  let backup = legacy_backup_with(
+    false,
+    Some("INSERT INTO audit_events(id,actor_type,action,metadata,created_at) VALUES('aud_damaged',X'00FF','secret.updated','{}','2020-01-02T00:00:00+00:00')"),
+  )
+  .await;
+  let (status, body) = send_multipart(
+    &router,
+    "/api/v1/backups/upload",
+    Some(&token),
+    None,
+    &backup,
+  )
+  .await;
+  assert_eq!(status, 400, "{body}");
+  assert!(body["error"]["BACKUP_UPGRADE_FAILED"].is_string(), "{body}");
   state.db.close().await;
 }
 

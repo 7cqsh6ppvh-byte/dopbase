@@ -200,6 +200,69 @@ async fn root_can_manage_admins_but_cannot_delete_root_and_can_reset() {
   state.db.close().await;
 }
 
+// Production review, must fix 3: a reset that couldn't write its marker
+// left maintenance mode on, so every route answered 503 until a restart.
+#[tokio::test]
+async fn a_factory_reset_that_cannot_start_leaves_the_server_working() {
+  let (dir, state, router) = fixture().await;
+  let setup = state.setup.read().await.token.clone().unwrap();
+  let (status, bootstrap, headers) = call(
+    &router,
+    "POST",
+    "/api/v1/bootstrap/admin",
+    None,
+    None,
+    Some(json!({"setupToken": setup, "email":"root@dopbase.com", "password":"correct-horse-123"})),
+  )
+  .await;
+  assert_eq!(status, 201);
+  let cookie = headers
+    .get(header::SET_COOKIE)
+    .unwrap()
+    .to_str()
+    .unwrap()
+    .split(';')
+    .next()
+    .unwrap()
+    .to_string();
+  let csrf = bootstrap["data"]["csrfToken"].as_str().unwrap().to_string();
+  // A directory where the marker file goes makes writing it fail, the way
+  // a full or read-only disk would.
+  let marker = dir.path().join(".factory-reset.pending");
+  std::fs::create_dir(&marker).unwrap();
+  let reset = json!({"currentPassword":"correct-horse-123","confirmation":"FACTORY RESET","acknowledged":true});
+  let (status, _, _) = call(
+    &router,
+    "POST",
+    "/api/v1/instance/factory-reset",
+    Some(&cookie),
+    Some(&csrf),
+    Some(reset.clone()),
+  )
+  .await;
+  assert_eq!(status, 500);
+
+  // Nothing was wiped and the server still answers.
+  let (status, body, _) = call(&router, "GET", "/api/v1/users", Some(&cookie), None, None).await;
+  assert_eq!(status, 200, "{body}");
+  assert_eq!(body["data"].as_array().unwrap().len(), 1);
+
+  // Once the disk is fixed, the reset runs instead of being refused as
+  // already in progress.
+  std::fs::remove_dir(&marker).unwrap();
+  let (status, body, _) = call(
+    &router,
+    "POST",
+    "/api/v1/instance/factory-reset",
+    Some(&cookie),
+    Some(&csrf),
+    Some(reset),
+  )
+  .await;
+  assert_eq!(status, 200, "{body}");
+  state.db.close().await;
+}
+
 #[tokio::test]
 async fn accounts_keep_their_role_row_and_starting_grant_in_step() {
   let (_dir, state, router) = fixture().await;

@@ -38,6 +38,13 @@ pub const MANIFEST_MAGIC: &str = "DOPBASE_BACKUP_V3";
 /// Backups written by 0.1.x. Restore upgrades them on the way in.
 pub const LEGACY_MANIFEST_MAGIC: &str = "DOPBASE_BACKUP_V2";
 pub const MAX_BACKUP_FILE_BYTES: usize = 250 * 1024 * 1024;
+
+/// The one size rule for a backed-up database. Sealing and unpacking both
+/// use it, so the server never writes a backup it would refuse to restore.
+pub fn within_backup_limit(bytes: u64) -> bool {
+  usize::try_from(bytes).is_ok_and(|bytes| bytes <= MAX_BACKUP_FILE_BYTES)
+}
+
 const MAX_MANIFEST_BYTES: u64 = 64 * 1024;
 /// Where a backup carries the audit records a 0.1.x upgrade set aside. They
 /// reach this server's audit archive only when the backup is restored.
@@ -87,6 +94,14 @@ async fn seal_file(
   name: String,
   audit_archives: Vec<PathBuf>,
 ) -> Result<Vec<u8>, HttpError> {
+  // A stat call, cheap enough to run on the async worker.
+  let size = std::fs::metadata(&db_path).map_err(internal)?.len();
+  if !within_backup_limit(size) {
+    return Err(HttpError::conflict(
+      "BACKUP_DATABASE_TOO_LARGE",
+      "The database is larger than the 250 MB a backup can hold.",
+    ));
+  }
   let crypto = state.crypto.clone();
   tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<u8>> {
     let manifest = BackupManifest {
@@ -234,7 +249,7 @@ async fn unpack(decrypted: Vec<u8>) -> Result<Unpacked, HttpError> {
       let mut entry = archive
         .by_name("dopbase.db")
         .map_err(|_| invalid("BACKUP_CORRUPT", "Missing database in backup."))?;
-      if entry.size() > MAX_BACKUP_FILE_BYTES as u64 {
+      if !within_backup_limit(entry.size()) {
         return Err(invalid(
           "BACKUP_FILE_TOO_LARGE",
           "Database payload exceeds the backup size limit.",

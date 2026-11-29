@@ -101,6 +101,20 @@ async fn get(
   router.clone().oneshot(request).await.unwrap()
 }
 
+/// Takes every pooled database connection but one, as a busy server would.
+/// A request that holds one connection and asks for a second then waits out
+/// the pool's timeout. Drop the result to give them back.
+async fn hold_all_but_one_connection(
+  state: &app::state::AppState
+) -> Vec<sqlx::pool::PoolConnection<sqlx::Sqlite>> {
+  let pool = state.db.pool();
+  let mut held = Vec::new();
+  for _ in 1..pool.options().get_max_connections() {
+    held.push(pool.acquire().await.unwrap());
+  }
+  held
+}
+
 async fn admin_environment() -> (TempDir, app::state::AppState, Router, String, String) {
   let (directory, state, router) = test_app().await;
   let setup = state.setup.read().await.token.clone().unwrap();

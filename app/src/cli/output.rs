@@ -1,3 +1,4 @@
+use crate::modules::grants::model::ScopeType;
 use anstyle::{AnsiColor, Color, Effects, Style};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
@@ -34,6 +35,50 @@ pub(crate) fn print_raw(value: &str) -> Result<()> {
   stdout.write_all(value.as_bytes())?;
   stdout.flush()?;
   Ok(())
+}
+
+/// The reader went away before taking everything, as `head` does once it
+/// has its lines. Not an error for output nobody is waiting on.
+pub(crate) fn is_broken_pipe(error: &anyhow::Error) -> bool {
+  error
+    .downcast_ref::<std::io::Error>()
+    .is_some_and(|error| error.kind() == std::io::ErrorKind::BrokenPipe)
+}
+
+/// Where a personal token reaches: the two fields of a token that say so.
+/// The rest of the token is left alone, so fields a newer server adds don't
+/// matter here.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct TokenScope {
+  /// Missing on servers that predate scope types.
+  #[serde(default)]
+  pub scope_type: Option<ScopeType>,
+  /// `project` or `project/environment`. Empty for all projects.
+  #[serde(default)]
+  pub scope_label: String,
+}
+
+impl TokenScope {
+  pub(super) fn describe(&self) -> String {
+    token_scope(self.scope_type, &self.scope_label)
+  }
+}
+
+/// Where a personal token reaches, for people to read.
+pub(super) fn token_scope(
+  scope_type: Option<ScopeType>,
+  label: &str,
+) -> String {
+  match scope_type {
+    Some(ScopeType::Audit) => "the audit log".into(),
+    Some(ScopeType::Project | ScopeType::Environment) if label.is_empty() => {
+      "a project or environment that no longer exists".into()
+    }
+    // Servers that predate scope types name a scope only by its label.
+    Some(ScopeType::All) | None if label.is_empty() => "all projects".into(),
+    _ => label.to_owned(),
+  }
 }
 
 pub(super) fn print_success(message: &str) {

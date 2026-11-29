@@ -86,6 +86,30 @@ async fn human_login_saves_credentials_only_after_success() {
   }
 }
 
+// Production review, must fix 7: with the server down, `dopbase login`
+// asked for an email and password it could never check.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn login_reports_a_server_that_is_down_instead_of_asking_for_a_password() {
+  use super::support::{command, terminal::Terminal};
+  let directory = tempfile::TempDir::new().unwrap();
+  let mut cmd = command(directory.path());
+  cmd.args(["--server", "http://127.0.0.1:1", "login"]);
+  let mut terminal = Terminal::new(cmd);
+  let status = terminal.finish();
+  assert!(!status.success());
+  assert!(
+    terminal.transcript.contains("Could not connect to Dopbase"),
+    "{}",
+    terminal.transcript
+  );
+  assert!(
+    !terminal.transcript.contains("Email:"),
+    "{}",
+    terminal.transcript
+  );
+}
+
 /// Start `dopbase login` and return the child once it has printed its user
 /// code, along with that code and everything printed so far.
 async fn start_browser_login(

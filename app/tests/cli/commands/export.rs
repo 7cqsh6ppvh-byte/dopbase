@@ -572,3 +572,55 @@ async fn browser_export_still_requires_csrf_and_recent_password_authentication()
   let body: Value = response.json().await.unwrap();
   assert!(body["error"]["RECENT_AUTHENTICATION_REQUIRED"].is_string());
 }
+
+// Production review, must fix 8: `export --stdout | head -1` panicked with
+// exit code 101 once the reader closed the pipe.
+#[tokio::test(flavor = "multi_thread")]
+async fn stdout_export_ends_quietly_when_the_reader_stops_early() {
+  use super::support::{command, serve};
+  use std::io::BufRead;
+  // Far more than a pipe buffer holds, so the CLI is still writing when the
+  // reader goes away.
+  let entries = (0..4096)
+    .map(|index| json!({"key":format!("KEY_{index}"),"value":"v".repeat(256)}))
+    .collect::<Vec<_>>();
+  let router = Router::new()
+    .route(
+      "/api/v1/environments/resolve",
+      get(|| async { Json(json!({"data":{"id":"env_fixture","name":"local"}})) }),
+    )
+    .route(
+      "/api/v1/environments/env_fixture/secrets/export",
+      post(move || {
+        let entries = entries.clone();
+        async move { Json(json!({"data":{"entries":entries}})) }
+      }),
+    );
+  let (url, server) = serve(router).await;
+  let directory = TempDir::new().unwrap();
+  let mut cmd = command(directory.path());
+  cmd
+    .env("DOPBASE_TOKEN", "dpp_fixture_personal")
+    .args(["--server", &url, "export", "fixture/local", "--stdout"])
+    .stdin(Stdio::null())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
+  let output = tokio::task::spawn_blocking(move || {
+    let mut child = cmd.spawn().unwrap();
+    let mut first = String::new();
+    std::io::BufReader::new(child.stdout.take().unwrap())
+      .read_line(&mut first)
+      .unwrap();
+    // The reader is dropped here, closing the pipe like `head -1` does.
+    let output = child.wait_with_output().unwrap();
+    (first, output)
+  })
+  .await
+  .unwrap();
+  server.abort();
+  let (first, output) = output;
+  assert!(first.starts_with("KEY_0="), "{first}");
+  let stderr = String::from_utf8_lossy(&output.stderr);
+  assert_eq!(output.status.code(), Some(0), "{stderr}");
+  assert!(!stderr.contains("panicked"), "{stderr}");
+}
