@@ -31,7 +31,7 @@ const DOCKERFILE = join(ROOT, "docker/Dockerfile");
 const IMAGE = process.env.DOPBASE_IMAGE ?? "dopbase/dopbase";
 const BUILDER = process.env.DOPBASE_DOCKER_BUILDER ?? "dopbase-multiarch";
 const PLATFORMS = ["linux/amd64", "linux/arm64"];
-const RELEASES = "https://github.com/dopbase/dopbase/releases/download";
+const RELEASES = "https://github.com/dophq/dopbase/releases/download";
 
 type Version = [number, number, number];
 type Source = "release" | "source";
