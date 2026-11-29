@@ -116,7 +116,7 @@ older server used them, set `DOPBASE_SSO=true` and `DOPBASE_RBAC=true` (or
 who sign in only through single sign-on are locked out. See
 [optional features](#optional-features).
 
-The server runs database migrations when it starts, and there is no automatic downgrade. A database opened by 0.1.10 cannot be used by 0.1.9, so to go back you restore the backup you made before the upgrade.
+The server runs database migrations when it starts, and there is no automatic downgrade. A database opened by 0.1.10 cannot be used by 0.1.9, and one opened by 0.2.1 cannot be used by 0.2.0, so to go back you restore the backup you made before the upgrade.
 
 ## Incident response
 

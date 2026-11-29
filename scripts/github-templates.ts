@@ -35,18 +35,18 @@ const DEMO_MEDIA_PATTERNS = [
 ];
 const DEMO_EXEMPTION = /^not needed:\s*\S/im;
 
-function hasDemo(content) {
+function hasDemo(content: string): boolean {
   return (
     DEMO_EXEMPTION.test(content) ||
     DEMO_MEDIA_PATTERNS.some((pattern) => pattern.test(content))
   );
 }
 
-function escapeRegex(value) {
+function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function stripHtmlComments(value) {
+function stripHtmlComments(value: string): string {
   let previous;
   let current = value;
   do {
@@ -56,11 +56,11 @@ function stripHtmlComments(value) {
   return current;
 }
 
-function occurrenceCount(value, search) {
+function occurrenceCount(value: string, search: string): number {
   return value.split(search).length - 1;
 }
 
-export function validatePullRequestBody(body) {
+export function validatePullRequestBody(body: string): string[] {
   const errors = [];
   const locations = [];
   let previousLocation = -1;
@@ -133,13 +133,14 @@ export function validatePullRequestBody(body) {
   return errors;
 }
 
-function parseVersion(value) {
+// MAJOR.MINOR.PATCH as numbers, or null when the value isn't one.
+function parseVersion(value: string): bigint[] | null {
   const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(value);
   if (!match) return null;
   return match.slice(1).map((component) => BigInt(component));
 }
 
-function compareVersions(left, right) {
+function compareVersions(left: bigint[], right: bigint[]): number {
   for (let index = 0; index < 3; index += 1) {
     if (left[index] < right[index]) return -1;
     if (left[index] > right[index]) return 1;
@@ -147,7 +148,10 @@ function compareVersions(left, right) {
   return 0;
 }
 
-export function findPreviousVersion(currentVersion, tags) {
+export function findPreviousVersion(
+  currentVersion: string,
+  tags: string[],
+): string {
   const current = parseVersion(currentVersion);
   if (!current) {
     throw new Error(
@@ -156,11 +160,13 @@ export function findPreviousVersion(currentVersion, tags) {
   }
 
   const candidates = tags
-    .map((tag) => ({ tag: tag.trim(), parsed: parseVersion(tag.trim()) }))
-    .filter(
-      (candidate) =>
-        candidate.parsed && compareVersions(candidate.parsed, current) < 0,
-    )
+    .flatMap((rawTag) => {
+      const tag = rawTag.trim();
+      const parsed = parseVersion(tag);
+      return parsed && compareVersions(parsed, current) < 0
+        ? [{ tag, parsed }]
+        : [];
+    })
     .sort((left, right) => compareVersions(right.parsed, left.parsed));
 
   if (candidates.length === 0) {
@@ -171,7 +177,7 @@ export function findPreviousVersion(currentVersion, tags) {
   return candidates[0].tag;
 }
 
-export function extractChangelog(changelog, version) {
+export function extractChangelog(changelog: string, version: string): string {
   if (!parseVersion(version)) {
     throw new Error(`Release version ${version} must match MAJOR.MINOR.PATCH.`);
   }
@@ -206,7 +212,10 @@ export function extractChangelog(changelog, version) {
   return section;
 }
 
-export function parseChangelogRelease(changelog, version) {
+export function parseChangelogRelease(
+  changelog: string,
+  version: string,
+): { summary: string; sections: Map<string, string> } {
   const section = extractChangelog(changelog, version);
   const lines = section.split("\n").slice(1);
   const headings = lines
@@ -214,7 +223,7 @@ export function parseChangelogRelease(changelog, version) {
       const match = /^### (.+)$/.exec(line);
       return match ? { title: match[1], index } : null;
     })
-    .filter(Boolean);
+    .filter((heading) => heading !== null);
   const summaryEnd = headings[0]?.index ?? lines.length;
   const summary = lines.slice(0, summaryEnd).join("\n").trim();
 
@@ -230,7 +239,7 @@ export function parseChangelogRelease(changelog, version) {
     );
   }
 
-  const releaseSections = new Map();
+  const releaseSections = new Map<string, string>();
   for (let index = 0; index < headings.length; index += 1) {
     const heading = headings[index];
     if (!RELEASE_SECTION_HEADINGS.includes(heading.title)) {
@@ -266,7 +275,13 @@ export function renderReleaseNotes({
   currentVersion,
   previousVersion,
   repository,
-}) {
+}: {
+  template: string;
+  changelog: string;
+  currentVersion: string;
+  previousVersion: string;
+  repository: string;
+}): string {
   if (!parseVersion(previousVersion)) {
     throw new Error(
       `Previous version ${previousVersion} must match MAJOR.MINOR.PATCH.`,
@@ -307,7 +322,7 @@ export function renderReleaseNotes({
   return `${rendered.trim()}\n`;
 }
 
-function option(name) {
+function option(name: string): string {
   const index = process.argv.indexOf(name);
   if (index === -1 || !process.argv[index + 1]) {
     throw new Error(`Missing required option ${name}.`);
@@ -356,7 +371,7 @@ function main() {
   }
 
   throw new Error(
-    "Usage: github-templates.mjs <validate-pr|previous-version|render-release>",
+    "Usage: github-templates.ts <validate-pr|previous-version|render-release>",
   );
 }
 

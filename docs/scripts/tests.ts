@@ -2,13 +2,18 @@ import assert from "node:assert/strict";
 import { access, readdir, readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { Window } from "happy-dom";
-import { createMarkdownRenderer } from "vitepress";
+import {
+  createMarkdownRenderer,
+  type HeadConfig,
+  type MarkdownEnv,
+} from "vitepress";
 import pkg from "../../package.json" with { type: "json" };
-import config from "../.vitepress/config.mts";
+import config, { pageHead } from "../.vitepress/config.mts";
 import {
   documentationVersion,
   documentationVersionPlugin,
   replaceVersionPlaceholder,
+  transformVersionPlaceholder,
 } from "../.vitepress/version.ts";
 import {
   archivedDocumentation,
@@ -17,8 +22,8 @@ import {
 
 const docsDirectory = new URL("..", import.meta.url).pathname;
 
-async function collectMarkdownFiles(directory) {
-  const files = [];
+async function collectMarkdownFiles(directory: string): Promise<string[]> {
+  const files: string[] = [];
 
   for (const entry of await readdir(directory, { withFileTypes: true })) {
     // Older versions under versions/ are frozen and built on their own.
@@ -35,13 +40,17 @@ async function collectMarkdownFiles(directory) {
 }
 
 function installBrowserGlobals() {
+  // happy-dom's classes stand in for the browser's, so they are assigned as
+  // plain properties instead of to the typed DOM globals.
   const window = new Window();
-  globalThis.window = window;
-  globalThis.document = window.document;
-  globalThis.navigator = window.navigator;
-  globalThis.Element = window.Element;
-  globalThis.HTMLElement = window.HTMLElement;
-  globalThis.SVGElement = window.SVGElement;
+  Object.assign(globalThis, {
+    window,
+    document: window.document,
+    navigator: window.navigator,
+    Element: window.Element,
+    HTMLElement: window.HTMLElement,
+    SVGElement: window.SVGElement,
+  });
 }
 
 async function testMermaidDiagrams() {
@@ -115,20 +124,26 @@ Version {{version}}
 `;
 
   const plugin = documentationVersionPlugin();
-  assert.equal(typeof plugin.transform, "function");
+  assert.equal(plugin.transform, transformVersionPlaceholder);
 
-  const result = plugin.transform(source, "/docs/version-check.md?test");
-  assert(result && typeof result === "object" && "code" in result);
+  const result = transformVersionPlaceholder(
+    source,
+    "/docs/version-check.md?test",
+  );
+  assert(result);
   assert(!result.code.includes("{{version}}"));
   assert(result.code.includes(`Dopbase v${pkg.version} is installed.`));
-  assert.equal(plugin.transform(source, "/docs/version-check.vue"), null);
+  assert.equal(
+    transformVersionPlaceholder(source, "/docs/version-check.vue"),
+    null,
+  );
 
-  const env = {};
+  const env: Partial<MarkdownEnv> = {};
   const markdown = await createMarkdownRenderer("docs", config.markdown);
   const rendered = await markdown.render(result.code, env);
 
   assert.equal(
-    env.frontmatter.description,
+    env.frontmatter?.description,
     `Dopbase ${pkg.version} documentation.`,
   );
   assert(rendered.includes(`Available in ${pkg.version}`));
@@ -140,27 +155,34 @@ Version {{version}}
 async function testPageMetadata() {
   const markdown = await createMarkdownRenderer("docs", config.markdown);
   const files = await collectMarkdownFiles(docsDirectory);
-  const titles = new Map();
-  const descriptions = new Map();
+  const titles = new Map<string, string>();
+  const descriptions = new Map<string, string>();
 
   for (const file of files) {
     const page = relative(docsDirectory, file);
-    const env = {};
+    const env: Partial<MarkdownEnv> = {};
     await markdown.render(
       replaceVersionPlaceholder(await readFile(file, "utf8")),
       env,
     );
     const { title, description, titleTemplate } = env.frontmatter ?? {};
 
-    assert(title, `${page} must set a title in its frontmatter`);
+    assert(
+      typeof title === "string" && title,
+      `${page} must set a title in its frontmatter`,
+    );
     const fullTitle = titleTemplate === false ? title : `${title} · Dopbase`;
     assert(
       fullTitle.length <= 60,
       `${page} title is ${fullTitle.length} characters; keep it within 60`,
     );
+    const descriptionLength =
+      typeof description === "string" ? description.length : 0;
     assert(
-      description?.length >= 100 && description.length <= 160,
-      `${page} description is ${description?.length ?? 0} characters; use 100 to 160`,
+      typeof description === "string" &&
+        descriptionLength >= 100 &&
+        descriptionLength <= 160,
+      `${page} description is ${descriptionLength} characters; use 100 to 160`,
     );
     assert(
       !titles.has(title),
@@ -178,15 +200,20 @@ async function testPageMetadata() {
 }
 
 async function testHeadTags() {
-  const transform = (pageData, title) =>
-    config.transformHead({ pageData, title, head: [] });
-  const meta = (head, key) =>
+  const meta = (head: HeadConfig[], key: string) =>
     head.find(
       ([tag, attrs]) =>
         tag === "meta" && (attrs.property === key || attrs.name === key),
     )?.[1].content;
+  const jsonLdOf = (head: HeadConfig[]) => {
+    const script = head.find(
+      ([, attrs]) => attrs.type === "application/ld+json",
+    );
+    assert(script?.length === 3, "The page must have a JSON-LD script.");
+    return JSON.parse(script[2]);
+  };
 
-  const head = await transform(
+  const head = pageHead(
     {
       relativePath: "guide/quick-start.md",
       title: "Quick start",
@@ -200,26 +227,22 @@ async function testHeadTags() {
   assert.equal(meta(head, "twitter:title"), "Quick start · Dopbase");
   assert.equal(meta(head, "article:modified_time"), "2026-10-26T00:00:00.000Z");
 
-  const jsonLd = JSON.parse(
-    head.find(([, attrs]) => attrs.type === "application/ld+json")[2],
-  );
+  const jsonLd = jsonLdOf(head);
   const [article, breadcrumbs] = jsonLd["@graph"];
   assert.equal(article.dateModified, "2026-10-26T00:00:00.000Z");
   assert.deepEqual(
-    breadcrumbs.itemListElement.map((item) => item.name),
+    breadcrumbs.itemListElement.map((item: { name: string }) => item.name),
     ["Docs", "Guide", "Quick start"],
   );
 
-  const home = await transform(
+  const home = pageHead(
     { relativePath: "index.md", title: "Dopbase", frontmatter: {} },
     "Dopbase",
   );
-  const homeJsonLd = JSON.parse(
-    home.find(([, attrs]) => attrs.type === "application/ld+json")[2],
-  );
+  const homeJsonLd = jsonLdOf(home);
   assert.equal(homeJsonLd["@graph"][1].softwareVersion, pkg.version);
 
-  const notFound = await transform(
+  const notFound = pageHead(
     { relativePath: "404.md", isNotFound: true, title: "404", frontmatter: {} },
     "404 · Dopbase",
   );
@@ -254,7 +277,7 @@ async function testDocumentationVersions() {
   }
 
   assert(
-    config.srcExclude.includes("versions/**"),
+    config.srcExclude?.includes("versions/**"),
     "The latest docs must not build the older versions as pages.",
   );
   console.log(

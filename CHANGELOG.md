@@ -2,7 +2,14 @@
 
 All notable changes to Dopbase are documented in this file.
 
-## Unreleased
+## 0.2.1 - 2026-11-22
+
+[Dopbase](https://dopbase.com) 0.2.1 can store a file such as a `.pem` key as a
+secret, and `dopbase run --mount` hands it to a command as a temporary file.
+Wrong passwords count per email and client address, and five of them pause
+sign-in for 5 minutes. This release also fixes backups, sign-in and several CLI errors.
+The database migrates on first start and 0.2.0 won't open it afterwards, so
+take a backup before you upgrade.
 
 ### Added
 
@@ -14,11 +21,11 @@ All notable changes to Dopbase are documented in this file.
   in `dopbase run ops/prod --mount SSH_KEY -- ssh -i {SSH_KEY} host`.
 - API: a file secret returns `file` (name, encoding, size), and `PUT` takes
   one. See [File secrets](docs/reference/api.md#file-secrets).
+- The 0.1 docs stay online at
+  [docs.dopbase.com/v0.1](https://docs.dopbase.com/v0.1/).
 
-### Changed
+### Improvement
 
-- **Breaking:** this version migrates the database, and 0.2.0 won't start on
-  it afterwards. Take a backup before you upgrade.
 - The **Secrets** table shows a revealed value inside its own row, and
   **Updated** reads like `v2 2m` with the full date on hover.
 - The **.env** view of the **Secrets** tab is now called **Editor**.
@@ -78,6 +85,11 @@ All notable changes to Dopbase are documented in this file.
 - The CLI encodes the names and ids it puts in a request path, and refuses a
   path the server would read differently. A name such as `app#old` could
   reach another project.
+
+### Note
+
+- **Breaking:** 0.2.1 migrates the database when it starts, and 0.2.0 won't
+  start on it afterwards. Take a backup before you upgrade.
 
 ## 0.2.0 - 2026-11-15
 

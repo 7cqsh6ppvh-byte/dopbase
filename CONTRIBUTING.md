@@ -325,7 +325,11 @@ bun run build:docs
 
 Repository utilities:
 
+The scripts in `scripts/` and `docs/scripts/` are TypeScript and run with Bun.
+`bun run typecheck:scripts` checks them against `tsconfig.scripts.json`.
+
 ```bash
+bun run typecheck:scripts
 bun run test:github
 actionlint
 shellcheck scripts/release/*.sh
@@ -374,12 +378,20 @@ an older page could be indexed by search engines. `CI` runs it on every pull
 request that touches `docs/`.
 
 To publish, run the **Docs** workflow from the Actions tab. It builds every
-version and uploads the site to Bunny, then purges the cache. Tick
-**dry_run** to build and list the files without uploading. The workflow reads
-the repository variables `BUNNY_STORAGE_ZONE`, `BUNNY_STORAGE_HOST` and
-`BUNNY_PULL_ZONE_ID`, and the secrets `BUNNY_STORAGE_KEY` and `BUNNY_API_KEY`.
-With the same values in your shell, `bun run deploy:docs` uploads from your
-machine, and `bun run deploy:docs --dry-run` only lists the files.
+version, uploads the site to Bunny and checks that every file reached the
+storage zone with the right size. Then it purges the cache and waits until
+docs.dopbase.com serves the new build. Tick **dry_run** to build and list the
+files without uploading.
+
+The workflow needs the repository variable `DOPBASE_HOST` and the secret
+`DOPBASE_TOKEN`, a runner token for the `bunny/dopbase-docs` environment. The
+script reads `BUNNY_STORAGE_URL` (such as
+`https://sg.storage.bunnycdn.com/dopbase-docs-storage`), `BUNNY_STORAGE_KEY`,
+`BUNNY_PULL_ZONE_ID`, `BUNNY_API_KEY` and `DOCS_SITE_URL` from that environment
+through `@dopbase/sdk`. A value set in your shell wins over the one in
+Dopbase. With the same two values in your shell, `bun run publish:docs`
+uploads from your machine, and `bun run publish:docs --dry-run` only lists the
+files.
 
 When a new minor version ships and the previous one still needs docs, do this
 before the new docs replace the old ones on `main`:

@@ -9,11 +9,11 @@ import versions from "../.vitepress/versions.json" with { type: "json" };
 const docs = new URL("..", import.meta.url).pathname;
 const dist = join(docs, ".vitepress/dist");
 
-function run(command, args) {
+function run(command: string, args: string[]): void {
   execFileSync(command, args, { cwd: docs, stdio: "inherit" });
 }
 
-function htmlFiles(dir, out = []) {
+function htmlFiles(dir: string, out: string[] = []): string[] {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const path = join(dir, entry.name);
     if (entry.isDirectory()) htmlFiles(path, out);
@@ -24,9 +24,9 @@ function htmlFiles(dir, out = []) {
 
 // An older version must stay out of search engines: no robots.txt or sitemap
 // of its own, noindex on every page, and no URL in the root sitemap.
-function checkArchive(version) {
+function checkArchive(version: (typeof versions.archived)[number]): void {
   const target = join(dist, version.base);
-  const problems = [];
+  const problems: string[] = [];
   for (const file of ["robots.txt", "sitemap.xml"]) {
     if (existsSync(join(target, file))) {
       problems.push(`${version.base}${file} must not exist`);
@@ -60,7 +60,7 @@ for (const version of versions.archived) {
 }
 
 // Turn the older versions' page.html files into page/index.html as well.
-run("bun", ["./scripts/postbuild.mjs"]);
+run("bun", ["./scripts/postbuild.ts"]);
 
 for (const version of versions.archived) checkArchive(version);
 
