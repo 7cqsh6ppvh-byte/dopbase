@@ -6,6 +6,7 @@ import {
   DbButton,
   DbConfirmDialog,
   DbEmptyState,
+  DbExpand,
   DbInput,
   DbMenu,
   DbMenuItem,
@@ -203,7 +204,9 @@ const expiresClass: Record<string, string> = {
       </DbButton>
     </div>
 
-    <DbAlert v-if="actionError && !showCreate">{{ actionError }}</DbAlert>
+    <DbExpand gap="1rem">
+      <DbAlert v-if="actionError && !showCreate">{{ actionError }}</DbAlert>
+    </DbExpand>
 
     <div
       v-if="loading"
@@ -346,32 +349,36 @@ const expiresClass: Record<string, string> = {
             :options="runnerTokenExpiryPresets"
             label="Expires" />
         </div>
-        <div v-if="expiryChoice === 'custom'" class="grid grid-cols-2 gap-2">
-          <DbInput
-            v-model="customAmount"
-            label="Duration"
-            type="number"
-            :min="1"
-            :max="
-              customUnit === 'h'
-                ? RUNNER_TOKEN_MAX_DAYS * 24
-                : RUNNER_TOKEN_MAX_DAYS
-            "
-            :step="1"
-            :error="expiryError"
-            @input="expiryError = null" />
-          <DbSelect
-            v-model="customUnit"
-            label="Unit"
-            :options="tokenExpiryUnits" />
-        </div>
+        <DbExpand gap="1rem">
+          <div v-if="expiryChoice === 'custom'" class="grid grid-cols-2 gap-2">
+            <DbInput
+              v-model="customAmount"
+              label="Duration"
+              type="number"
+              :min="1"
+              :max="
+                customUnit === 'h'
+                  ? RUNNER_TOKEN_MAX_DAYS * 24
+                  : RUNNER_TOKEN_MAX_DAYS
+              "
+              :step="1"
+              :error="expiryError"
+              @input="expiryError = null" />
+            <DbSelect
+              v-model="customUnit"
+              label="Unit"
+              :options="tokenExpiryUnits" />
+          </div>
+        </DbExpand>
         <p
           class="flex items-start gap-2.5 rounded-control bg-raised px-3.5 py-3 text-sm text-ink"
           data-testid="token-summary">
           <InfoIcon class="mt-0.5 h-4 w-4 shrink-0 text-accent-strong" />
           {{ createSummary }}
         </p>
-        <DbAlert v-if="actionError">{{ actionError }}</DbAlert>
+        <DbExpand gap="1rem">
+          <DbAlert v-if="actionError">{{ actionError }}</DbAlert>
+        </DbExpand>
       </form>
       <template #footer>
         <DbButton

@@ -82,7 +82,7 @@ details.
 ## Optional features
 
 `GET /api/v1/auth/session` returns `features`, the features the server has on:
-`sso`, `rbac`, `rbac.roles` and `secret_references`. Its `capabilities` leave out any capability a
+`sso`, `rbac`, `rbac.roles`, `secret_references` and `secret_editor`. Its `capabilities` leave out any capability a
 disabled feature takes away, for root too: `sso.manage` without `sso`,
 `groups.manage`, `grants.manage` and `roles.manage` without `rbac`, and
 `roles.manage` without `rbac.roles`.
@@ -103,6 +103,10 @@ in `${KEY}` references, and so do
 filled-in reveal is logged as `secret.revealed` with `"references": "resolve"`.
 Without `references=resolve`, export and reveal return values as stored, and
 so do the version routes. See [secret references](/guide/secret-references).
+
+`secret_editor` refuses nothing either. It tells the web app to offer the
+**Editor** view on an environment's secrets. The import and layout routes that
+view uses also serve the CLI, so they answer the same with it on or off.
 
 ## Import authentication
 

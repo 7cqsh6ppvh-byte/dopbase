@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { DbExpand } from "~/components/ui";
 import { computed, nextTick, ref, useId, watch } from "vue";
 import ReferenceSuggestions from "./ReferenceSuggestions.vue";
 import { useAnchoredPopup } from "~/composable/anchored-popup";
@@ -438,40 +439,44 @@ defineExpose({ focus });
     </div>
 
     <!-- Names that match no key: a note, never a problem. -->
-    <div
-      v-if="unknownNames.length > 0"
-      data-testid="env-editor-reference-hints"
-      class="flex flex-col gap-1 border-t border-line-soft bg-panel px-3 py-2">
-      <p
-        v-for="hint in unknownNames"
-        :key="`${hint.line}-${hint.name}`"
-        class="font-mono text-xs text-ink-muted">
-        Line {{ hint.line }}: no secret named {{ hint.name }} in
-        {{ environmentName }}. It is delivered as text until one exists.
-        <button
-          v-if="hint.closest"
-          type="button"
-          class="cursor-pointer text-accent-strong underline underline-offset-2"
-          @click="useKey(hint.name, hint.closest)">
-          Use {{ hint.closest }}
-        </button>
-      </p>
-    </div>
+    <DbExpand>
+      <div
+        v-if="unknownNames.length > 0"
+        data-testid="env-editor-reference-hints"
+        class="flex flex-col gap-1 border-t border-line-soft bg-panel px-3 py-2">
+        <p
+          v-for="hint in unknownNames"
+          :key="`${hint.line}-${hint.name}`"
+          class="font-mono text-xs text-ink-muted">
+          Line {{ hint.line }}: no secret named {{ hint.name }} in
+          {{ environmentName }}. It is delivered as text until one exists.
+          <button
+            v-if="hint.closest"
+            type="button"
+            class="cursor-pointer text-accent-strong underline underline-offset-2"
+            @click="useKey(hint.name, hint.closest)">
+            Use {{ hint.closest }}
+          </button>
+        </p>
+      </div>
+    </DbExpand>
 
     <!-- Problems strip -->
-    <div
-      v-if="issues.length > 0"
-      data-testid="env-editor-issues"
-      class="flex flex-col gap-1 border-t border-crit/30 bg-crit/5 px-3 py-2">
-      <p
-        v-for="issue in visibleIssues"
-        :key="`${issue.line}-${issue.message}`"
-        class="font-mono text-xs text-crit">
-        Line {{ issue.line }}: {{ issue.message }}
-      </p>
-      <p v-if="hiddenIssueCount > 0" class="font-mono text-xs text-crit/80">
-        +{{ hiddenIssueCount }} more issue(s)…
-      </p>
-    </div>
+    <DbExpand>
+      <div
+        v-if="issues.length > 0"
+        data-testid="env-editor-issues"
+        class="flex flex-col gap-1 border-t border-crit/30 bg-crit/5 px-3 py-2">
+        <p
+          v-for="issue in visibleIssues"
+          :key="`${issue.line}-${issue.message}`"
+          class="font-mono text-xs text-crit">
+          Line {{ issue.line }}: {{ issue.message }}
+        </p>
+        <p v-if="hiddenIssueCount > 0" class="font-mono text-xs text-crit/80">
+          +{{ hiddenIssueCount }} more issue(s)…
+        </p>
+      </div>
+    </DbExpand>
   </div>
 </template>

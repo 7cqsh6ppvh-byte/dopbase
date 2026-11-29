@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from "vue";
+import DbExpand from "./DbExpand.vue";
 
 /**
  * DbCodeInput — one box per character for a short code read off another
@@ -185,8 +186,10 @@ defineExpose({ focus: () => focusBox(props.modelValue.length) });
           @focus="onFocus(index)" />
       </template>
     </div>
-    <p v-if="error" role="alert" class="text-xs text-crit">
-      {{ error }}
-    </p>
+    <DbExpand gap="0.5rem">
+      <p v-if="error" role="alert" class="text-xs text-crit">
+        {{ error }}
+      </p>
+    </DbExpand>
   </div>
 </template>

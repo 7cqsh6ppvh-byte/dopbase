@@ -222,6 +222,12 @@ function render(level?: Level, canOpenAccess = false) {
   return host;
 }
 
+// Most tests use the Editor view, which the server turns on with
+// DOPBASE_SECRET_EDITOR. The tests for the flag turn it off.
+beforeEach(() => {
+  useAuthStore().session = { features: ["secret_editor"] } as never;
+});
+
 function button(text: string): HTMLButtonElement | undefined {
   return Array.from(document.querySelectorAll("button")).find(
     (candidate) => candidate.textContent?.trim() === text,
@@ -369,8 +375,10 @@ describe("SecretsPanel create dialog", () => {
     const value = document.querySelector<HTMLTextAreaElement>(
       'textarea[name="value"]',
     )!;
-    const checkbox = document.querySelector<HTMLInputElement>(
-      'input[type="checkbox"]',
+    const checkbox = Array.from(
+      document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'),
+    ).find(
+      (box) => box.closest("label")?.textContent?.trim() === "Use empty value",
     )!;
     inputValue(key, "OPTIONAL_VALUE");
     inputValue(value, "draft-secret");
@@ -393,7 +401,32 @@ describe("SecretsPanel create dialog", () => {
     expect(controller.setSecret).toHaveBeenCalledWith("OPTIONAL_VALUE", "");
   });
 
-  it("keeps whitespace secret values unchanged", async () => {
+  it("trims spaces and line breaks around a value by default", async () => {
+    await mountPanel();
+    const trim = document.querySelector<HTMLInputElement>(
+      '[data-testid="secret-trim-spaces"] input',
+    )!;
+    expect(trim.checked).toBe(true);
+    expect(trim.closest("label")?.textContent?.trim()).toBe("Trim whitespace");
+    inputValue(
+      document.querySelector<HTMLInputElement>('input[name="key"]')!,
+      "API_TOKEN",
+    );
+    inputValue(
+      document.querySelector<HTMLTextAreaElement>('textarea[name="value"]')!,
+      "  tok en-123 \n",
+    );
+
+    document.querySelector<HTMLFormElement>("form")?.requestSubmit();
+    await nextTick();
+
+    expect(controller.setSecret).toHaveBeenCalledWith(
+      "API_TOKEN",
+      "tok en-123",
+    );
+  });
+
+  it("asks for a value when trimming leaves nothing", async () => {
     await mountPanel();
     inputValue(
       document.querySelector<HTMLInputElement>('input[name="key"]')!,
@@ -403,6 +436,32 @@ describe("SecretsPanel create dialog", () => {
       document.querySelector<HTMLTextAreaElement>('textarea[name="value"]')!,
       "   ",
     );
+
+    document.querySelector<HTMLFormElement>("form")?.requestSubmit();
+    await nextTick();
+
+    expect(controller.setSecret).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain(
+      "Enter a value or select Use empty value.",
+    );
+  });
+
+  it("keeps whitespace when trimming is off", async () => {
+    await mountPanel();
+    inputValue(
+      document.querySelector<HTMLInputElement>('input[name="key"]')!,
+      "SPACES",
+    );
+    inputValue(
+      document.querySelector<HTMLTextAreaElement>('textarea[name="value"]')!,
+      "   ",
+    );
+    document
+      .querySelector<HTMLInputElement>(
+        '[data-testid="secret-trim-spaces"] input',
+      )!
+      .click();
+    await nextTick();
 
     document.querySelector<HTMLFormElement>("form")?.requestSubmit();
     await nextTick();
@@ -551,6 +610,26 @@ describe("SecretsPanel create dialog", () => {
 });
 
 describe("SecretsPanel edit dialog", () => {
+  it("trims a new value by default", async () => {
+    controller.secrets.value = [API_KEY] as never;
+    render();
+    await nextTick();
+    const menu = await openRowMenu("API_KEY");
+    Array.from(menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'))
+      .find((item) => item.textContent?.trim() === "Edit value")!
+      .click();
+    await nextTick();
+    inputValue(
+      document.querySelector<HTMLTextAreaElement>('textarea[name="value"]')!,
+      " rotated-key\n",
+    );
+
+    document.querySelector<HTMLFormElement>("form")?.requestSubmit();
+    await nextTick();
+
+    expect(controller.setSecret).toHaveBeenCalledWith("API_KEY", "rotated-key");
+  });
+
   it("warns that a typed value removes the file tag", async () => {
     controller.secrets.value = [TLS_CERT] as never;
     render();
@@ -1934,6 +2013,35 @@ describe("SecretsPanel dialogs and events", () => {
       )!
       .click();
     expect(controller.hideRevealed).toHaveBeenCalled();
+  });
+});
+
+describe("SecretsPanel without the editor", () => {
+  function editorOff(): void {
+    useAuthStore().session = { features: [] } as never;
+  }
+
+  it("shows the table with no Table and Editor switch", async () => {
+    editorOff();
+    controller.secrets.value = [API_KEY] as never;
+    render();
+    await nextTick();
+
+    expect(row("API_KEY")).not.toBeNull();
+    expect(
+      document.querySelector(
+        '[role="radiogroup"][aria-label="Show secrets as"]',
+      ),
+    ).toBeNull();
+  });
+
+  it("leaves Paste .env out of an empty environment", async () => {
+    editorOff();
+    render();
+    await nextTick();
+
+    expect(button("Choose a file")).toBeDefined();
+    expect(button("Paste .env")).toBeUndefined();
   });
 });
 

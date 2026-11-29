@@ -12,6 +12,7 @@ import {
   DbBadge,
   DbButton,
   DbEmptyState,
+  DbExpand,
   DbMenu,
   DbMenuItem,
   DbSearchField,
@@ -252,9 +253,11 @@ const columnIcon = (column: CompareColumn) =>
       </div>
 
       <DbAlert v-if="namesOnlyNote" tone="info">{{ namesOnlyNote }}</DbAlert>
-      <DbAlert v-if="filled" tone="success" data-testid="compare-filled">
-        {{ filled }}
-      </DbAlert>
+      <DbExpand gap="1rem">
+        <DbAlert v-if="filled" tone="success" data-testid="compare-filled">
+          {{ filled }}
+        </DbAlert>
+      </DbExpand>
 
       <div v-if="loadError" class="flex flex-col items-start gap-3">
         <DbAlert>{{ loadError }}</DbAlert>

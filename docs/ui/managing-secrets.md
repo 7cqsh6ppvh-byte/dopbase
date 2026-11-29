@@ -43,9 +43,9 @@ In a new project, where no environment has secrets yet, anyone who can write
 sees the setup timeline from **Projects** carried on: the project is done,
 adding secrets is the current step, and running the app waits until there's a
 secret. One box takes a `.env` file you drop or pick, opens the **Editor**
-view with **Paste .env**, or starts **Add secret**. Below it is the
-`dopbase import` command for this environment, and the last step shows
-`dopbase login` and `dopbase run`.
+view with **Paste .env** when the server has it on, or starts **Add secret**.
+Below it is the `dopbase import` command for this environment, and the last
+step shows `dopbase login` and `dopbase run`.
 
 When another environment in the project already has secrets, the page offers
 to start from it instead. **Copy from another environment** picks the one with
@@ -65,7 +65,11 @@ has access** takes them there to find one.
 
 - **Set a secret** by key name. Dopbase encrypts the value on the server before
   it is stored. Setting an existing key replaces its value, and **Add secret**
-  tells you when the key already exists before you save.
+  tells you when the key already exists before you save. **Trim whitespace**
+  is on by default. Like `.trim()`, it removes spaces and line breaks at the
+  start and end of a typed value when you save, so a stray space from a paste
+  doesn't end up in the secret. Spaces inside the value stay: `Hello World` is
+  saved as is. Turn it off when the spaces at the ends belong to the value.
 - **Delete** a secret from its row menu, after a confirmation.
 
 Every change is an individual record. Replacing `STRIPE_SECRET_KEY` does not
@@ -155,6 +159,10 @@ after previewing, you must confirm your password again before saving. A
 successful preview creates an audit event without changing secrets or layout.
 
 ## Editing a whole environment as `.env`
+
+The **Editor** view is off until the server sets `DOPBASE_SECRET_EDITOR=true`
+(see [optional features](/self-hosting/operations#optional-features)). While
+it's off, the Secrets page shows the table only.
 
 Switch the view from **Table** to **Editor** to edit several values together.
 The editor loads every secret in the environment as `.env` text:

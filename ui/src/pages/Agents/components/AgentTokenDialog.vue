@@ -4,6 +4,7 @@ import { useAgentTokenDialog } from "./AgentTokenDialog.controller";
 import {
   DbAlert,
   DbButton,
+  DbExpand,
   DbInput,
   DbModal,
   DbRadioCard,
@@ -107,14 +108,16 @@ async function save(): Promise<void> {
           :description="choice.hint"
           :disabled="choice.disabled"
           @select="level = choice.level" />
-        <p
-          v-if="level === 'write'"
-          class="text-xs text-ink-muted"
-          data-testid="agent-token-write-note">
-          <b>IMPORTANT</b>: Whoever holds this token can change secrets anywhere
-          this agent has Write. Protected environments stay out of reach unless
-          the agent is granted them directly.
-        </p>
+        <DbExpand gap="0.375rem">
+          <p
+            v-if="level === 'write'"
+            class="text-xs text-ink-muted"
+            data-testid="agent-token-write-note">
+            <b>IMPORTANT</b>: Whoever holds this token can change secrets
+            anywhere this agent has Write. Protected environments stay out of
+            reach unless the agent is granted them directly.
+          </p>
+        </DbExpand>
       </div>
       <DbSelect
         v-model="where"
@@ -132,18 +135,24 @@ async function save(): Promise<void> {
           class="self-start"
           :options="expiryOptions"
           label="Expires" />
-        <DbInput
-          v-if="expiry === 'custom'"
-          v-model="customDays"
-          class="max-w-[12rem]"
-          label="Days"
-          type="number"
-          :min="1"
-          :max="maxDays"
-          :step="1" />
-        <p v-if="expiryError" class="text-xs text-crit">{{ expiryError }}</p>
+        <DbExpand gap="0.375rem">
+          <DbInput
+            v-if="expiry === 'custom'"
+            v-model="customDays"
+            class="max-w-[12rem]"
+            label="Days"
+            type="number"
+            :min="1"
+            :max="maxDays"
+            :step="1" />
+        </DbExpand>
+        <DbExpand gap="0.375rem">
+          <p v-if="expiryError" class="text-xs text-crit">{{ expiryError }}</p>
+        </DbExpand>
       </div>
-      <DbAlert v-if="error">{{ error }}</DbAlert>
+      <DbExpand gap="1rem">
+        <DbAlert v-if="error">{{ error }}</DbAlert>
+      </DbExpand>
     </form>
     <template #footer>
       <DbButton variant="ghost" :disabled="saving" @click="emit('close')">

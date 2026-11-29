@@ -26,6 +26,7 @@ import {
   DbButton,
   DbCheckbox,
   DbConfirmDialog,
+  DbExpand,
   DbInput,
   DbMenu,
   DbMenuItem,
@@ -266,6 +267,8 @@ type FormState =
       value: string;
       useEmptyValue: boolean;
       valueDraft: string;
+      /** Remove spaces and line breaks around a typed value on save. */
+      trimSpaces: boolean;
       file: SecretFileDraft | null;
       error: string | null;
     }
@@ -274,6 +277,7 @@ type FormState =
       secret: SecretMetadata;
       kind: SecretValueKind;
       value: string;
+      trimSpaces: boolean;
       file: SecretFileDraft | null;
       error: string | null;
     }
@@ -316,8 +320,13 @@ function showsUnderKey(secret: SecretMetadata): boolean {
   );
 }
 
+const auth = useAuthStore();
+
+/** Editor needs write access and the server's `secret_editor` feature. */
+const editorAvailable = computed(() => canWrite.value && auth.secretEditor);
+
 const viewOptions = computed(() =>
-  canWrite.value
+  editorAvailable.value
     ? [
         { value: "table", label: "Table" },
         { value: "editor", label: "Editor" },
@@ -372,6 +381,7 @@ watch(environmentIdRef, () => {
 
 function switchView(next: PanelView): void {
   if (next === view.value) return;
+  if (next === "editor" && !editorAvailable.value) return;
   if (view.value === "editor" && editorDirty.value) {
     discardTarget.value = next;
     return;
@@ -432,6 +442,7 @@ function openCreate(): void {
     value: "",
     useEmptyValue: false,
     valueDraft: "",
+    trimSpaces: true,
     file: null,
     error: null,
   };
@@ -445,6 +456,7 @@ function openEdit(secret: SecretMetadata): void {
     // A file secret most likely gets a new file.
     kind: secret.file ? "file" : "text",
     value: "",
+    trimSpaces: true,
     file: null,
     error: null,
   };
@@ -468,8 +480,6 @@ const hiddenFilesNote = computed(() => {
       : keys;
   return `${formatList(named)} are left out and stay as they are when you save.`;
 });
-
-const auth = useAuthStore();
 
 /** Text secrets a `${KEY}` reference can name, while references are on. */
 const referenceKeys = computed<string[] | null>(() => {
@@ -567,11 +577,14 @@ async function submitForm(): Promise<void> {
     form.value.error = "Choose a file to upload.";
     return;
   }
+  const value = form.value.trimSpaces
+    ? form.value.value.trim()
+    : form.value.value;
   if (
     form.value.mode === "create" &&
     form.value.kind === "text" &&
     !form.value.useEmptyValue &&
-    form.value.value.length === 0
+    value.length === 0
   ) {
     form.value.error = "Enter a value or select Use empty value.";
     return;
@@ -588,7 +601,7 @@ async function submitForm(): Promise<void> {
         name: file.name,
         encoding: file.encoding,
       });
-    else await controller.setSecret(key, form.value.value);
+    else await controller.setSecret(key, value);
     form.value = null;
   } catch (cause) {
     if (form.value) {
@@ -634,7 +647,9 @@ async function confirmDelete(): Promise<void> {
         class="w-full sm:w-[220px]"
         placeholder="Filter keys" />
       <div class="ml-auto flex flex-wrap items-center gap-2">
+        <!-- With only the table to show, there is nothing to switch. -->
         <DbSegment
+          v-if="viewOptions.length > 1"
           :model-value="view"
           :options="viewOptions"
           label="Show secrets as"
@@ -667,9 +682,11 @@ async function confirmDelete(): Promise<void> {
 
     <!-- Table view -->
     <template v-if="view === 'table'">
-      <DbAlert v-if="actionError">
-        {{ actionError }}
-      </DbAlert>
+      <DbExpand gap="1rem">
+        <DbAlert v-if="actionError">
+          {{ actionError }}
+        </DbAlert>
+      </DbExpand>
 
       <div
         v-if="loading"
@@ -691,12 +708,14 @@ async function confirmDelete(): Promise<void> {
 
       <template v-else-if="showChecklist">
         <!-- A dropped file that isn't a .env file says so here. -->
-        <DbAlert
-          v-if="dropImport.fileError.value"
-          class="max-w-[720px]"
-          data-testid="drop-file-error">
-          {{ dropImport.fileError.value }}
-        </DbAlert>
+        <DbExpand gap="1rem">
+          <DbAlert
+            v-if="dropImport.fileError.value"
+            class="max-w-[720px]"
+            data-testid="drop-file-error">
+            {{ dropImport.fileError.value }}
+          </DbAlert>
+        </DbExpand>
         <DbSkeleton
           v-if="emptyView === 'loading'"
           class="h-48 w-full max-w-[720px] rounded-card"
@@ -760,40 +779,42 @@ async function confirmDelete(): Promise<void> {
       <div
         v-else-if="secrets && visibleSecrets"
         class="overflow-x-auto rounded-card border border-line bg-panel">
-        <div
-          v-if="selectedKeys.length > 0"
-          class="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line-soft bg-accent-soft px-4 py-2 text-sm"
-          role="region"
-          aria-label="Selected keys"
-          data-testid="secrets-selection">
-          <span class="font-medium text-ink-strong">
-            {{ selectedKeys.length }} selected
-          </span>
-          <DbButton
-            size="sm"
-            data-testid="secrets-copy-names"
-            @click="copySelectedNames">
-            <CheckIcon v-if="copiedCount !== null" class="h-4 w-4 text-ok" />
-            <CopyIcon v-else class="h-4 w-4" />
-            {{
+        <DbExpand>
+          <div
+            v-if="selectedKeys.length > 0"
+            class="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line-soft bg-accent-soft px-4 py-2 text-sm"
+            role="region"
+            aria-label="Selected keys"
+            data-testid="secrets-selection">
+            <span class="font-medium text-ink-strong">
+              {{ selectedKeys.length }} selected
+            </span>
+            <DbButton
+              size="sm"
+              data-testid="secrets-copy-names"
+              @click="copySelectedNames">
+              <CheckIcon v-if="copiedCount !== null" class="h-4 w-4 text-ok" />
+              <CopyIcon v-else class="h-4 w-4" />
+              {{
+                copiedCount === null
+                  ? "Copy names"
+                  : `Copied ${copiedCount} key ${copiedCount === 1 ? "name" : "names"}`
+              }}
+            </DbButton>
+            <DbButton
+              size="sm"
+              variant="ghost"
+              data-testid="secrets-clear-selection"
+              @click="clearSelection">
+              Clear
+            </DbButton>
+            <span class="sr-only" aria-live="polite">{{
               copiedCount === null
-                ? "Copy names"
+                ? ""
                 : `Copied ${copiedCount} key ${copiedCount === 1 ? "name" : "names"}`
-            }}
-          </DbButton>
-          <DbButton
-            size="sm"
-            variant="ghost"
-            data-testid="secrets-clear-selection"
-            @click="clearSelection">
-            Clear
-          </DbButton>
-          <span class="sr-only" aria-live="polite">{{
-            copiedCount === null
-              ? ""
-              : `Copied ${copiedCount} key ${copiedCount === 1 ? "name" : "names"}`
-          }}</span>
-        </div>
+            }}</span>
+          </div>
+        </DbExpand>
         <table
           ref="tableRef"
           class="min-w-full text-left text-sm"
@@ -907,47 +928,51 @@ async function confirmDelete(): Promise<void> {
                 <p class="text-[13px] text-ink-muted md:hidden">
                   v{{ secret.version }} · {{ formatAge(secret.updatedAt) }}
                 </p>
-                <div v-if="narrow && showsUnderKey(secret)" class="mt-1.5">
-                  <SecretValueCell
-                    :secret="secret"
-                    :can-read="canRead"
-                    :copied="copiedKey === secret.key"
-                    :revealed-value="
-                      revealedKey === secret.key ? revealedValue : null
-                    "
-                    :revealed-file="revealedFile"
-                    :countdown="revealCountdown"
-                    :reference-keys="referenceKeySet"
-                    :show-references="showReferences"
-                    :resolved-value="revealedResolved"
-                    @update:show-references="controller.setShowReferences"
-                    @reveal="reveal(secret.key)"
-                    @hide="hideRevealed()"
-                    @download="controller.downloadRevealed()" />
-                </div>
+                <DbExpand>
+                  <div v-if="narrow && showsUnderKey(secret)" class="mt-1.5">
+                    <SecretValueCell
+                      :secret="secret"
+                      :can-read="canRead"
+                      :copied="copiedKey === secret.key"
+                      :revealed-value="
+                        revealedKey === secret.key ? revealedValue : null
+                      "
+                      :revealed-file="revealedFile"
+                      :countdown="revealCountdown"
+                      :reference-keys="referenceKeySet"
+                      :show-references="showReferences"
+                      :resolved-value="revealedResolved"
+                      @update:show-references="controller.setShowReferences"
+                      @reveal="reveal(secret.key)"
+                      @hide="hideRevealed()"
+                      @download="controller.downloadRevealed()" />
+                  </div>
+                </DbExpand>
               </td>
               <td
                 class="hidden max-w-0 px-4 py-2.5 align-top sm:table-cell sm:w-[70%]">
-                <div
-                  v-if="!narrow"
-                  class="flex min-h-8 min-w-0 flex-col justify-center">
-                  <SecretValueCell
-                    :secret="secret"
-                    :can-read="canRead"
-                    :copied="copiedKey === secret.key"
-                    :revealed-value="
-                      revealedKey === secret.key ? revealedValue : null
-                    "
-                    :revealed-file="revealedFile"
-                    :countdown="revealCountdown"
-                    :reference-keys="referenceKeySet"
-                    :show-references="showReferences"
-                    :resolved-value="revealedResolved"
-                    @update:show-references="controller.setShowReferences"
-                    @reveal="reveal(secret.key)"
-                    @hide="hideRevealed()"
-                    @download="controller.downloadRevealed()" />
-                </div>
+                <DbExpand>
+                  <div
+                    v-if="!narrow"
+                    class="flex min-h-8 min-w-0 flex-col justify-center">
+                    <SecretValueCell
+                      :secret="secret"
+                      :can-read="canRead"
+                      :copied="copiedKey === secret.key"
+                      :revealed-value="
+                        revealedKey === secret.key ? revealedValue : null
+                      "
+                      :revealed-file="revealedFile"
+                      :countdown="revealCountdown"
+                      :reference-keys="referenceKeySet"
+                      :show-references="showReferences"
+                      :resolved-value="revealedResolved"
+                      @update:show-references="controller.setShowReferences"
+                      @reveal="reveal(secret.key)"
+                      @hide="hideRevealed()"
+                      @download="controller.downloadRevealed()" />
+                  </div>
+                </DbExpand>
               </td>
               <td
                 class="hidden whitespace-nowrap py-2.5 pl-2 pr-1 align-top md:table-cell md:w-px">
@@ -1134,9 +1159,11 @@ async function confirmDelete(): Promise<void> {
           :environment-name="environmentName"
           @save="saveDraft" />
 
-        <DbAlert v-if="editorError">
-          {{ editorError }}
-        </DbAlert>
+        <DbExpand gap="1rem">
+          <DbAlert v-if="editorError">
+            {{ editorError }}
+          </DbAlert>
+        </DbExpand>
 
         <!-- Dry-run confirmation before applying -->
         <div
@@ -1233,14 +1260,16 @@ async function confirmDelete(): Promise<void> {
             </button>
           </p>
         </div>
-        <p
-          v-if="existingSecret"
-          class="-mt-2 text-xs text-warn"
-          data-testid="secret-key-exists">
-          {{ existingSecret.key }} already exists. Saving adds v{{
-            existingSecret.version + 1
-          }}.
-        </p>
+        <DbExpand gap="1rem" class="-mt-2">
+          <p
+            v-if="existingSecret"
+            class="text-xs text-warn"
+            data-testid="secret-key-exists">
+            {{ existingSecret.key }} already exists. Saving adds v{{
+              existingSecret.version + 1
+            }}.
+          </p>
+        </DbExpand>
         <SecretFileField
           :kind="form.kind"
           :model-value="form.value"
@@ -1257,22 +1286,39 @@ async function confirmDelete(): Promise<void> {
           @update:kind="onFormKind"
           @update:model-value="onFormValue"
           @update:file="onFormFile" />
-        <p
-          v-if="typedOverFile && form.mode === 'edit'"
-          class="-mt-2 text-xs text-warn"
-          data-testid="secret-file-tag-warning">
-          Saving a typed value removes the file tag from
-          {{ form.secret.key }}.
-        </p>
-        <DbCheckbox
-          v-if="form.mode === 'create' && form.kind === 'text'"
-          :model-value="form.useEmptyValue"
-          label="Use empty value"
-          :disabled="saving"
-          @update:model-value="setUseEmptyValue" />
-        <p v-if="form.error" class="text-xs text-crit">
-          {{ form.error }}
-        </p>
+        <DbExpand gap="1rem" class="-mt-2">
+          <p
+            v-if="typedOverFile && form.mode === 'edit'"
+            class="text-xs text-warn"
+            data-testid="secret-file-tag-warning">
+            Saving a typed value removes the file tag from
+            {{ form.secret.key }}.
+          </p>
+        </DbExpand>
+        <DbExpand gap="1rem">
+          <div
+            v-if="form.kind === 'text'"
+            class="flex flex-wrap items-center gap-x-6 gap-y-2">
+            <DbCheckbox
+              v-model="form.trimSpaces"
+              label="Trim whitespace"
+              :disabled="
+                saving || (form.mode === 'create' && form.useEmptyValue)
+              "
+              data-testid="secret-trim-spaces" />
+            <DbCheckbox
+              v-if="form.mode === 'create'"
+              :model-value="form.useEmptyValue"
+              label="Use empty value"
+              :disabled="saving"
+              @update:model-value="setUseEmptyValue" />
+          </div>
+        </DbExpand>
+        <DbExpand gap="1rem">
+          <p v-if="form.error" class="text-xs text-crit">
+            {{ form.error }}
+          </p>
+        </DbExpand>
         <div class="flex items-center justify-end gap-2">
           <DbButton variant="ghost" :disabled="saving" @click="closeForm">
             Cancel

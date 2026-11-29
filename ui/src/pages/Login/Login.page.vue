@@ -3,7 +3,13 @@ import { computed, onMounted } from "vue";
 import { useRoute } from "vue-router";
 import { useLoginController } from "./Login.controller";
 import { AuthLayout } from "~/layouts";
-import { DbAlert, DbButton, DbInput, DbSkeleton } from "~/components/ui";
+import {
+  DbAlert,
+  DbButton,
+  DbExpand,
+  DbInput,
+  DbSkeleton,
+} from "~/components/ui";
 import { ShieldIcon } from "~/assets/icons";
 
 const {
@@ -145,12 +151,14 @@ const ssoOnly = computed(
             @keydown="trackCapsLock"
             @keyup="trackCapsLock"
             @focusout="capsLock = false" />
-          <p
-            v-if="capsLock"
-            class="text-[13px] text-warn"
-            data-testid="caps-lock">
-            Caps Lock is on
-          </p>
+          <DbExpand gap="0.25rem">
+            <p
+              v-if="capsLock"
+              class="text-[13px] text-warn"
+              data-testid="caps-lock">
+              Caps Lock is on
+            </p>
+          </DbExpand>
         </div>
 
         <div class="flex justify-end">

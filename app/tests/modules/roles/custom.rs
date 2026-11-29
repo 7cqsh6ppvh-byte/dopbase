@@ -281,7 +281,7 @@ async fn without_custom_roles_holders_keep_theirs_but_nobody_new_gets_one() {
   let (_, session) = send(&off, "GET", "/api/v1/auth/session", root.browser(), None).await;
   assert_eq!(
     session["data"]["features"],
-    json!(["sso", "rbac", "secret_references"])
+    json!(["sso", "rbac", "secret_references", "secret_editor"])
   );
   assert!(
     !session["data"]["capabilities"]
