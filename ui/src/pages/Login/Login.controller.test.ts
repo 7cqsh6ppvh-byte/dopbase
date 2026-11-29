@@ -72,6 +72,38 @@ describe("useLoginController", () => {
     expect(store.isAuthenticated).toBe(true);
   });
 
+  it("stays busy until the next page has opened", async () => {
+    vi.mocked(authApi.login).mockResolvedValueOnce(browserSession());
+    let open!: () => void;
+    routerPush.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        open = resolve;
+      }),
+    );
+    const c = login();
+    c.email.value = "a@b.c";
+    c.password.value = "pw";
+    const done = c.submit();
+    await vi.waitFor(() => expect(routerPush).toHaveBeenCalled());
+    expect(c.submitting.value).toBe(true);
+
+    open();
+    await done;
+    expect(c.submitting.value).toBe(false);
+  });
+
+  it("stops being busy when the next page fails to open", async () => {
+    vi.mocked(authApi.login).mockResolvedValueOnce(browserSession());
+    routerPush.mockRejectedValueOnce(new Error("offline"));
+    const c = login();
+    c.email.value = "a@b.c";
+    c.password.value = "pw";
+
+    await expect(c.submit()).resolves.toBeUndefined();
+    expect(c.submitting.value).toBe(false);
+    expect(c.formError.value).toBeNull();
+  });
+
   it.each(["/projects/p/acme/e/env_1", "/audit"])(
     "routes to the safe internal redirect target %s after sign-in",
     async (redirect) => {
@@ -162,7 +194,6 @@ describe("useLoginController", () => {
     await c.loadMethods();
     await new Promise((resolve) => setTimeout(resolve));
     expect(c.host).toBe(window.location.host);
-    expect(c.hosting).toBe("Self-hosted");
     expect(c.version.value).toBe("0.2.0");
   });
 
@@ -255,6 +286,42 @@ describe("useLoginController", () => {
     c.password.value = "correct-horse-789";
     await c.submit();
     expect(c.formError.value).toContain('Use "Continue with Keycloak" above.');
+  });
+
+  it("points to single sign-on in general when no provider is named", async () => {
+    vi.mocked(authApi.login).mockRejectedValueOnce(
+      new ApiError(403, { PASSWORD_LOGIN_DISABLED: "turned off" }),
+    );
+    const c = login();
+    c.email.value = "dev@dopbase.com";
+    c.password.value = "correct-horse-789";
+    await c.submit();
+    expect(c.formError.value).toBe(
+      "Password sign-in is turned off. Use single sign-on.",
+    );
+  });
+
+  it("says to wait when the server pauses sign-in without saying how long", async () => {
+    vi.mocked(authApi.login).mockRejectedValueOnce(
+      new ApiError(429, { RATE_LIMITED: "" }),
+    );
+    const c = login();
+    c.email.value = "dev@dopbase.com";
+    c.password.value = "pw";
+    await c.submit();
+    expect(c.formError.value).toBe(
+      "Too many tries. Wait a few minutes, then try again.",
+    );
+  });
+
+  it("has no version until the server answers", () => {
+    expect(login().version.value).toBe("");
+  });
+
+  it("treats a key event without modifier state as Caps Lock off", () => {
+    const c = login();
+    c.trackCapsLock({} as KeyboardEvent);
+    expect(c.capsLock.value).toBe(false);
   });
 
   it("hides the password form when root chose so, except at /login?password", async () => {

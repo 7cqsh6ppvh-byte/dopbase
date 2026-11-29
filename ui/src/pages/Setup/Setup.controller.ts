@@ -5,7 +5,6 @@ import { bootstrapRestore } from "~/services/bootstrap.api";
 import { downloadMasterKeyBlob } from "~/services/backups.api";
 import { errorMessage } from "~/services/api-errors";
 import { copyText } from "~/utils/clipboard";
-import { formatHosting } from "~/utils/format";
 import { useAuthStore } from "~/stores/auth.store";
 import {
   isValidEmail,
@@ -43,8 +42,6 @@ export function useSetupController() {
   const mode = ref<SetupMode>("setup");
   const step = ref<SetupStep>("account");
   const host = window.location.host;
-  /** `Secure cloud` or `Self-hosted`, for the footer. */
-  const hosting = formatHosting(window.location.hostname);
 
   // Setup form state
   const setupToken = ref("");
@@ -319,7 +316,6 @@ export function useSetupController() {
     mode,
     step,
     host,
-    hosting,
     strength,
     strengthLabel,
     masterKey,

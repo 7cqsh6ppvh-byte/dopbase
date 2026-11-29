@@ -18,6 +18,22 @@ Every row has a **⋯** menu with **Reveal**, **Copy value**, **History**,
 **Edit value** and, last and in red, **Delete**. You only see the items your
 level allows.
 
+A long key ends in "…". Click it to see the whole name, and click again to
+shorten it. Only one thing opens at a time: showing a name hides a revealed
+value, and revealing a value folds the name back. The copy icon next to a key
+copies its name.
+
+## Copy key names
+
+To share which keys an environment has without their values, for example
+with an AI assistant, tick the box at the start of each row you want. The box
+in the header ticks every key the filter shows, and a key the filter hides is
+unticked, so what you copy is always what you see. A bar above the table says
+how many are picked; **Copy names** puts their names on your clipboard, one
+per line, and **Clear** unticks them. Copying names never reads a value, so
+anyone who can see the table can do it. The selection clears when you open
+another environment.
+
 ## An empty environment
 
 What an empty environment shows depends on the rest of the project and on

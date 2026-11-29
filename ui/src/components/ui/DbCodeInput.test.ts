@@ -1,10 +1,11 @@
+/* eslint-disable vue/one-component-per-file */
 import { createApp, h, nextTick, ref } from "vue";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import DbCodeInput from "./DbCodeInput.vue";
 
 let app: ReturnType<typeof createApp> | null = null;
 
-function mountInput(initial = "") {
+function mountInput(initial = "", error?: string) {
   const value = ref(initial);
   const completed: string[] = [];
   const host = document.createElement("div");
@@ -13,6 +14,7 @@ function mountInput(initial = "") {
     render: () =>
       h(DbCodeInput, {
         modelValue: value.value,
+        error,
         "onUpdate:modelValue": (next: string) => {
           value.value = next;
         },
@@ -54,6 +56,27 @@ describe("DbCodeInput", () => {
     expect(host.querySelectorAll('[aria-hidden="true"]')).toHaveLength(1);
     expect(boxes()[0]?.getAttribute("aria-label")).toBe(
       "Code, character 1 of 8",
+    );
+  });
+
+  it("stretches the boxes across the row with the dash after the fourth", () => {
+    const { host, boxes } = mountInput();
+    const row = host.querySelector<HTMLElement>('[role="group"]')!;
+    expect(row.className).toContain("w-full");
+    expect(boxes().every((box) => box.className.includes("flex-1"))).toBe(true);
+    const dash = row.querySelector('[aria-hidden="true"]');
+    expect(dash?.previousElementSibling).toBe(boxes()[3]);
+    expect(dash?.nextElementSibling).toBe(boxes()[4]);
+  });
+
+  it("outlines every box in the error colour while there is an error", async () => {
+    const { host, boxes } = mountInput("", "That code didn't match.");
+    await nextTick();
+    expect(
+      boxes().every((box) => box.className.includes("border-crit/70")),
+    ).toBe(true);
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+      "That code didn't match.",
     );
   });
 
@@ -102,5 +125,74 @@ describe("DbCodeInput", () => {
     type(boxes()[7]!, "t");
     await nextTick();
     expect(completed).toEqual(["WDJBMJHT"]);
+  });
+
+  it("takes several characters at once, as autofill types them", async () => {
+    const { value, boxes } = mountInput();
+    type(boxes()[0]!, "wdjb");
+    await nextTick();
+    expect(value.value).toBe("WDJB");
+    await nextTick();
+    expect(document.activeElement).toBe(boxes()[4]);
+  });
+
+  it("fills from the caret when part of a code is pasted", async () => {
+    const { value, boxes } = mountInput("WD");
+    await nextTick();
+    paste(boxes()[2]!, "jb");
+    await nextTick();
+    expect(value.value).toBe("WDJB");
+  });
+
+  it("moves between boxes with the arrow keys, never past the code", async () => {
+    const { boxes } = mountInput("WDJ");
+    await nextTick();
+    press(boxes()[2]!, "ArrowLeft");
+    expect(document.activeElement).toBe(boxes()[1]);
+    press(boxes()[1]!, "ArrowRight");
+    expect(document.activeElement).toBe(boxes()[2]);
+    press(boxes()[3]!, "ArrowRight");
+    expect(document.activeElement).toBe(boxes()[3]);
+  });
+
+  it("does nothing on Backspace in the first, empty box", async () => {
+    const { value, boxes } = mountInput();
+    await nextTick();
+    press(boxes()[0]!, "Backspace");
+    await nextTick();
+    expect(value.value).toBe("");
+  });
+
+  it("lands on the first empty box when a later one is clicked", async () => {
+    const { boxes } = mountInput("WD");
+    await nextTick();
+    boxes()[6]!.dispatchEvent(new FocusEvent("focus"));
+    expect(document.activeElement).toBe(boxes()[2]);
+  });
+
+  it("selects a filled box's character when it's clicked", async () => {
+    const { boxes } = mountInput("WD");
+    await nextTick();
+    const select = vi.spyOn(boxes()[0]!, "select");
+    boxes()[0]!.dispatchEvent(new FocusEvent("focus"));
+    expect(select).toHaveBeenCalled();
+  });
+
+  it("focuses the first empty box on open and when asked", async () => {
+    const field = ref<{ focus: () => void } | null>(null);
+    const host = document.createElement("div");
+    document.body.append(host);
+    app = createApp({
+      render: () =>
+        h(DbCodeInput, { modelValue: "WD", autofocus: true, ref: field }),
+    });
+    app.mount(host);
+    await nextTick();
+    const boxes = [...host.querySelectorAll("input")];
+    expect(document.activeElement).toBe(boxes[2]);
+
+    boxes[0]!.blur();
+    field.value?.focus();
+    expect(document.activeElement).toBe(boxes[2]);
   });
 });

@@ -20,6 +20,8 @@ const { controller } = await vi.hoisted(async () => {
         { label: "Instance", items: [{ name: "status", label: "Status" }] },
       ]),
       activePage: ref("projects"),
+      pendingPage: ref<string | null>(null),
+      prefetch: vi.fn(),
       showPersonalTokens: ref(true),
       loggingOut: ref(false),
       sessionExpired: ref(false),
@@ -47,6 +49,8 @@ afterEach(() => {
   controller.navOpen.value = false;
   controller.showPersonalTokens.value = true;
   controller.logout.mockClear();
+  controller.pendingPage.value = null;
+  controller.prefetch.mockClear();
   controller.signInAgain.mockReset();
   document.body.innerHTML = "";
 });
@@ -133,6 +137,34 @@ describe("DashboardLayout", () => {
     ).toContain("Projects");
     // The brand reads "Dopbase · Admin Console", not the instance address.
     expect(aside?.textContent).toContain("Admin Console");
+  });
+
+  it("marks the item a click is loading and keeps the open page current", async () => {
+    controller.pendingPage.value = "status";
+    mountLayout();
+    const aside = document.body.querySelector<HTMLElement>("aside");
+    const pending = aside?.querySelector<HTMLElement>("[data-pending]");
+
+    expect(pending?.textContent).toContain("Status");
+    expect(pending?.className).toContain("bg-accent-soft");
+    // Screen readers still hear the page that is open.
+    expect(
+      aside?.querySelector('[aria-current="page"]')?.textContent,
+    ).toContain("Projects");
+  });
+
+  it("starts loading a page when the pointer or focus reaches its link", () => {
+    mountLayout();
+    const link = Array.from(
+      document.body.querySelectorAll<HTMLElement>("aside nav a"),
+    ).find((element) => element.textContent?.includes("Audit log"));
+
+    link?.dispatchEvent(new Event("pointerenter"));
+    link?.dispatchEvent(new FocusEvent("focus"));
+    link?.dispatchEvent(new Event("touchstart"));
+
+    expect(controller.prefetch).toHaveBeenCalledTimes(3);
+    expect(controller.prefetch).toHaveBeenCalledWith("audit");
   });
 
   it("opens the account menu with its links and signs out from it", async () => {

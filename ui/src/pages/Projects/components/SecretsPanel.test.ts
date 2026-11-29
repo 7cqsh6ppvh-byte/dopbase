@@ -1,6 +1,5 @@
-/* eslint-disable vue/one-component-per-file */
-import { createApp, defineComponent, h, nextTick, ref } from "vue";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { createApp, h, nextTick, ref } from "vue";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Level } from "~/services/access.api";
 
 const { controller } = await vi.hoisted(async () => {
@@ -21,7 +20,7 @@ const { controller } = await vi.hoisted(async () => {
       downloadRevealed: vi.fn(),
       loading: ref(false),
       loadError: ref(null),
-      actionError: ref(null),
+      actionError: ref<string | null>(null),
       revealedKey: none<string>(),
       revealedValue: none<string>(),
       revealedFile: none<{ name: string; encoding: string; size: number }>(),
@@ -68,10 +67,30 @@ vi.mock("./ImportSecretsDialog.controller", () => ({
   useImportSecretsDialogController: () => dropImport,
 }));
 const routerPush = vi.hoisted(() => vi.fn());
+const routeState = await vi.hoisted(async () => {
+  const { reactive } = await import("vue");
+  return reactive({
+    name: "environment",
+    query: {} as Record<string, string>,
+    params: {},
+  });
+});
 vi.mock("vue-router", () => ({
-  useRoute: () => ({ name: "environment", query: {}, params: {} }),
+  useRoute: () => routeState,
   useRouter: () => ({ push: routerPush }),
 }));
+/** Each mocked child's `emit`, so a test can play its events. */
+type Emit = (event: string, ...args: unknown[]) => void;
+const emitters = vi.hoisted(
+  () =>
+    ({}) as {
+      copy?: Emit;
+      history?: Emit;
+      importDialog?: Emit;
+      exportDialog?: Emit;
+      editor?: Emit;
+    },
+);
 const empty = await vi.hoisted(async () => {
   const { ref } = await import("vue");
   return {
@@ -96,7 +115,8 @@ vi.mock("./CopySecretsDialog.vue", async () => {
         source: { type: Object, default: null },
         withValues: Boolean,
       },
-      setup(props) {
+      setup(props, { emit }) {
+        emitters.copy = emit as Emit;
         return () => {
           copyDialog.open = props.open;
           copyDialog.source = props.source as { name: string } | null;
@@ -107,22 +127,59 @@ vi.mock("./CopySecretsDialog.vue", async () => {
     }),
   };
 });
-vi.mock("./EnvFileEditor.vue", () => ({
-  default: defineComponent({ render: () => null }),
+vi.mock("./EnvFileEditor.vue", async () => {
+  const { defineComponent: define } = await import("vue");
+  return {
+    default: define({
+      setup(_props, { emit }) {
+        emitters.editor = emit as Emit;
+        return () => null;
+      },
+    }),
+  };
+});
+const toolbarDialogs = vi.hoisted(() => ({
+  importOpen: false,
+  exportOpen: false,
 }));
-vi.mock("./ImportSecretsDialog.vue", () => ({
-  default: defineComponent({ render: () => null }),
-}));
-vi.mock("./ExportSecretsDialog.vue", () => ({
-  default: defineComponent({ render: () => null }),
-}));
+vi.mock("./ImportSecretsDialog.vue", async () => {
+  const { defineComponent: define } = await import("vue");
+  return {
+    default: define({
+      props: { open: Boolean },
+      setup(props, { emit }) {
+        emitters.importDialog = emit as Emit;
+        return () => {
+          toolbarDialogs.importOpen = props.open;
+          return null;
+        };
+      },
+    }),
+  };
+});
+vi.mock("./ExportSecretsDialog.vue", async () => {
+  const { defineComponent: define } = await import("vue");
+  return {
+    default: define({
+      props: { open: Boolean },
+      setup(props, { emit }) {
+        emitters.exportDialog = emit as Emit;
+        return () => {
+          toolbarDialogs.exportOpen = props.open;
+          return null;
+        };
+      },
+    }),
+  };
+});
 const history = vi.hoisted(() => ({ key: null as string | null }));
 vi.mock("./SecretHistoryDialog.vue", async () => {
   const { defineComponent: define } = await import("vue");
   return {
     default: define({
       props: { secretKey: { type: String, default: null } },
-      setup(props) {
+      setup(props, { emit }) {
+        emitters.history = emit as Emit;
         return () => {
           history.key = props.secretKey;
           return null;
@@ -131,6 +188,11 @@ vi.mock("./SecretHistoryDialog.vue", async () => {
     }),
   };
 });
+
+const clipboard = vi.hoisted(() => ({
+  copyText: vi.fn<(value: string) => Promise<boolean>>(async () => true),
+}));
+vi.mock("~/utils/clipboard", () => clipboard);
 
 import SecretsPanel from "./SecretsPanel.vue";
 
@@ -251,6 +313,9 @@ afterEach(() => {
   controller.hideRevealed.mockClear();
   controller.secrets.value = [];
   controller.filter.value = "";
+  controller.actionError.value = null;
+  clipboard.copyText.mockClear();
+  clipboard.copyText.mockResolvedValue(true);
   controller.copiedKey.value = null;
   controller.revealedKey.value = null;
   controller.revealedValue.value = null;
@@ -1022,5 +1087,834 @@ describe("SecretsPanel empty environment", () => {
       "A project manager of payments can add them",
     );
     expect(button("See who has access")).toBeUndefined();
+  });
+});
+
+describe("SecretsPanel key names", () => {
+  const LONG_KEY = "THIS_IS_PAYMENT_SECRETS_LONG_ITS_NOT_FIT_ON_TABLE_WIDTH";
+  const keys = ["DATABASE_URL", "REDIS_URL", "STRIPE_KEY"];
+
+  function withSecrets(names: string[]): void {
+    controller.secrets.value = names.map((key) => ({
+      ...API_KEY,
+      key,
+    })) as never;
+  }
+
+  function check(element: HTMLElement | null): Promise<void> {
+    const input = element!.querySelector<HTMLInputElement>("input")!;
+    input.checked = !input.checked;
+    input.dispatchEvent(new Event("change"));
+    return nextTick();
+  }
+
+  const rowBox = (key: string) =>
+    row(key).querySelector<HTMLElement>('[data-testid="secret-select"]');
+  const headerBox = () =>
+    document.querySelector<HTMLElement>('[data-testid="secrets-select-all"]');
+  const selectionBar = () =>
+    document.querySelector<HTMLElement>('[data-testid="secrets-selection"]');
+
+  const keyName = (key: string) =>
+    row(key).querySelector<HTMLElement>('[data-testid="secret-key"]')!;
+
+  describe("long names", () => {
+    const LONG_TWO = "ANOTHER_VERY_LONG_PAYMENT_PROVIDER_KEY";
+
+    // Happy DOM lays nothing out, so say a name wider than 20 characters
+    // overflows its cell.
+    beforeEach(() => {
+      Object.defineProperty(HTMLElement.prototype, "scrollWidth", {
+        configurable: true,
+        get(this: HTMLElement) {
+          return (this.textContent ?? "").length * 8;
+        },
+      });
+      Object.defineProperty(HTMLElement.prototype, "clientWidth", {
+        configurable: true,
+        get: () => 160,
+      });
+    });
+    afterEach(() => {
+      Reflect.deleteProperty(HTMLElement.prototype, "scrollWidth");
+      Reflect.deleteProperty(HTMLElement.prototype, "clientWidth");
+    });
+
+    async function show(names: string[]): Promise<void> {
+      withSecrets(names);
+      render();
+      await nextTick();
+      await nextTick();
+    }
+
+    it("cuts a long key with an ellipsis until it's clicked", async () => {
+      await show([LONG_KEY]);
+      const name = keyName(LONG_KEY);
+
+      expect(name.tagName).toBe("BUTTON");
+      expect(name.textContent?.trim()).toBe(LONG_KEY);
+      expect(name.className).toContain("truncate");
+      expect(name.getAttribute("aria-expanded")).toBe("false");
+      expect(name.title).toBe("Click to show the full name");
+    });
+
+    it("leaves a name that fits as plain text a click does nothing to", async () => {
+      controller.revealedKey.value = "DATABASE_URL";
+      controller.revealedValue.value = "postgres://...";
+      await show(keys);
+      const name = keyName("REDIS_URL");
+
+      expect(name.tagName).toBe("SPAN");
+      expect(name.hasAttribute("aria-expanded")).toBe(false);
+      expect(name.hasAttribute("title")).toBe(false);
+      name.click();
+      await nextTick();
+      expect(controller.hideRevealed).not.toHaveBeenCalled();
+    });
+
+    it("shows the full name on click, breaking after underscores, and folds it again", async () => {
+      await show([LONG_KEY]);
+
+      keyName(LONG_KEY).click();
+      await nextTick();
+      let name = keyName(LONG_KEY);
+      expect(name.className).not.toContain("truncate");
+      expect(name.getAttribute("aria-expanded")).toBe("true");
+      expect(name.title).toBe("Click to shorten");
+      expect(name.textContent).toBe(LONG_KEY);
+      expect(name.querySelectorAll("wbr")).toHaveLength(
+        LONG_KEY.split("_").length,
+      );
+
+      name.click();
+      await nextTick();
+      name = keyName(LONG_KEY);
+      expect(name.className).toContain("truncate");
+      expect(name.getAttribute("aria-expanded")).toBe("false");
+    });
+
+    it("opens one key name at a time", async () => {
+      await show([LONG_KEY, LONG_TWO]);
+
+      keyName(LONG_KEY).click();
+      await nextTick();
+      keyName(LONG_TWO).click();
+      await nextTick();
+
+      expect(keyName(LONG_KEY).getAttribute("aria-expanded")).toBe("false");
+      expect(keyName(LONG_TWO).getAttribute("aria-expanded")).toBe("true");
+    });
+
+    it("hides a revealed value when a key name is opened", async () => {
+      controller.revealedKey.value = "DATABASE_URL";
+      controller.revealedValue.value = "postgres://...";
+      await show(["DATABASE_URL", LONG_KEY]);
+
+      keyName(LONG_KEY).click();
+      await nextTick();
+
+      expect(controller.hideRevealed).toHaveBeenCalledTimes(1);
+      expect(keyName(LONG_KEY).getAttribute("aria-expanded")).toBe("true");
+    });
+
+    it("folds an open key name when a value is revealed", async () => {
+      await show(["DATABASE_URL", LONG_KEY]);
+      keyName(LONG_KEY).click();
+      await nextTick();
+
+      // What the controller does once Reveal succeeds.
+      controller.revealedKey.value = "DATABASE_URL";
+      controller.revealedValue.value = "postgres://...";
+      await nextTick();
+
+      expect(keyName(LONG_KEY).getAttribute("aria-expanded")).toBe("false");
+    });
+
+    it("folds an open key name in another environment", async () => {
+      await show([LONG_KEY]);
+      keyName(LONG_KEY).click();
+      await nextTick();
+
+      environmentId.value = "env_2";
+      await nextTick();
+      await nextTick();
+      expect(keyName(LONG_KEY).getAttribute("aria-expanded")).toBe("false");
+    });
+
+    it("forgets an open name once the filter hides it", async () => {
+      await show([LONG_KEY, LONG_TWO]);
+      keyName(LONG_KEY).click();
+      await nextTick();
+
+      controller.filter.value = "ANOTHER";
+      await nextTick();
+      controller.filter.value = "";
+      await vi.waitFor(() =>
+        expect(keyName(LONG_KEY).getAttribute("aria-expanded")).toBe("false"),
+      );
+    });
+  });
+
+  it("copies a key's name from its row and confirms it", async () => {
+    withSecrets([LONG_KEY]);
+    render();
+    await nextTick();
+    const copy = row(LONG_KEY).querySelector<HTMLButtonElement>(
+      '[data-testid="secret-copy-key"]',
+    )!;
+    expect(copy.getAttribute("aria-label")).toBe(`Copy key ${LONG_KEY}`);
+
+    copy.click();
+    await vi.waitFor(() =>
+      expect(copy.getAttribute("aria-label")).toBe(`Copied ${LONG_KEY}`),
+    );
+    expect(clipboard.copyText).toHaveBeenCalledWith(LONG_KEY);
+    // Copying a name never reads the value.
+    expect(controller.copyValue).not.toHaveBeenCalled();
+  });
+
+  it("says so when the browser blocks the copy", async () => {
+    clipboard.copyText.mockResolvedValue(false);
+    withSecrets(keys);
+    render();
+    await nextTick();
+    row("REDIS_URL")
+      .querySelector<HTMLButtonElement>('[data-testid="secret-copy-key"]')!
+      .click();
+
+    await vi.waitFor(() =>
+      expect(document.body.textContent).toContain(
+        "The browser blocked the copy",
+      ),
+    );
+  });
+
+  it("shows the selection bar once a row is picked", async () => {
+    withSecrets(keys);
+    render();
+    await nextTick();
+    expect(selectionBar()).toBeNull();
+
+    await check(rowBox("REDIS_URL"));
+    expect(selectionBar()?.textContent).toContain("1 selected");
+    expect(row("REDIS_URL").dataset.selected).toBe("true");
+
+    await check(rowBox("STRIPE_KEY"));
+    expect(selectionBar()?.textContent).toContain("2 selected");
+  });
+
+  it("copies the picked names one per line, in table order", async () => {
+    withSecrets(keys);
+    render();
+    await nextTick();
+    await check(rowBox("STRIPE_KEY"));
+    await check(rowBox("DATABASE_URL"));
+
+    button("Copy names")?.click();
+    await vi.waitFor(() =>
+      expect(selectionBar()?.textContent).toContain("Copied 2 key names"),
+    );
+    expect(clipboard.copyText).toHaveBeenCalledWith("DATABASE_URL\nSTRIPE_KEY");
+  });
+
+  it("selects only the filtered rows from the header box", async () => {
+    withSecrets(keys);
+    controller.filter.value = "_URL";
+    render();
+    await nextTick();
+    await check(headerBox());
+
+    expect(selectionBar()?.textContent).toContain("2 selected");
+    button("Copy names")?.click();
+    await vi.waitFor(() =>
+      expect(clipboard.copyText).toHaveBeenCalledWith(
+        "DATABASE_URL\nREDIS_URL",
+      ),
+    );
+  });
+
+  it("marks the header box partly checked while only some rows are picked", async () => {
+    withSecrets(keys);
+    render();
+    await nextTick();
+    await check(rowBox("REDIS_URL"));
+
+    const input = headerBox()!.querySelector<HTMLInputElement>("input")!;
+    expect(input.indeterminate).toBe(true);
+    expect(input.checked).toBe(false);
+  });
+
+  it("clears the selection from the bar", async () => {
+    withSecrets(keys);
+    render();
+    await nextTick();
+    await check(headerBox());
+    button("Clear")?.click();
+    await nextTick();
+
+    expect(selectionBar()).toBeNull();
+  });
+
+  it("clears the selection in another environment", async () => {
+    withSecrets(keys);
+    render();
+    await nextTick();
+    await check(rowBox("REDIS_URL"));
+
+    environmentId.value = "env_2";
+    await nextTick();
+    await nextTick();
+    expect(selectionBar()).toBeNull();
+  });
+
+  it("lets someone who can only read copy names too", async () => {
+    withSecrets(keys);
+    render("read");
+    await nextTick();
+    await check(rowBox("REDIS_URL"));
+
+    expect(button("Copy names")).toBeDefined();
+  });
+
+  it("spans the no-match row across the selection column", async () => {
+    withSecrets(keys);
+    controller.filter.value = "NOPE";
+    render();
+    await nextTick();
+
+    expect(
+      document
+        .querySelector('[data-testid="secrets-no-match"]')
+        ?.getAttribute("colspan"),
+    ).toBe("5");
+  });
+});
+
+describe("SecretsPanel copy feedback", () => {
+  function withKeys(names: string[]): void {
+    controller.secrets.value = names.map((key) => ({
+      ...API_KEY,
+      key,
+    })) as never;
+  }
+  const tick = (key: string) => {
+    const input = row(key).querySelector<HTMLInputElement>(
+      '[data-testid="secret-select"] input',
+    )!;
+    input.checked = true;
+    input.dispatchEvent(new Event("change"));
+  };
+
+  it("turns Copied back into Copy names after a moment", async () => {
+    vi.useFakeTimers();
+    try {
+      withKeys(["DATABASE_URL", "REDIS_URL"]);
+      render();
+      await nextTick();
+      tick("REDIS_URL");
+      await nextTick();
+
+      button("Copy names")?.click();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(button("Copied 1 key name")).toBeDefined();
+
+      await vi.advanceTimersByTimeAsync(1500);
+      expect(button("Copy names")).toBeDefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("clears the blocked-copy note once a copy works", async () => {
+    withKeys(["DATABASE_URL"]);
+    render();
+    await nextTick();
+    clipboard.copyText.mockResolvedValueOnce(false);
+    const copy = () =>
+      row("DATABASE_URL")
+        .querySelector<HTMLButtonElement>('[data-testid="secret-copy-key"]')!
+        .click();
+
+    copy();
+    await vi.waitFor(() =>
+      expect(document.body.textContent).toContain(
+        "The browser blocked the copy",
+      ),
+    );
+    copy();
+    await vi.waitFor(() =>
+      expect(document.body.textContent).not.toContain(
+        "The browser blocked the copy",
+      ),
+    );
+  });
+
+  it("keeps another error when a copy works", async () => {
+    withKeys(["DATABASE_URL"]);
+    controller.actionError.value = "Could not reveal the secret.";
+    render();
+    await nextTick();
+    row("DATABASE_URL")
+      .querySelector<HTMLButtonElement>('[data-testid="secret-copy-key"]')!
+      .click();
+    await vi.waitFor(() => expect(clipboard.copyText).toHaveBeenCalled());
+    await nextTick();
+
+    expect(document.body.textContent).toContain("Could not reveal the secret.");
+  });
+
+  it("can't select all while the filter shows no rows", async () => {
+    withKeys(["DATABASE_URL"]);
+    controller.filter.value = "NOPE";
+    render();
+    await nextTick();
+
+    const all = document.querySelector<HTMLInputElement>(
+      '[data-testid="secrets-select-all"] input',
+    )!;
+    expect(all.disabled).toBe(true);
+  });
+});
+
+describe("SecretsPanel everyday actions", () => {
+  afterEach(() => {
+    controller.loading.value = false;
+    controller.loadError.value = null as never;
+    controller.editorDirty.value = false;
+    controller.editorLoadError.value = null as never;
+    controller.editorAwaitingReauth.value = false;
+    controller.editorDiff.value = null as never;
+    controller.editorContent.value = "";
+    controller.deleteSecret.mockReset();
+    controller.deleteSecret.mockResolvedValue(undefined);
+    toolbarDialogs.importOpen = false;
+    toolbarDialogs.exportOpen = false;
+    vi.clearAllMocks();
+  });
+
+  async function withRow(): Promise<void> {
+    controller.secrets.value = [API_KEY, TLS_CERT] as never;
+    render();
+    await nextTick();
+  }
+
+  const menuItem = (menu: HTMLElement, label: string) =>
+    Array.from(
+      menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
+    ).find((item) => item.textContent?.trim() === label);
+
+  it("narrows the table as the filter is typed", async () => {
+    await withRow();
+    inputValue(
+      document.querySelector<HTMLInputElement>(
+        'input[placeholder="Filter keys"]',
+      )!,
+      "TLS",
+    );
+    expect(controller.filter.value).toBe("TLS");
+  });
+
+  it("opens Export and Import from the toolbar", async () => {
+    await withRow();
+    document
+      .querySelector<HTMLButtonElement>('[data-testid="secrets-export"]')!
+      .click();
+    document
+      .querySelector<HTMLButtonElement>('[data-testid="secrets-import"]')!
+      .click();
+    await nextTick();
+    expect(toolbarDialogs.exportOpen).toBe(true);
+    expect(toolbarDialogs.importOpen).toBe(true);
+  });
+
+  it("shows a skeleton on the first load and an error when it fails", async () => {
+    controller.loading.value = true;
+    render();
+    await nextTick();
+    expect(
+      document.querySelector('[data-testid="secrets-skeleton"]'),
+    ).not.toBeNull();
+
+    controller.loading.value = false;
+    controller.loadError.value = "Could not load secrets." as never;
+    await nextTick();
+    expect(document.body.textContent).toContain("Could not load secrets.");
+    expect(document.querySelector('[data-testid="secrets-table"]')).toBeNull();
+  });
+
+  it("reveals from the row menu, then hides from it", async () => {
+    await withRow();
+    let menu = await openRowMenu("API_KEY");
+    menuItem(menu, "Reveal")!.click();
+    expect(controller.reveal).toHaveBeenCalledWith("API_KEY");
+
+    controller.revealedKey.value = "API_KEY";
+    controller.revealedValue.value = "sk_live_1";
+    await nextTick();
+    menu = await openRowMenu("API_KEY");
+    menuItem(menu, "Hide")!.click();
+    expect(controller.hideRevealed).toHaveBeenCalled();
+  });
+
+  it("downloads a file secret from its menu", async () => {
+    await withRow();
+    const menu = await openRowMenu("TLS_CERT");
+    menuItem(menu, "Download file")!.click();
+    expect(controller.downloadFile).toHaveBeenCalledWith("TLS_CERT");
+  });
+
+  it("deletes a secret once its key is typed, and says when that fails", async () => {
+    await withRow();
+    const confirm = () =>
+      document.querySelector<HTMLElement>(
+        '[role="dialog"][aria-label="Delete secret"]',
+      );
+
+    menuItem(await openRowMenu("API_KEY"), "Delete")!.click();
+    await nextTick();
+    inputValue(confirm()!.querySelector<HTMLInputElement>("input")!, "API_KEY");
+    await nextTick();
+    controller.deleteSecret.mockRejectedValueOnce(new Error("offline"));
+    button("Delete secret")!.click();
+    await vi.waitFor(() =>
+      expect(confirm()?.textContent).toContain(
+        "The secret could not be deleted.",
+      ),
+    );
+
+    button("Delete secret")!.click();
+    await vi.waitFor(() => expect(confirm()).toBeNull());
+    expect(controller.deleteSecret).toHaveBeenCalledWith("API_KEY");
+  });
+
+  it("closes the full date when its time loses focus", async () => {
+    await withRow();
+    const time = row("API_KEY").querySelector<HTMLButtonElement>(
+      'button[aria-label^="Updated"]',
+    )!;
+    time.click();
+    await nextTick();
+    expect(
+      document.querySelector('[data-testid="secret-updated-tooltip"]'),
+    ).not.toBeNull();
+
+    time.dispatchEvent(new FocusEvent("blur"));
+    await nextTick();
+    expect(
+      document.querySelector('[data-testid="secret-updated-tooltip"]'),
+    ).toBeNull();
+  });
+
+  it("closes the Add secret form with Cancel", async () => {
+    await withRow();
+    button("Add secret")!.click();
+    await nextTick();
+    expect(
+      document.querySelector('[role="dialog"][aria-label="Add secret"]'),
+    ).not.toBeNull();
+
+    button("Cancel")!.click();
+    await nextTick();
+    expect(
+      document.querySelector('[role="dialog"][aria-label="Add secret"]'),
+    ).toBeNull();
+  });
+
+  it("refuses a key the server wouldn't take", async () => {
+    await withRow();
+    button("Add secret")!.click();
+    await nextTick();
+    inputValue(
+      document.querySelector<HTMLInputElement>('input[name="key"]')!,
+      "1BAD KEY",
+    );
+    inputValue(
+      document.querySelector<HTMLTextAreaElement>("textarea")!,
+      "value",
+    );
+    button("Save secret")!.click();
+    await nextTick();
+
+    expect(document.body.textContent).toContain("Use 1 to 128 characters.");
+    expect(controller.setSecret).not.toHaveBeenCalled();
+  });
+
+  describe("Editor", () => {
+    async function openEditorView(): Promise<void> {
+      await withRow();
+      button("Editor")!.click();
+      await nextTick();
+    }
+
+    it("asks before throwing away unsaved edits when going back to Table", async () => {
+      await openEditorView();
+      controller.editorDirty.value = true;
+      await nextTick();
+      expect(document.body.textContent).toContain("unsaved changes");
+
+      button("Table")!.click();
+      await nextTick();
+      expect(
+        document.querySelector(
+          '[role="dialog"][aria-label="Discard unsaved changes?"]',
+        ),
+      ).not.toBeNull();
+      button("Discard changes")!.click();
+      await nextTick();
+
+      expect(controller.closeEditor).toHaveBeenCalled();
+      expect(
+        document.querySelector('[data-testid="secrets-table"]'),
+      ).not.toBeNull();
+    });
+
+    it("offers Try again when the editor couldn't load", async () => {
+      await openEditorView();
+      controller.editorContent.value = null as never;
+      controller.editorLoadError.value = "Could not load the secrets." as never;
+      await nextTick();
+      expect(document.body.textContent).toContain(
+        "Could not load the secrets.",
+      );
+
+      controller.openEditor.mockClear();
+      button("Try again")!.click();
+      expect(controller.openEditor).toHaveBeenCalledTimes(1);
+    });
+
+    it("waits for the password before loading values", async () => {
+      await openEditorView();
+      controller.editorContent.value = null as never;
+      controller.editorAwaitingReauth.value = true;
+      await nextTick();
+      expect(
+        document.querySelector('[data-testid="env-editor-awaiting-reauth"]'),
+      ).not.toBeNull();
+    });
+
+    it("lists what a save will change before it applies", async () => {
+      await openEditorView();
+      controller.editorDiff.value = {
+        addedKeys: ["NEW_KEY"],
+        updatedKeys: ["API_KEY"],
+        unchangedKeys: [],
+        deletedKeys: ["OLD_KEY"],
+      } as never;
+      await nextTick();
+      const diff = document.querySelector('[data-testid="env-editor-diff"]')!;
+
+      expect(diff.textContent).toContain("Added (1)");
+      expect(diff.textContent).toContain("Updated (1)");
+      expect(diff.textContent).toContain("Deleted (1)");
+      expect(diff.textContent).not.toContain("Unchanged");
+      button("Back to editing")!.click();
+      expect(controller.backToEditing).toHaveBeenCalled();
+    });
+  });
+});
+
+describe("SecretsPanel dialogs and events", () => {
+  afterEach(() => {
+    routeState.query = {};
+    controller.editorError.value = null as never;
+    controller.editorContent.value = "";
+    vi.restoreAllMocks();
+    vi.clearAllMocks();
+  });
+
+  const menuItem = (menu: HTMLElement, label: string) =>
+    Array.from(
+      menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
+    ).find((item) => item.textContent?.trim() === label);
+
+  async function withRows(): Promise<void> {
+    controller.secrets.value = [API_KEY, TLS_CERT] as never;
+    render();
+    await nextTick();
+  }
+
+  it("reloads after coming back from the full-page import", async () => {
+    await withRows();
+    routeState.query = { imported: "1700000000" };
+    await nextTick();
+    expect(controller.reload).toHaveBeenCalled();
+  });
+
+  it("closes the toolbar dialogs when they ask to", async () => {
+    await withRows();
+    document
+      .querySelector<HTMLButtonElement>('[data-testid="secrets-export"]')!
+      .click();
+    document
+      .querySelector<HTMLButtonElement>('[data-testid="secrets-import"]')!
+      .click();
+    await nextTick();
+
+    emitters.exportDialog?.("close");
+    emitters.importDialog?.("close");
+    await nextTick();
+    expect(toolbarDialogs.exportOpen).toBe(false);
+    expect(toolbarDialogs.importOpen).toBe(false);
+  });
+
+  it("hides the value and reloads after a rollback, and closes the history", async () => {
+    await withRows();
+    menuItem(await openRowMenu("API_KEY"), "History")!.click();
+    await nextTick();
+    expect(history.key).toBe("API_KEY");
+
+    emitters.history?.("rolled-back", { key: "API_KEY", version: 4 });
+    expect(controller.hideRevealed).toHaveBeenCalled();
+    expect(controller.reload).toHaveBeenCalled();
+    emitters.history?.("close");
+    await nextTick();
+    expect(history.key).toBeNull();
+  });
+
+  it("opens the history from the edit form", async () => {
+    await withRows();
+    menuItem(await openRowMenu("API_KEY"), "Edit value")!.click();
+    await nextTick();
+    [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')]
+      .find((element) => element.textContent?.includes("See history"))!
+      .click();
+    await nextTick();
+    expect(history.key).toBe("API_KEY");
+  });
+
+  it("copies a text file's content from its menu", async () => {
+    await withRows();
+    menuItem(await openRowMenu("TLS_CERT"), "Copy value")!.click();
+    expect(controller.copyValue).toHaveBeenCalledWith("TLS_CERT");
+  });
+
+  it("keeps the delete and discard dialogs closable", async () => {
+    await withRows();
+    menuItem(await openRowMenu("API_KEY"), "Delete")!.click();
+    await nextTick();
+    button("Cancel")!.click();
+    await nextTick();
+    expect(
+      document.querySelector('[role="dialog"][aria-label="Delete secret"]'),
+    ).toBeNull();
+
+    button("Editor")!.click();
+    await nextTick();
+    controller.editorDirty.value = true;
+    await nextTick();
+    button("Table")!.click();
+    await nextTick();
+    button("Cancel")!.click();
+    await nextTick();
+    controller.editorDirty.value = false;
+    expect(
+      document.querySelector(
+        '[role="dialog"][aria-label="Discard unsaved changes?"]',
+      ),
+    ).toBeNull();
+    expect(document.querySelector('[data-testid="secrets-table"]')).toBeNull();
+  });
+
+  it("takes the editor's text and shows a save error", async () => {
+    await withRows();
+    button("Editor")!.click();
+    await nextTick();
+
+    emitters.editor?.("update:modelValue", "API_KEY=new");
+    controller.editorError.value = "Line 2 has no '='." as never;
+    await nextTick();
+    expect(controller.editorContent.value).toBe("API_KEY=new");
+    expect(document.body.textContent).toContain("Line 2 has no '='.");
+  });
+
+  it("starts the first secrets from a file or a paste", async () => {
+    controller.secrets.value = [];
+    empty.view.value = "first-run";
+    render();
+    await nextTick();
+
+    button("Paste .env")!.click();
+    await nextTick();
+    expect(controller.openEditor).toHaveBeenCalled();
+    controller.secrets.value = [];
+    button("Table")?.click();
+    await nextTick();
+    button("Choose a file")?.click();
+    await nextTick();
+    expect(toolbarDialogs.importOpen).toBe(true);
+  });
+
+  it("starts from a file or a paste when another environment has secrets", async () => {
+    controller.secrets.value = [];
+    empty.view.value = "start";
+    empty.sources.value = [
+      { id: "env_dev", name: "dev", secretCount: 3, canCopyValues: true },
+    ];
+    render();
+    await nextTick();
+
+    button("Choose a file")!.click();
+    await nextTick();
+    expect(toolbarDialogs.importOpen).toBe(true);
+    button("Paste .env")!.click();
+    await nextTick();
+    expect(controller.openEditor).toHaveBeenCalled();
+  });
+
+  it("reloads once secrets are copied in, and closes the copy dialog", async () => {
+    controller.secrets.value = [];
+    empty.view.value = "start";
+    empty.sources.value = [
+      { id: "env_dev", name: "dev", secretCount: 3, canCopyValues: true },
+    ];
+    render();
+    await nextTick();
+
+    emitters.copy?.("copied", { copied: 3 });
+    expect(controller.reload).toHaveBeenCalled();
+    emitters.copy?.("close");
+    await nextTick();
+    expect(copyDialog.open).toBe(false);
+  });
+
+  it("puts a file's value under its key on a narrow screen", async () => {
+    vi.spyOn(window, "matchMedia").mockImplementation(
+      (query: string) =>
+        ({
+          matches: true,
+          media: query,
+          addEventListener: () => {},
+          removeEventListener: () => {},
+        }) as unknown as MediaQueryList,
+    );
+    controller.secrets.value = [TLS_CERT] as never;
+    render();
+    await nextTick();
+
+    row("TLS_CERT")
+      .querySelector<HTMLButtonElement>('button[aria-label="Reveal TLS_CERT"]')!
+      .click();
+    expect(controller.reveal).toHaveBeenCalledWith("TLS_CERT");
+
+    controller.revealedKey.value = "TLS_CERT";
+    controller.revealedValue.value = "-----BEGIN CERTIFICATE-----";
+    controller.revealedFile.value = TLS_CERT.file;
+    await nextTick();
+    const cell = row("TLS_CERT");
+    expect(
+      cell.querySelector('[data-testid="secret-revealed-value"]'),
+    ).not.toBeNull();
+    cell
+      .querySelector<HTMLButtonElement>(
+        '[data-testid="secret-revealed-download"]',
+      )!
+      .click();
+    expect(controller.downloadRevealed).toHaveBeenCalled();
+    cell
+      .querySelector<HTMLButtonElement>(
+        '[data-testid="secret-revealed-value"] button[aria-label]',
+      )!
+      .click();
+    expect(controller.hideRevealed).toHaveBeenCalled();
   });
 });
