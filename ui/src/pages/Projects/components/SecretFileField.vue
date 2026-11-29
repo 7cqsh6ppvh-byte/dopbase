@@ -1,0 +1,84 @@
+<script setup lang="ts">
+import { nextTick, ref } from "vue";
+import SecretFileDrop from "./SecretFileDrop.vue";
+import { DbRadioCard, DbTextarea } from "~/components/ui";
+import type { SecretFileDraft, SecretValueKind } from "~/utils/file-secret";
+
+/**
+ * SecretFileField — the Value area of Add secret and Edit value. Choose
+ * Text to type or paste a value, or File to upload one. A file dropped on
+ * the text box switches to File and takes it. Owns no form state: the
+ * parent holds the kind, the typed value and the file, and saves the one
+ * the kind names.
+ */
+defineProps<{
+  kind: SecretValueKind;
+  /** The typed value. Kept, but not saved, while File is chosen. */
+  modelValue: string;
+  file: SecretFileDraft | null;
+  /** Disables typing, for a secret saved with an empty value. */
+  disabled?: boolean;
+  required?: boolean;
+  hint?: string | null;
+}>();
+
+const emit = defineEmits<{
+  "update:kind": [kind: SecretValueKind];
+  "update:modelValue": [value: string];
+  "update:file": [file: SecretFileDraft | null];
+}>();
+
+const drop = ref<InstanceType<typeof SecretFileDrop> | null>(null);
+
+async function onTextDrop(event: DragEvent): Promise<void> {
+  const files = event.dataTransfer?.files;
+  if (!files || files.length === 0) return;
+  emit("update:kind", "file");
+  // The upload box mounts once the parent has switched to File.
+  await nextTick();
+  await drop.value?.take(files);
+}
+</script>
+
+<template>
+  <div class="flex flex-col gap-3" data-testid="secret-file-field">
+    <div
+      class="grid gap-2 sm:grid-cols-2"
+      role="radiogroup"
+      aria-label="Text or file">
+      <DbRadioCard
+        name="secret-value-kind"
+        value="text"
+        :checked="kind === 'text'"
+        label="Text"
+        description="Type or paste the value."
+        @select="emit('update:kind', 'text')" />
+      <DbRadioCard
+        name="secret-value-kind"
+        value="file"
+        :checked="kind === 'file'"
+        label="File"
+        description="Upload a key, certificate or keystore."
+        @select="emit('update:kind', 'file')" />
+    </div>
+    <div v-if="kind === 'file'" class="flex flex-col gap-1.5">
+      <SecretFileDrop
+        ref="drop"
+        :file="file"
+        @update:file="emit('update:file', $event)" />
+      <p v-if="hint" class="text-xs text-ink-muted">{{ hint }}</p>
+    </div>
+    <div v-else @dragover.prevent @drop.prevent="onTextDrop">
+      <DbTextarea
+        :model-value="modelValue"
+        label="Value"
+        name="value"
+        :rows="5"
+        :disabled="disabled"
+        :required="required"
+        placeholder="paste the secret value"
+        :hint="hint"
+        @update:model-value="emit('update:modelValue', $event)" />
+    </div>
+  </div>
+</template>

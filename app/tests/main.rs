@@ -1306,9 +1306,9 @@ async fn wrong_logins_count_down_the_same_way_for_unknown_emails() {
   };
   let expected = [
     "Email or password is wrong.",
-    "Email or password is wrong. 3 more tries, then a 15-minute pause.",
-    "Email or password is wrong. 2 more tries, then a 15-minute pause.",
-    "Email or password is wrong. 1 more try, then a 15-minute pause.",
+    "Email or password is wrong. 3 more tries, then a 5-minute pause.",
+    "Email or password is wrong. 2 more tries, then a 5-minute pause.",
+    "Email or password is wrong. 1 more try, then a 5-minute pause.",
     "Email or password is wrong.",
   ];
   for message in expected {
@@ -1328,7 +1328,7 @@ async fn wrong_logins_count_down_the_same_way_for_unknown_emails() {
     let (status, body) = login(email, password).await;
     assert_eq!(status, 429, "{email}");
     assert_eq!(
-      body["error"]["RATE_LIMITED"], "Too many tries. Wait 15 minutes, then try again.",
+      body["error"]["RATE_LIMITED"], "Too many tries. Wait 5 minutes, then try again.",
       "{email}"
     );
   }
@@ -1543,6 +1543,8 @@ mod runtime_secrets;
 mod secrets_compare;
 #[path = "modules/secrets/copy.rs"]
 mod secrets_copy;
+#[path = "modules/secrets/files.rs"]
+mod secrets_files;
 #[path = "modules/secrets/import.rs"]
 mod secrets_import;
 #[path = "modules/secrets/versions.rs"]

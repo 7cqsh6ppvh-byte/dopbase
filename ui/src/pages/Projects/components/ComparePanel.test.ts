@@ -151,6 +151,19 @@ describe("ComparePanel", () => {
     const dialog = document.querySelector('[data-testid="fill-dialog"]');
     expect(dialog?.textContent).toContain("Match staging");
     expect(dialog?.textContent).toContain("Use its own value");
+    expect(dialog?.textContent).toContain("Upload a file");
+
+    // The upload box shows only once a file is what prod should get.
+    const drop = () =>
+      dialog!.querySelector('[data-testid="secret-file-drop"]');
+    expect(drop()).toBeNull();
+    dialog!
+      .querySelector<HTMLInputElement>(
+        'input[name="fill-choice"][value="file"]',
+      )!
+      .click();
+    await nextTick();
+    expect(drop()?.textContent).toContain("Drop a file here");
   });
 
   it("says above the table that set values stay in Secrets", async () => {

@@ -137,8 +137,9 @@ where revealing asks for your password and is recorded in the audit log.
 Click a **Not set** cell to fill it, where you can write. **Match prod** (or
 whichever environment has the key) copies that value on the server, so nobody
 sees it, and the audit log records it as `secret.copied`. **Use its own
-value** lets you type one instead. Either way it lands as a new version that
-History can roll back.
+value** lets you type one instead, and **Upload a file** stores a file such as
+a key or a keystore. Each of them lands as a new version that History can roll
+back.
 
 ### Activity
 

@@ -4,6 +4,7 @@ import {
   changeLabel,
   useSecretHistoryController,
 } from "./SecretHistory.controller";
+import RevealedValue from "./RevealedValue.vue";
 import {
   DbAlert,
   DbBadge,
@@ -12,15 +13,22 @@ import {
   DbModal,
   DbSkeleton,
 } from "~/components/ui";
-import { EyeIcon, EyeOffIcon, HistoryIcon } from "~/assets/icons";
+import {
+  DownloadIcon,
+  EyeIcon,
+  EyeOffIcon,
+  FileIcon,
+  HistoryIcon,
+} from "~/assets/icons";
 import { formatDateTime, formatRelativeTime } from "~/utils/format";
 import type { RollbackSecretResponse, SecretVersion } from "~/services";
 
 /**
  * SecretHistoryDialog — the stored versions of one secret, newest first.
  *
- * Listing shows metadata only. An earlier value appears only after a
- * password check, in a row that hides itself after 30 seconds. Rolling
+ * Listing shows metadata only, including the filename of a version that
+ * was stored from a file. An earlier value appears only after a password
+ * check, in a row that hides itself after 30 seconds. Rolling
  * back saves the chosen value as a new version; nothing in the history is
  * changed, so a rollback can itself be rolled back.
  */
@@ -49,6 +57,7 @@ const {
   notice,
   revealedVersion,
   revealedValue,
+  revealedFile,
   revealCountdown,
   rollbackTarget,
   rollingBack,
@@ -57,6 +66,7 @@ const {
   loadMore,
   reveal,
   hideRevealed,
+  downloadRevealed,
   askRollback,
   cancelRollback,
   confirmRollback,
@@ -190,6 +200,15 @@ function close(): void {
                 </td>
                 <td class="px-3 py-2 text-ink">
                   {{ changeLabel(item) }}
+                  <p
+                    v-if="item.file"
+                    class="flex min-w-0 items-center gap-1.5 text-xs text-ink-muted"
+                    :data-testid="`history-file-${item.version}`">
+                    <FileIcon class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span class="truncate font-mono" :title="item.file.name">
+                      {{ item.file.name }}
+                    </span>
+                  </p>
                   <p class="text-xs text-ink-muted sm:hidden">
                     {{ actor(item) }}
                   </p>
@@ -239,20 +258,31 @@ function close(): void {
               <tr
                 v-if="revealedVersion === item.version"
                 class="border-b border-line-soft bg-accent-soft/40 last:border-b-0">
-                <td colspan="5" class="px-3 py-2.5">
-                  <div class="flex flex-wrap items-center gap-3">
-                    <code
-                      class="min-w-0 flex-1 break-all rounded border border-accent/30 bg-canvas px-3 py-2 font-mono text-xs text-accent-strong">
-                      {{ revealedValue }}
-                    </code>
-                    <DbCopyButton
-                      v-if="revealedValue"
-                      :value="revealedValue"
-                      label="Copy" />
-                    <DbBadge tone="warn"
-                      >hides in {{ revealCountdown }}</DbBadge
-                    >
-                  </div>
+                <td colspan="5" class="max-w-0 px-3 py-2.5">
+                  <RevealedValue
+                    v-if="revealedValue !== null"
+                    :value="revealedValue"
+                    :file="revealedFile"
+                    :countdown="revealCountdown">
+                    <template #actions>
+                      <DbCopyButton
+                        v-if="revealedValue"
+                        :value="revealedValue"
+                        :label="
+                          revealedFile?.encoding === 'base64'
+                            ? 'Copy as base64'
+                            : 'Copy'
+                        " />
+                      <DbButton
+                        v-if="revealedFile"
+                        size="sm"
+                        data-testid="history-download"
+                        @click="downloadRevealed">
+                        <DownloadIcon class="h-3.5 w-3.5" />
+                        Download file
+                      </DbButton>
+                    </template>
+                  </RevealedValue>
                 </td>
               </tr>
             </template>

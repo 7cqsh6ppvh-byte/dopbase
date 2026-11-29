@@ -298,9 +298,10 @@ file.
 
 A successful clone prints every environment in the project. With `--json`, it
 returns the same environment array as `dopbase env list <PROJECT_REF> --json`.
-The clone copies current secret key/value pairs only. It does not copy editor
-layout, tokens, audit history, IDs, or timestamps, and it does not keep the two
-environments synchronized.
+The clone copies current secret key/value pairs, and a
+[file secret](/guide/projects-environments-secrets#files) stays a file. It
+does not copy editor layout, tokens, audit history, IDs, or timestamps, and it
+does not keep the two environments synchronized.
 
 ## Edit a whole environment
 
@@ -332,11 +333,20 @@ Removing a line schedules that key for deletion. `KEY=` saves an empty value.
 Deleting every secret requires typing the environment reference. There is no
 `--yes` option, and `--json` is unavailable for this interactive command.
 
+[File secrets](/guide/projects-environments-secrets#files) are left out of the
+editor. Before it opens, Dopbase names the ones it is hiding, and saving
+leaves them as they were. A line that sets the key of a hidden file secret is
+refused. Change a file with `dopbase secret set <ENVIRONMENT_REF> <KEY> --file <PATH>`.
+
 Comments, blank lines, and key ordering survive later CLI and UI sessions.
 Comments are unencrypted metadata. Put credentials in values, never in
-comments. Use escaped newlines for multiline values, such as
-`PRIVATE_KEY="first\nsecond"`. Variable references and command substitutions
-remain literal text; Dopbase never evaluates them.
+comments. Variable references and command substitutions remain literal text;
+Dopbase never evaluates them.
+
+A value with line breaks shows over several lines inside quotes, and you can
+write one the same way. Single quotes keep the text exactly as it is, which
+suits JSON. Double quotes read `\n`, `\r`, `\t`, `\"` and `\\`, so
+`PRIVATE_KEY="first\nsecond"` works too.
 
 The environment must remain unchanged from loading through saving. If another
 user changes its secrets or layout, Dopbase stops with a conflict. Start a
@@ -374,16 +384,18 @@ deletion does not guarantee forensic erasure. Read the
 
 ## Secret commands
 
-| Command                                                     | Purpose                                                   |
-| ----------------------------------------------------------- | --------------------------------------------------------- |
-| `dopbase secret list <ENVIRONMENT_REF>`                     | List keys and safe metadata                               |
-| `dopbase secret set <ENVIRONMENT_REF> <KEY>`                | Create or update a value                                  |
-| `dopbase secret get <ENVIRONMENT_REF> <KEY>`                | Read safe metadata                                        |
-| `dopbase secret get <ENVIRONMENT_REF> <KEY> --reveal`       | Explicitly reveal a value                                 |
-| `dopbase secret delete <ENVIRONMENT_REF> <KEY>`             | Delete one secret                                         |
-| `dopbase secret history <ENVIRONMENT_REF> <KEY>`            | List the stored versions of a secret                      |
-| `dopbase secret get <ENVIRONMENT_REF> <KEY> --version <N>`  | Read one version's metadata, or its value with `--reveal` |
-| `dopbase secret rollback <ENVIRONMENT_REF> <KEY> [VERSION]` | Restore an earlier value as a new version                 |
+| Command                                                               | Purpose                                                   |
+| --------------------------------------------------------------------- | --------------------------------------------------------- |
+| `dopbase secret list <ENVIRONMENT_REF>`                               | List keys and safe metadata                               |
+| `dopbase secret set <ENVIRONMENT_REF> <KEY>`                          | Create or update a value                                  |
+| `dopbase secret set <ENVIRONMENT_REF> <KEY> --file <PATH>`            | Store a file as the value                                 |
+| `dopbase secret get <ENVIRONMENT_REF> <KEY>`                          | Read safe metadata                                        |
+| `dopbase secret get <ENVIRONMENT_REF> <KEY> --reveal`                 | Explicitly reveal a value                                 |
+| `dopbase secret get <ENVIRONMENT_REF> <KEY> --reveal --output <PATH>` | Write the value, or the original file, to a file          |
+| `dopbase secret delete <ENVIRONMENT_REF> <KEY>`                       | Delete one secret                                         |
+| `dopbase secret history <ENVIRONMENT_REF> <KEY>`                      | List the stored versions of a secret                      |
+| `dopbase secret get <ENVIRONMENT_REF> <KEY> --version <N>`            | Read one version's metadata, or its value with `--reveal` |
+| `dopbase secret rollback <ENVIRONMENT_REF> <KEY> [VERSION]`           | Restore an earlier value as a new version                 |
 
 `secret set` securely prompts for a value when attached to a terminal. Use
 `--stdin` for automation:
@@ -392,6 +404,24 @@ deletion does not guarantee forensic erasure. Read the
 printf '%s' "$NEW_DATABASE_URL" | \
   dopbase secret set payment-service/staging DATABASE_URL --stdin
 ```
+
+`--file` stores a file and remembers its name, in lower case with spaces
+turned into `-`. A text file is stored as it
+is, and a binary file as base64 text. `--file` cannot be combined with
+`--stdin`, and binary data piped to `--stdin` is refused with a pointer to
+`--file`:
+
+```bash
+dopbase secret set payment-service/production TLS_CERT --file ./server.pem
+dopbase secret set mobile/production ANDROID_KEYSTORE --file ./release.jks
+```
+
+`secret list` adds a `FILE` column when an environment holds a file, and
+`secret get` shows the file's name, size and encoding. With `--reveal`,
+`--output <PATH>` writes to a file only you can read instead of printing. A
+file secret comes back as the original file, decoded if it was binary, and any
+other secret is written as its value. An existing file is kept unless you
+pass `--force`. See [Files](/guide/projects-environments-secrets#files).
 
 Dopbase does not provide a plaintext `--value` argument. `--reveal` requires
 interactive password confirmation on every invocation and cannot be bypassed
@@ -510,8 +540,9 @@ plaintext `--stdout`.
 Docker env files use raw `KEY=value` lines. Spaces and extra `=` characters are
 part of the value, while quotes are also literal characters. Docker format
 therefore does not quote or escape values. It rejects secrets containing line
-breaks or NUL bytes because Docker env files cannot represent them safely. Use
-a mounted secret file for multiline certificates and private keys.
+breaks or NUL bytes because Docker env files cannot represent them safely. For
+a multiline certificate or private key, use
+[`dopbase run --mount`](/guide/run-an-application#give-a-command-a-file).
 
 Place Docker's `--env-file` option before the container name. The example does
 not use `-i` because Docker consumes stdin as the env file. If the program also
@@ -761,6 +792,17 @@ Pass the environment directly:
 ```bash
 dopbase run payment-service/development -- npm run dev
 ```
+
+When a command needs a secret as a file, mount it. Dopbase writes the secret
+to a private temporary file, puts the path where `{KEY}` appears and in the
+variable, and deletes the file when the command ends:
+
+```bash
+dopbase run ops/production --mount SSH_PRIVATE -- ssh -i {SSH_PRIVATE} root@203.0.113.10
+dopbase run payment-service/production --mount TLS_CERT,TLS_KEY -- curl --cert {TLS_CERT} --key {TLS_KEY} https://api.internal
+```
+
+See [Give a command a file](/guide/run-an-application#give-a-command-a-file).
 
 On an application server, save its runner token once. The token belongs to one
 environment, so `run` needs no reference:

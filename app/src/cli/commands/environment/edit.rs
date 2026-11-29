@@ -7,6 +7,7 @@ use crate::{
   },
   constants::api,
   models::SecretInput,
+  modules::secrets::model::SecretFile,
 };
 use anyhow::{Context, Result, bail};
 use reqwest::Method;
@@ -20,6 +21,10 @@ struct Snapshot {
   entries: Vec<SecretInput>,
   revision: String,
   env_layout: Option<String>,
+  /// Keys of the file secrets this snapshot leaves out. Filled in from the
+  /// metadata listing, not from the export.
+  #[serde(skip)]
+  hidden_files: Vec<String>,
 }
 impl Drop for Snapshot {
   fn drop(&mut self) {
@@ -50,6 +55,30 @@ struct Import<'a> {
   entries: &'a [SecretInput],
   env_layout: &'a str,
   expected_revision: &'a str,
+  /// The editor never loads file secrets, so its save must not delete them.
+  keep_files: bool,
+}
+
+/// One secret in the metadata listing, as far as the editor reads it.
+#[derive(Deserialize)]
+struct Listed {
+  key: String,
+  #[serde(default)]
+  file: Option<SecretFile>,
+}
+
+/// The keys of the file secrets in a metadata listing. They stay out of the
+/// editor.
+fn file_keys(metadata: serde_json::Value) -> Result<Vec<String>> {
+  let listed: Vec<Listed> =
+    serde_json::from_value(metadata).context("unexpected secret list response")?;
+  Ok(
+    listed
+      .into_iter()
+      .filter(|secret| secret.file.is_some())
+      .map(|secret| secret.key)
+      .collect(),
+  )
 }
 
 pub(super) async fn execute(
@@ -75,7 +104,9 @@ pub(super) async fn execute(
   let metadata = api
     .request(Method::GET, &api::secrets::collection(id), None)
     .await?;
-  if output::array(&metadata).is_empty()
+  let nothing_stored = output::array(&metadata).is_empty();
+  let hidden = file_keys(metadata)?;
+  if nothing_stored
     && !prompt::choice(
       "No secrets yet. Add some?",
       false,
@@ -102,14 +133,27 @@ pub(super) async fn execute(
   output::print_warning(
     "Comments are unencrypted metadata. Keep credentials in values, never in comments.",
   );
-  let snapshot: Snapshot = serde_json::from_value(
+  if !hidden.is_empty() {
+    let names: Vec<String> = hidden.iter().map(|key| output::printable(key)).collect();
+    let subject = if hidden.len() == 1 {
+      "1 file secret isn't".to_owned()
+    } else {
+      format!("{} file secrets aren't", hidden.len())
+    };
+    output::print_info(&format!(
+      "{subject} shown and won't change: {}",
+      names.join(", ")
+    ));
+  }
+  let mut snapshot: Snapshot = serde_json::from_value(
     api
-      .request(Method::POST, &api::secrets::export(id), None)
+      .request(Method::POST, &api::secrets::export_without_files(id), None)
       .await?,
   )
   .map_err(|_| {
     anyhow::anyhow!("server does not support editor snapshots; upgrade the server before editing")
   })?;
+  snapshot.hidden_files = hidden;
   if snapshot.revision.is_empty() {
     bail!("server returned an invalid editor revision");
   }
@@ -160,6 +204,7 @@ pub(super) async fn execute(
     entries: &draft.entries,
     env_layout: &draft.layout,
     expected_revision: &snapshot.revision,
+    keep_files: true,
   };
   let import_path = api::secrets::import(id);
   output::print_text("Saving...");
@@ -207,12 +252,30 @@ async fn prepare(
       }
     };
     drop(text);
+    // A hidden file secret typed in by hand would overwrite a file the
+    // editor never showed. Catch it here so the draft isn't lost.
+    if let Some(entry) = draft
+      .entries
+      .iter()
+      .find(|entry| snapshot.hidden_files.contains(&entry.key))
+    {
+      output::print_warning(&format!(
+        "{} is a file secret. Change it with `dopbase secret set <ENVIRONMENT_REF> {} --file <PATH>`.",
+        output::printable(&entry.key),
+        output::printable(&entry.key)
+      ));
+      if ask(|| prompt::choice("Edit again?", false, CliCancelled::SecretInput)).await? {
+        continue;
+      }
+      return Err(CliCancelled::SecretInput.into());
+    }
     let request = Import {
       mode: "replace",
       dry_run: true,
       entries: &draft.entries,
       env_layout: &draft.layout,
       expected_revision: &snapshot.revision,
+      keep_files: true,
     };
     output::print_text("Checking changes...");
     let preview = api

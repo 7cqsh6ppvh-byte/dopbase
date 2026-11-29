@@ -108,4 +108,60 @@ describe("highlightEnvContent", () => {
     ]);
     expect(lines[4]).toEqual([]);
   });
+
+  it("colors every line of a multi-line value as the value", () => {
+    const content = 'export A = "one\n\n  B=2"  # note\nC=3';
+    const lines = highlightEnvContent(content);
+
+    expect(lines.map((tokens) => tokens.map((t) => [t.text, t.type]))).toEqual([
+      [
+        ["export ", "export"],
+        ["A", "key"],
+        [" ", "plain"],
+        ["=", "equals"],
+        [" ", "plain"],
+        ['"one', "quote"],
+      ],
+      [],
+      [
+        ['  B=2"', "quote"],
+        ["  # note", "comment"],
+      ],
+      [
+        ["C", "key"],
+        ["=", "equals"],
+        ["3", "value"],
+      ],
+    ]);
+    // The overlay only lines up when the tokens spell the text exactly.
+    expect(
+      lines.map((tokens) => tokens.map((t) => t.text).join("")).join("\n"),
+    ).toBe(content);
+  });
+
+  it("marks the text after a closing quote as an error", () => {
+    const lines = highlightEnvContent('A="{\n  "a": 1\n}"');
+
+    expect(lines[1]).toEqual([
+      { text: '  "', type: "quote" },
+      { text: 'a": 1', type: "error" },
+    ]);
+    // The scan picks up again on the next line.
+    expect(lines[2]).toEqual([{ text: '}"', type: "error" }]);
+  });
+
+  it("keeps an unclosed quote to its own line", () => {
+    const lines = highlightEnvContent("A='open\nB=2");
+
+    expect(lines[0].map((token) => token.type)).toEqual([
+      "key",
+      "equals",
+      "error",
+    ]);
+    expect(lines[1].map((token) => token.type)).toEqual([
+      "key",
+      "equals",
+      "value",
+    ]);
+  });
 });

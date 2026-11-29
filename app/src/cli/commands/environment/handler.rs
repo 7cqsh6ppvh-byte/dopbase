@@ -7,15 +7,20 @@ use crate::cli::{
 use crate::cli::{output, prompt};
 use crate::constants::api as api_paths;
 use crate::models::SecretInput;
+use crate::modules::secrets::model::{SecretFile, SecretFileInput};
 use anyhow::{Context, Result, bail};
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use zeroize::Zeroize;
 
 #[derive(Deserialize)]
 struct CloneExport {
   entries: Vec<SecretInput>,
+  /// Which entries are files. An older server leaves it out.
+  #[serde(default)]
+  files: BTreeMap<String, SecretFile>,
 }
 
 #[derive(Serialize)]
@@ -24,6 +29,9 @@ struct CloneImport<'a> {
   mode: &'static str,
   dry_run: bool,
   entries: &'a [SecretInput],
+  /// The file tags of the source, so a cloned file stays a file.
+  #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+  files: BTreeMap<&'a str, SecretFileInput>,
 }
 
 struct SensitiveEntries(Vec<SecretInput>);
@@ -270,8 +278,8 @@ async fn clone_environment(
     .request(Method::POST, &api_paths::secrets::export(source_id), None)
     .await
     .and_then(parse_clone_export);
-  let entries = match export {
-    Ok(entries) => SensitiveEntries(entries),
+  let (entries, files) = match export {
+    Ok(export) => (SensitiveEntries(export.entries), export.files),
     Err(error) => {
       return Err(
         rollback_clone(
@@ -289,6 +297,18 @@ async fn clone_environment(
     mode: "merge",
     dry_run: false,
     entries: entries.as_slice(),
+    files: files
+      .iter()
+      .map(|(key, file)| {
+        (
+          key.as_str(),
+          SecretFileInput {
+            name: file.name.clone(),
+            encoding: file.encoding,
+          },
+        )
+      })
+      .collect(),
   };
   if let Err(error) = api
     .request_json(
@@ -411,9 +431,8 @@ async fn rollback_clone(
   }
 }
 
-fn parse_clone_export(value: Value) -> Result<Vec<SecretInput>> {
+fn parse_clone_export(value: Value) -> Result<CloneExport> {
   serde_json::from_value::<CloneExport>(value)
-    .map(|export| export.entries)
     .context("source export response did not contain valid entries")
 }
 

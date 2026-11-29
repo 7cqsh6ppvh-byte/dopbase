@@ -479,9 +479,9 @@ test(
     });
     await step("The messages count down the tries left", async () => {
       expect(messages[0]).toBe("Email or password is wrong.");
-      expect(messages[1]).toMatch(/3 more tries, then a 15-minute pause/);
-      expect(messages[2]).toMatch(/2 more tries, then a 15-minute pause/);
-      expect(messages[3]).toMatch(/1 more try, then a 15-minute pause/);
+      expect(messages[1]).toMatch(/3 more tries, then a 5-minute pause/);
+      expect(messages[2]).toMatch(/2 more tries, then a 5-minute pause/);
+      expect(messages[3]).toMatch(/1 more try, then a 5-minute pause/);
     });
     await step("The right password is now 429 with a wait", async () => {
       const result = await login(person.password);

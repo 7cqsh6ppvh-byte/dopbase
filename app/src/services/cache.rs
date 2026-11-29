@@ -4,7 +4,7 @@ use std::{
   time::{Duration, Instant},
 };
 
-const WINDOW: Duration = Duration::from_secs(15 * 60);
+const WINDOW: Duration = Duration::from_secs(5 * 60);
 const MAX_FAILURES: u32 = 5;
 const MAX_ENTRIES: usize = 10_000;
 // Only locked buckets can push the map past MAX_ENTRIES. Past this ceiling

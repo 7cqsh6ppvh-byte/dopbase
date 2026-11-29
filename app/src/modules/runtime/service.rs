@@ -77,6 +77,7 @@ pub async fn secrets(
       project: env.project_name,
       environment: env.name,
       environment_id: env.id,
+      files: secrets::service::file_map(&snapshot.rows),
       revision: snapshot.revision,
       entries,
     },

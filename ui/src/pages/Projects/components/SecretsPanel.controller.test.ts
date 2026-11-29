@@ -14,6 +14,8 @@ import { useAuthStore } from "~/stores/auth.store";
 
 vi.mock("~/services/secrets.api");
 vi.mock("~/services/auth.api");
+const saveBlob = vi.hoisted(() => vi.fn());
+vi.mock("~/utils/download", () => ({ saveBlob }));
 
 beforeEach(() => {
   freshPinia();
@@ -27,6 +29,7 @@ beforeEach(() => {
   vi.mocked(secretsApi.importSecrets).mockReset();
   vi.mocked(secretsApi.listSecrets).mockResolvedValue([]);
   vi.mocked(authApi.reauthenticate).mockReset();
+  saveBlob.mockReset();
 });
 
 const metadata = {
@@ -40,6 +43,15 @@ function makeController(environmentId = "env_1") {
   return mountController(() => useSecretsPanelController(ref(environmentId)))
     .controller;
 }
+
+/** A certificate stored from a file, as the listing describes it. */
+const certificate = {
+  key: "TLS_CERT",
+  version: 1,
+  createdAt: "2026-08-28T00:00:00Z",
+  updatedAt: "2026-08-28T00:00:00Z",
+  file: { name: "server.pem", encoding: "text" as const, size: 1740 },
+};
 
 const storedLayout = "# app\nDATABASE_URL=\nAPI_KEY=\n";
 const exported = {
@@ -141,6 +153,7 @@ describe("useSecretsPanelController", () => {
       expect(c.revealedKey.value).toBe("DATABASE_URL");
       expect(c.revealedValue.value).toBe("postgres://secret");
       expect(c.revealedValue.value).not.toContain("undefined");
+      expect(c.revealedFile.value).toBeNull();
       // The plaintext lives in this controller only, never in the cache.
       expect(cacheContents()).not.toContain("postgres://secret");
 
@@ -248,6 +261,81 @@ describe("useSecretsPanelController", () => {
     await vi.waitFor(() => expect(c.secrets.value).toEqual([metadata]));
   });
 
+  it("setSecret sends the file tag with a value that came from a file", async () => {
+    vi.mocked(secretsApi.setSecret).mockResolvedValueOnce(certificate);
+    const c = makeController();
+
+    await c.setSecret("TLS_CERT", "-----BEGIN CERTIFICATE-----\n", {
+      name: "server.pem",
+      encoding: "text",
+    });
+
+    expect(secretsApi.setSecret).toHaveBeenCalledWith(
+      "env_1",
+      "TLS_CERT",
+      "-----BEGIN CERTIFICATE-----\n",
+      { file: { name: "server.pem", encoding: "text" } },
+    );
+  });
+
+  it("reveals a file with its tag and drops both when hidden", async () => {
+    vi.mocked(secretsApi.revealSecret).mockResolvedValueOnce({
+      key: "TLS_CERT",
+      value: "-----BEGIN CERTIFICATE-----\n",
+      version: 1,
+      file: certificate.file,
+    });
+    const c = makeController();
+
+    await c.reveal("TLS_CERT");
+    expect(c.revealedFile.value).toEqual(certificate.file);
+
+    // The revealed file downloads from the page, without another read.
+    c.downloadRevealed();
+    expect(secretsApi.revealSecret).toHaveBeenCalledTimes(1);
+    const [blob, name] = saveBlob.mock.calls[0] as [Blob, string];
+    expect(name).toBe("server.pem");
+    expect(await blob.text()).toBe("-----BEGIN CERTIFICATE-----\n");
+
+    c.hideRevealed();
+    expect(c.revealedValue.value).toBeNull();
+    expect(c.revealedFile.value).toBeNull();
+
+    // Nothing is revealed any more, so there is nothing to save.
+    c.downloadRevealed();
+    expect(saveBlob).toHaveBeenCalledTimes(1);
+  });
+
+  it("downloads a binary file decoded, under its own name, without showing it", async () => {
+    const bytes = [0xfe, 0xed, 0xfe, 0xed, 0x00, 0x02];
+    vi.mocked(secretsApi.revealSecret).mockResolvedValueOnce({
+      key: "ANDROID_KEYSTORE",
+      value: btoa(String.fromCharCode(...bytes)),
+      version: 1,
+      file: { name: "release.jks", encoding: "base64", size: bytes.length },
+    });
+    const c = makeController();
+
+    await c.downloadFile("ANDROID_KEYSTORE");
+
+    expect(saveBlob).toHaveBeenCalledTimes(1);
+    const [blob, name] = saveBlob.mock.calls[0] as [Blob, string];
+    expect(name).toBe("release.jks");
+    expect(Array.from(new Uint8Array(await blob.arrayBuffer()))).toEqual(bytes);
+    expect(c.revealedKey.value).toBeNull();
+    expect(c.actionError.value).toBeNull();
+  });
+
+  it("says so when a download fails", async () => {
+    vi.mocked(secretsApi.revealSecret).mockRejectedValueOnce(new Error("down"));
+    const c = makeController();
+
+    await c.downloadFile("ANDROID_KEYSTORE");
+
+    expect(saveBlob).not.toHaveBeenCalled();
+    expect(c.actionError.value).toBe("Could not download the file.");
+  });
+
   it("deleteSecret clears a revealed value for the same key", async () => {
     vi.mocked(secretsApi.revealSecret).mockResolvedValueOnce({
       key: "A",
@@ -340,9 +428,14 @@ describe("useSecretsPanelController — .env editor", () => {
     );
     await opening;
     expect(c.editorOpen.value).toBe(true);
+    // The editor asks for text secrets only.
+    expect(secretsApi.exportSecrets).toHaveBeenCalledWith("env_1", {
+      files: "exclude",
+    });
     expect(c.editorContent.value).toBe(
       "# app\nDATABASE_URL=postgres://secret\nAPI_KEY=k-123\n",
     );
+    expect(c.editorHiddenFiles.value).toEqual([]);
     expect(c.editorDirty.value).toBe(false);
     expect(cacheContents()).not.toContain("postgres://secret");
     expect(cacheContents()).not.toContain("k-123");
@@ -356,6 +449,31 @@ describe("useSecretsPanelController — .env editor", () => {
     expect(c.editorContent.value).toBe(
       "DATABASE_URL=postgres://secret\nAPI_KEY=k-123",
     );
+  });
+
+  it("openEditor leaves file secrets out, even one whose key still has a layout slot", async () => {
+    vi.mocked(secretsApi.listSecrets).mockResolvedValue([
+      metadata,
+      certificate,
+    ]);
+    // TLS_CERT was plain text when this layout was saved.
+    vi.mocked(secretsApi.getEnvLayout).mockResolvedValue({
+      layout: "# app\nDATABASE_URL=\nTLS_CERT=\n",
+    });
+    vi.mocked(secretsApi.exportSecrets).mockResolvedValue({
+      revision: "revision-1",
+      envLayout: null,
+      entries: [{ key: "DATABASE_URL", value: "postgres://secret" }],
+    });
+    const c = makeController();
+    await vi.waitFor(() => expect(c.secrets.value).toHaveLength(2));
+
+    await c.openEditor();
+
+    expect(c.editorContent.value).toBe(
+      "# app\nDATABASE_URL=postgres://secret\n",
+    );
+    expect(c.editorHiddenFiles.value).toEqual(["TLS_CERT"]);
   });
 
   it("openEditor surfaces load failures and leaves the buffer empty", async () => {
@@ -437,6 +555,26 @@ describe("useSecretsPanelController — .env editor save flow", () => {
     expect(secretsApi.importSecrets).not.toHaveBeenCalled();
   });
 
+  it("saveDraft is blocked by a typed key that belongs to a hidden file secret", async () => {
+    vi.mocked(secretsApi.listSecrets).mockResolvedValue([
+      metadata,
+      certificate,
+    ]);
+    mockEditorLoad();
+    const c = makeController();
+    await vi.waitFor(() => expect(c.secrets.value).toHaveLength(2));
+    await c.openEditor();
+
+    c.editorContent.value = "# app\nDATABASE_URL=x\nTLS_CERT=typed\n";
+
+    expect(c.editorIssues.value).toEqual([
+      { line: 3, message: "TLS_CERT is a file secret. Change it in Table." },
+    ]);
+    expect(c.editorCanSave.value).toBe(false);
+    expect(await c.saveDraft()).toBe(false);
+    expect(secretsApi.importSecrets).not.toHaveBeenCalled();
+  });
+
   it("saveDraft is blocked while the buffer is clean", async () => {
     mockEditorLoad();
     const c = makeController();
@@ -476,6 +614,8 @@ describe("useSecretsPanelController — .env editor save flow", () => {
       {
         mode: "replace",
         dryRun: true,
+        // The editor never shows file secrets, so the server must keep them.
+        keepFiles: true,
         entries: [
           { key: "DATABASE_URL", value: "new-value" },
           { key: "API_KEY", value: "k-123" },
@@ -492,6 +632,7 @@ describe("useSecretsPanelController — .env editor save flow", () => {
       {
         mode: "replace",
         dryRun: false,
+        keepFiles: true,
         entries: [
           { key: "DATABASE_URL", value: "new-value" },
           { key: "API_KEY", value: "k-123" },

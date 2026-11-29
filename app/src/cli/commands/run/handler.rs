@@ -1,5 +1,6 @@
 use super::RunArgs;
 use super::cache::{self as runtime_cache, RuntimeSource};
+use super::mount;
 use super::selection::{SelectionOptions, select};
 use crate::cli::{client, local_config};
 use crate::constants::{config::ENV_RUN_ENVIRONMENT, tokens::RUNNER_TOKEN_PREFIX};
@@ -15,12 +16,14 @@ pub(crate) async fn execute(
     only,
     allow_missing,
     preserve_env,
+    mount,
     command,
   } = args;
   let options = SelectionOptions {
     only,
     allow_missing,
     preserve_env,
+    mount,
   };
   let api = client::any_authenticated_client(server).await?;
   // A runner token reaches one environment, so the token decides it.
@@ -106,11 +109,17 @@ pub(crate) async fn execute(
       selection.preserved.join(", ")
     );
   }
-  let injected = if selection.inject.len() == loaded_count {
+  let delivered = selection.inject.len() + selection.mount.len();
+  let mut injected = if delivered == loaded_count {
     format!("{loaded_count} key(s)")
   } else {
-    format!("{} of {loaded_count} key(s)", selection.inject.len())
+    format!("{delivered} of {loaded_count} key(s)")
   };
+  match selection.mount.len() {
+    0 => {}
+    1 => injected.push_str(", 1 as a file"),
+    count => injected.push_str(&format!(", {count} as files")),
+  }
   // A runner token's output usually lands in CI logs, so it keeps the
   // token's environment to itself.
   if runner {
@@ -123,6 +132,11 @@ pub(crate) async fn execute(
       loaded.environment_id,
       loaded.source.as_str(),
     );
+  }
+  if !selection.mount.is_empty() {
+    // Dopbase stays alive as the parent here: it writes the files, runs the
+    // child, and deletes them when the child ends.
+    return mount::run(&command, selection.inject, &selection.mount, &loaded.files).await;
   }
   let program = command.first().context("run requires a child command")?;
   let mut child_command = tokio::process::Command::new(program);

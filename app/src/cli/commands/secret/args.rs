@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use clap::Subcommand;
 
 use crate::constants::help::ENVIRONMENT_ARG_HELP;
@@ -10,7 +12,7 @@ pub enum SecretCommand {
     #[arg(value_name = "ENVIRONMENT_REF", help = ENVIRONMENT_ARG_HELP)]
     environment: String,
   },
-  /// Set a secret through a masked prompt or read it from standard input.
+  /// Set a secret through a masked prompt, from standard input, or from a file.
   #[command(after_help = SET_HELP)]
   Set {
     #[arg(value_name = "ENVIRONMENT_REF", help = ENVIRONMENT_ARG_HELP)]
@@ -20,6 +22,9 @@ pub enum SecretCommand {
     /// Read until EOF. In a terminal, finish with Ctrl+D (Ctrl+Z then Enter on Windows).
     #[arg(long)]
     stdin: bool,
+    /// Store this file. A binary file is base64-encoded for you.
+    #[arg(long, value_name = "PATH", conflicts_with = "stdin")]
+    file: Option<PathBuf>,
   },
   /// Show secret metadata, or print its value with --reveal.
   #[command(after_help = GET_HELP)]
@@ -31,6 +36,13 @@ pub enum SecretCommand {
     /// Print the actual value after interactive password confirmation.
     #[arg(long)]
     reveal: bool,
+    /// Write the value to this file instead of printing it. A file secret
+    /// comes back as the original file.
+    #[arg(long, value_name = "PATH", requires = "reveal")]
+    output: Option<PathBuf>,
+    /// Overwrite the output file if it already exists.
+    #[arg(long, requires = "output")]
+    force: bool,
     /// Show an earlier version instead of the current one.
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(i64).range(1..))]
     version: Option<i64>,
@@ -85,8 +97,10 @@ pub(crate) const HELP: &str = "\
 Examples:
   dopbase secret list payment-service/production
   dopbase secret set payment-service/production API_KEY
+  dopbase secret set payment-service/production TLS_CERT --file ./server.pem
   dopbase secret get payment-service/production API_KEY
   dopbase secret get payment-service/production API_KEY --reveal
+  dopbase secret get payment-service/production TLS_CERT --reveal --output ./server.pem
   dopbase secret delete payment-service/production API_KEY
   dopbase secret history payment-service/production API_KEY
   dopbase secret rollback payment-service/production API_KEY
@@ -106,8 +120,14 @@ Examples:
   dopbase secret set payment-service/production API_KEY
   dopbase secret set payment-service/production API_KEY --stdin
   printf '%s' \"$API_KEY\" | dopbase secret set payment-service/production API_KEY --stdin
+  dopbase secret set payment-service/production TLS_CERT --file ./server.pem
+  dopbase secret set payment-service/production ANDROID_KEYSTORE --file ./release.jks
 
 Without --stdin, Dopbase uses a masked prompt and displays * for each character.
+
+With --file, Dopbase stores the file and remembers its name, in lower case
+with spaces turned into -. A text file is stored as it is. A binary file is stored as base64 text. A text file can be up
+to 64 KB and a binary file up to 48 KB.
 
 With --stdin, Dopbase reads the value until EOF. In a terminal, paste or type
 the value, then press Ctrl+D. On Windows, press Ctrl+Z, then Enter. Piped input
@@ -119,6 +139,12 @@ Examples:
   dopbase secret get payment-service/production API_KEY
   dopbase secret get payment-service/production API_KEY --reveal
   dopbase secret get payment-service/production API_KEY --version 3 --reveal
+  dopbase secret get payment-service/production TLS_CERT --reveal --output ./server.pem
+  dopbase secret get payment-service/production ANDROID_KEYSTORE --reveal --output ./release.jks --force
+
+With --output, Dopbase writes the value to a file only you can read. A file
+secret comes back as the original file, and a binary file is decoded first.
+An existing file is kept unless you pass --force.
 ";
 const HISTORY_HELP: &str = "\
 Examples:
