@@ -801,7 +801,8 @@ async fn bootstrap_restore_with_different_master_key() {
         &sso_nonce,
         &app::services::crypto::sso_client_secret_aad("sso_backup"),
       )
-      .unwrap(),
+      .unwrap()
+      .as_slice(),
     b"sso-client-secret"
   );
   let linked: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM user_identities")
@@ -1536,5 +1537,163 @@ async fn only_the_backup_upload_takes_a_large_body() {
     .unwrap();
   let response = router.clone().oneshot(request).await.unwrap();
   assert_eq!(response.status().as_u16(), 400);
+  state.db.close().await;
+}
+
+/// Sends a setup restore of `file` named `file_name` with `setup_token`.
+async fn setup_restore(
+  router: &Router,
+  setup_token: &str,
+  file_name: &str,
+  file: &[u8],
+) -> (u16, Value) {
+  let boundary = "dopbase-test-boundary";
+  let mut body = Vec::new();
+  body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
+  body.extend_from_slice(b"Content-Disposition: form-data; name=\"setup_token\"\r\n\r\n");
+  body.extend_from_slice(setup_token.as_bytes());
+  body.extend_from_slice(format!("\r\n--{boundary}\r\n").as_bytes());
+  body.extend_from_slice(
+    format!("Content-Disposition: form-data; name=\"file\"; filename=\"{file_name}\"\r\n")
+      .as_bytes(),
+  );
+  body.extend_from_slice(b"Content-Type: application/octet-stream\r\n\r\n");
+  body.extend_from_slice(file);
+  body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+  let request = Request::builder()
+    .method("POST")
+    .uri("/api/v1/bootstrap/restore")
+    .header(
+      header::CONTENT_TYPE,
+      format!("multipart/form-data; boundary={boundary}"),
+    )
+    .body(Body::from(body))
+    .unwrap();
+  let response = router.clone().oneshot(request).await.unwrap();
+  let status = response.status().as_u16();
+  let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+  (
+    status,
+    serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+  )
+}
+
+fn backup_files(dir: &std::path::Path) -> Vec<String> {
+  let mut names: Vec<String> = std::fs::read_dir(dir.join("backups"))
+    .map(|entries| {
+      entries
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect()
+    })
+    .unwrap_or_default();
+  names.sort();
+  names
+}
+
+#[tokio::test]
+async fn a_failed_setup_restore_can_be_retried_with_the_same_file() {
+  let (source_dir, _source, source_router, token) = admin_setup().await;
+  let (_, created, _) = call(
+    &source_router,
+    "POST",
+    "/api/v1/backups",
+    Some(&token),
+    Some(json!({ "name": "seed" })),
+  )
+  .await;
+  let key = created["data"]["key"].as_str().unwrap();
+  let (status, file, _) = call_raw(
+    &source_router,
+    "GET",
+    &format!("/api/v1/backups/{key}"),
+    Some(&token),
+  )
+  .await;
+  assert_eq!(status, 200);
+
+  let dir = TempDir::new().unwrap();
+  let config = ServerConfig {
+    data_dir: dir.path().to_path_buf(),
+    database_url: format!("sqlite://{}", dir.path().join("dopbase.db").display()),
+    master_key: app::config::MasterKeyConfig {
+      provider: "file".into(),
+      path: source_dir.path().join("master.key"),
+    },
+    features: app::services::features::Features::all(),
+    ..ServerConfig::default()
+  };
+  let state = server::build_setup_state(config).await.unwrap();
+  let router = server::router(state.clone());
+  let setup_token = state.setup.read().await.token.clone().unwrap();
+
+  // A missing live table makes the restore fail after its copy is saved.
+  // It has to be one the restore writes into by its `main.` name: with the
+  // backup attached, an unqualified name would find the backup's table.
+  sqlx::query("ALTER TABLE groups RENAME TO groups_away")
+    .execute(state.db.pool())
+    .await
+    .unwrap();
+  let (status, body) = setup_restore(&router, &setup_token, "seed.dop", &file).await;
+  assert_eq!(status, 500, "{body}");
+  assert!(backup_files(dir.path()).is_empty());
+  sqlx::query("ALTER TABLE groups_away RENAME TO groups")
+    .execute(state.db.pool())
+    .await
+    .unwrap();
+
+  // The retry runs, and its copy steps around a backup of the same name.
+  std::fs::write(dir.path().join("backups").join("seed.dop"), b"older").unwrap();
+  let (status, body) = setup_restore(&router, &setup_token, "seed.dop", &file).await;
+  assert_eq!(status, 200, "{body}");
+  assert_eq!(body["data"]["key"], "seed_1.dop");
+  assert_eq!(backup_files(dir.path()), ["seed.dop", "seed_1.dop"]);
+  let recorded: i64 = sqlx::query_scalar(
+    "SELECT COUNT(*) FROM audit_events WHERE action = 'backup.restored_bootstrap' AND resource_id = 'seed_1.dop'",
+  )
+  .fetch_one(state.db.pool())
+  .await
+  .unwrap();
+  assert_eq!(recorded, 1);
+  state.db.close().await;
+}
+
+#[tokio::test]
+async fn deleting_a_backup_that_cannot_be_recorded_keeps_the_file() {
+  let (dir, state, router, token) = admin_setup().await;
+  let (_, created, _) = call(
+    &router,
+    "POST",
+    "/api/v1/backups",
+    Some(&token),
+    Some(json!({ "name": "keep_me" })),
+  )
+  .await;
+  let key = created["data"]["key"].as_str().unwrap().to_owned();
+  let path = format!("/api/v1/backups/{key}");
+
+  sqlx::query("ALTER TABLE audit_events RENAME TO audit_events_away")
+    .execute(state.db.pool())
+    .await
+    .unwrap();
+  let (status, body, _) = call(&router, "DELETE", &path, Some(&token), None).await;
+  assert_eq!(status, 500, "{body}");
+  assert!(dir.path().join("backups").join(&key).exists());
+  sqlx::query("ALTER TABLE audit_events_away RENAME TO audit_events")
+    .execute(state.db.pool())
+    .await
+    .unwrap();
+
+  let (status, body, _) = call(&router, "DELETE", &path, Some(&token), None).await;
+  assert_eq!(status, 200, "{body}");
+  assert!(!dir.path().join("backups").join(&key).exists());
+  let recorded: i64 = sqlx::query_scalar(
+    "SELECT COUNT(*) FROM audit_events WHERE action = 'backup.deleted' AND resource_id = $1",
+  )
+  .bind(&key)
+  .fetch_one(state.db.pool())
+  .await
+  .unwrap();
+  assert_eq!(recorded, 1);
   state.db.close().await;
 }

@@ -188,3 +188,13 @@ impl DbClient {
     self.pool.close().await;
   }
 }
+
+/// Whether a write was refused by a UNIQUE or PRIMARY KEY constraint. sqlx
+/// reports the two as one kind and SQLite does not name the constraint, so
+/// use this only where a taken name is the one collision that happens in
+/// practice: ids are random and token hashes are SHA-256.
+pub fn is_unique_violation(error: &sqlx::Error) -> bool {
+  error
+    .as_database_error()
+    .is_some_and(|error| error.is_unique_violation())
+}

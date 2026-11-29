@@ -32,7 +32,7 @@ fn not_found() -> HttpError {
 }
 
 fn map_unique(error: sqlx::Error) -> HttpError {
-  if error.to_string().contains("UNIQUE") {
+  if crate::services::db::is_unique_violation(&error) {
     HttpError::conflict(
       "GROUP_ALREADY_EXISTS",
       "A group with this name already exists.",

@@ -128,7 +128,9 @@ fn provider_settings(
   Ok(ProviderSettings {
     issuer: row.issuer.clone(),
     client_id: row.client_id.clone(),
-    client_secret: String::from_utf8(secret).map_err(|_| HttpError::internal())?,
+    client_secret: std::str::from_utf8(&secret)
+      .map_err(|_| HttpError::internal())?
+      .to_owned(),
   })
 }
 
@@ -949,12 +951,6 @@ async fn sign_in_refusal(
   })
 }
 
-fn is_unique_violation(error: &sqlx::Error) -> bool {
-  error
-    .as_database_error()
-    .is_some_and(|error| error.is_unique_violation())
-}
-
 async fn login_identity(
   state: &AppState,
   flow: &FlowRow,
@@ -1021,7 +1017,9 @@ async fn login_identity(
       match inserted {
         Ok(_) => {}
         // The account already has another identity from this provider.
-        Err(error) if is_unique_violation(&error) => return Err(failure("already_linked")),
+        Err(error) if crate::services::db::is_unique_violation(&error) => {
+          return Err(failure("already_linked"));
+        }
         Err(error) => return Err(error.into()),
       }
       common::audit(
@@ -1103,7 +1101,7 @@ async fn link_identity(
       .await;
       match inserted {
         Ok(_) => {}
-        Err(error) if is_unique_violation(&error) => {
+        Err(error) if crate::services::db::is_unique_violation(&error) => {
           return Err(Failure {
             target,
             reason: "already_linked",

@@ -20,17 +20,100 @@ const BACKUP_EXTENSION: &str = ".dop";
 pub use super::snapshot::PreservedAdmin;
 use super::{snapshot, upgrade::UpgradeReport};
 
+/// Where backups live. [`write_backup`] creates the folder on first use.
 pub fn backup_dir(state: &AppState) -> PathBuf {
-  let dir = state.config.data_dir.join(BACKUP_DIR_NAME);
-  if !dir.exists() {
-    let _ = fs::create_dir_all(&dir);
-    #[cfg(unix)]
-    {
-      use std::os::unix::fs::PermissionsExt;
-      let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
+  state.config.data_dir.join(BACKUP_DIR_NAME)
+}
+
+/// Writes a new backup file, creating the folder (owner only) on first use.
+/// Runs off the async workers: the write and its fsync cover up to 250 MB.
+pub(crate) async fn write_backup(
+  path: PathBuf,
+  bytes: Vec<u8>,
+) -> Result<(), HttpError> {
+  let written = tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
+    if let Some(dir) = path.parent().filter(|dir| !dir.exists()) {
+      fs::create_dir_all(dir)?;
+      #[cfg(unix)]
+      {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+      }
+    }
+    private_file::write(&path, &bytes, false)
+  })
+  .await;
+  match written {
+    Ok(Ok(())) => Ok(()),
+    Ok(Err(error)) => {
+      tracing::error!(error = format!("{error:#}"), "failed to write backup file");
+      Err(HttpError::internal())
+    }
+    Err(error) => {
+      tracing::error!(%error, "the backup write task failed");
+      Err(HttpError::internal())
     }
   }
-  dir
+}
+
+/// Removes a backup file that a failed step left behind. A failure is only
+/// logged: the caller is already answering with the error that led here.
+pub(crate) fn remove_leftover(path: &std::path::Path) {
+  if let Err(error) = fs::remove_file(path) {
+    tracing::warn!(%error, path = %path.display(), "a leftover backup file could not be removed");
+  }
+}
+
+/// `base.dop` in `dir`, or `base_1.dop` and so on when that is taken.
+pub(crate) fn free_key(
+  dir: &std::path::Path,
+  base: &str,
+) -> String {
+  let mut key = format!("{base}{BACKUP_EXTENSION}");
+  let mut counter = 1;
+  while dir.join(&key).exists() {
+    key = format!("{base}_{counter}{BACKUP_EXTENSION}");
+    counter += 1;
+  }
+  key
+}
+
+/// The backups in `dir`, newest first. Reads the folder, so it runs on the
+/// blocking pool.
+fn read_backups(dir: &std::path::Path) -> Vec<BackupItem> {
+  let mut items = Vec::new();
+  if let Ok(entries) = fs::read_dir(dir) {
+    for entry in entries.flatten() {
+      let path = entry.path();
+      if path.is_file()
+        && path
+          .extension()
+          .and_then(|ext| ext.to_str())
+          .is_some_and(|ext| ext == "dop")
+      {
+        let key = entry.file_name().to_string_lossy().to_string();
+        if sanitize_key(&key).is_err() {
+          continue;
+        }
+        if let Ok(meta) = entry.metadata() {
+          let size = meta.len();
+          let created_at = meta
+            .modified()
+            .or_else(|_| meta.created())
+            .map(|t| chrono::DateTime::<Utc>::from(t).stamp())
+            .unwrap_or_else(|_| Utc::now().stamp());
+          items.push(BackupItem {
+            key,
+            size,
+            created_at,
+            upgrade: None,
+          });
+        }
+      }
+    }
+  }
+  items.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+  items
 }
 
 pub fn sanitize_key(key: &str) -> Result<String, HttpError> {
@@ -67,42 +150,12 @@ pub async fn list(
 ) -> Result<Vec<BackupItem>, HttpError> {
   require_capability(identity, Capability::InstanceBackup)?;
   let dir = backup_dir(state);
-  let mut items = Vec::new();
-
-  if let Ok(entries) = fs::read_dir(&dir) {
-    for entry in entries.flatten() {
-      let path = entry.path();
-      if path.is_file()
-        && path
-          .extension()
-          .and_then(|ext| ext.to_str())
-          .is_some_and(|ext| ext == "dop")
-      {
-        let key = entry.file_name().to_string_lossy().to_string();
-        if sanitize_key(&key).is_err() {
-          continue;
-        }
-        if let Ok(meta) = entry.metadata() {
-          let size = meta.len();
-          let created_at = meta
-            .modified()
-            .or_else(|_| meta.created())
-            .map(|t| chrono::DateTime::<Utc>::from(t).stamp())
-            .unwrap_or_else(|_| Utc::now().stamp());
-          items.push(BackupItem {
-            key,
-            size,
-            created_at,
-            upgrade: None,
-          });
-        }
-      }
-    }
-  }
-
-  // Sort descending by created_at (newest first)
-  items.sort_by(|a, b| b.created_at.cmp(&a.created_at));
-  Ok(items)
+  tokio::task::spawn_blocking(move || read_backups(&dir))
+    .await
+    .map_err(|error| {
+      tracing::error!(%error, "listing backups failed");
+      HttpError::internal()
+    })
 }
 
 pub async fn create(
@@ -131,13 +184,8 @@ pub async fn create(
 
   let encrypted = snapshot::create(state, &key).await?;
 
-  // Atomically write file
-  private_file::write(&file_path, &encrypted, false).map_err(|error| {
-    tracing::error!(%error, "failed to write backup file");
-    HttpError::internal()
-  })?;
-
   let size = encrypted.len() as u64;
+  write_backup(file_path.clone(), encrypted).await?;
   let created_at = Utc::now().stamp();
 
   // A backup nobody can see being made doesn't stay.
@@ -155,7 +203,7 @@ pub async fn create(
   )
   .await
   {
-    let _ = fs::remove_file(&file_path);
+    remove_leftover(&file_path);
     return Err(error.into());
   }
 
@@ -210,7 +258,7 @@ pub async fn upload(
   identity: &AuthIdentity,
   file_name: &str,
   bytes: Vec<u8>,
-  provided_master_key: Option<&[u8]>,
+  provided_master_key: Option<&crate::services::crypto::MasterKey>,
 ) -> Result<BackupItem, HttpError> {
   let (admin_id, email) = require_capability(identity, Capability::InstanceBackup)?;
 
@@ -244,7 +292,7 @@ pub async fn upload(
   // 2. Check it the way a restore would: unpack, upgrade a 0.1.x backup,
   // migrate, check integrity, and re-key it to this server. A backup that
   // needed none of that is kept byte for byte.
-  let prepared = snapshot::prepare(state, opened.archive, opened.rekey_from.as_deref()).await?;
+  let prepared = snapshot::prepare(state, opened.archive, opened.rekey_from.as_ref()).await?;
   let upgrade = prepared.upgrade.clone();
   let final_bytes = if needs_rekey || upgrade.is_some() {
     snapshot::seal(state, &prepared, file_name).await?
@@ -262,20 +310,11 @@ pub async fn upload(
     format!("uploaded_backup_{timestamp}")
   });
 
-  let mut target_key = format!("{safe_base}.dop");
-  let mut counter = 1;
-  while dir.join(&target_key).exists() {
-    target_key = format!("{safe_base}_{counter}.dop");
-    counter += 1;
-  }
+  let target_key = free_key(&dir, &safe_base);
 
   let target_path = dir.join(&target_key);
-  private_file::write(&target_path, &final_bytes, false).map_err(|error| {
-    tracing::error!(%error, "failed to save uploaded backup");
-    HttpError::internal()
-  })?;
-
   let size = final_bytes.len() as u64;
+  write_backup(target_path.clone(), final_bytes).await?;
   let created_at = Utc::now().stamp();
 
   let recorded = common::audit_standalone(
@@ -297,7 +336,7 @@ pub async fn upload(
   )
   .await;
   if let Err(error) = recorded {
-    let _ = fs::remove_file(&target_path);
+    remove_leftover(&target_path);
     return Err(error.into());
   }
 
@@ -313,7 +352,7 @@ pub async fn restore(
   state: &AppState,
   identity: &AuthIdentity,
   key: &str,
-  provided_master_key: Option<&[u8]>,
+  provided_master_key: Option<&crate::services::crypto::MasterKey>,
 ) -> Result<Option<UpgradeReport>, HttpError> {
   require_recent_auth(identity)?;
   let (admin_id, email) = require_capability(identity, Capability::InstanceBackup)?;
@@ -346,7 +385,7 @@ pub async fn restore(
     }
   };
 
-  let prepared = snapshot::prepare(state, opened.archive, opened.rekey_from.as_deref()).await?;
+  let prepared = snapshot::prepare(state, opened.archive, opened.rekey_from.as_ref()).await?;
   let details = match &prepared.upgrade {
     Some(report) => serde_json::json!({
       "upgradedFrom": report.upgraded_from,
@@ -396,13 +435,11 @@ pub async fn delete(
     ));
   }
 
-  fs::remove_file(&file_path).map_err(|error| {
-    tracing::error!(%error, "failed to delete backup file");
-    HttpError::internal()
-  })?;
-
-  common::audit_standalone(
-    state.db.pool(),
+  // Recorded first, removed second, committed last: a deletion that can't
+  // be recorded leaves the file alone.
+  let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
+  common::audit(
+    &mut tx,
     identity.audit_actor_type(),
     Some(admin_id),
     Some(email),
@@ -414,6 +451,14 @@ pub async fn delete(
     serde_json::json!({ "key": safe_key }),
   )
   .await?;
+  fs::remove_file(&file_path).map_err(|error| {
+    tracing::error!(%error, "failed to delete backup file");
+    HttpError::internal()
+  })?;
+  if let Err(error) = tx.commit().await {
+    tracing::error!(%error, key = %safe_key, "a deleted backup could not be recorded");
+    return Err(error.into());
+  }
 
   Ok(())
 }

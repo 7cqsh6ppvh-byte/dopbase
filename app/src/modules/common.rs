@@ -78,9 +78,16 @@ pub fn has_password(encoded: &str) -> bool {
 /// A real hash to verify against when an account is missing or has no
 /// password, so a failed login takes as long either way and its timing
 /// does not reveal which emails have accounts or passwords.
-fn dummy_hash() -> &'static str {
-  static HASH: OnceLock<String> = OnceLock::new();
-  HASH.get_or_init(|| hash_password("dopbase-timing-equalizer").unwrap_or_default())
+async fn dummy_hash() -> Result<&'static str, HttpError> {
+  static HASH: tokio::sync::OnceCell<String> = tokio::sync::OnceCell::const_new();
+  // Made once, on the blocking pool under the same four permits as every
+  // other hash. A failure is returned and never stored, so the next
+  // sign-in tries again.
+  HASH
+    .get_or_try_init(|| hash_password_async("dopbase-timing-equalizer".to_owned()))
+    .await
+    .map(String::as_str)
+    .inspect_err(|_| tracing::error!("the sign-in timing hash could not be made"))
 }
 
 /// Verify `value` against `encoded`, or against a dummy hash when there is
@@ -92,7 +99,8 @@ pub async fn verify_password_or_dummy(
   match encoded.filter(|encoded| has_password(encoded)) {
     Some(encoded) => verify_password_async(value, encoded).await,
     None => {
-      let _ = verify_password_async(value, dummy_hash().to_owned()).await?;
+      // Always "no match": only the time it takes matters.
+      verify_password_async(value, dummy_hash().await?.to_owned()).await?;
       Ok(false)
     }
   }

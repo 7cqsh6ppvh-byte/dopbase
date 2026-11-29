@@ -203,7 +203,7 @@ pub async fn restore_bootstrap(
   filename: &str,
   bytes: Vec<u8>,
   setup_token: &str,
-  provided_master_key: Option<&[u8]>,
+  provided_master_key: Option<&crate::services::crypto::MasterKey>,
 ) -> Result<BootstrapRestoreResponse, HttpError> {
   let attempt = reserve_setup_attempt(state).await?;
 
@@ -255,11 +255,17 @@ pub async fn restore_bootstrap(
   };
   let needs_rekey = opened.rekey_from.is_some();
 
-  let target_key = crate::modules::backups::service::sanitize_key(filename)
-    .unwrap_or_else(|_| format!("restore_{}.dop", chrono::Utc::now().format("%Y%m%d_%H%M%S")));
+  // The copy takes a free name, so a retry with the same file, or a
+  // backup of that name already here, never collides with it.
+  let backup_dir = crate::modules::backups::service::backup_dir(state);
+  let base = crate::modules::backups::service::sanitize_key(filename)
+    .ok()
+    .and_then(|key| key.strip_suffix(".dop").map(str::to_owned))
+    .unwrap_or_else(|| format!("restore_{}", chrono::Utc::now().format("%Y%m%d_%H%M%S")));
+  let target_key = crate::modules::backups::service::free_key(&backup_dir, &base);
 
   // 2. The same checks, upgrade and re-key as any other restore.
-  let prepared = snapshot::prepare(state, opened.archive, opened.rekey_from.as_deref()).await?;
+  let prepared = snapshot::prepare(state, opened.archive, opened.rekey_from.as_ref()).await?;
   let upgrade = prepared.upgrade.clone();
   // Keep a copy in the backup folder, keyed to this server.
   let final_bytes = if needs_rekey || upgrade.is_some() {
@@ -267,45 +273,32 @@ pub async fn restore_bootstrap(
   } else {
     opened.file
   };
-  let backup_dir = crate::modules::backups::service::backup_dir(state);
-  crate::utils::private_file::write(&backup_dir.join(&target_key), &final_bytes, false).map_err(
-    |error| {
-      tracing::error!(%error, "failed to save the restored backup");
-      HttpError::internal()
-    },
-  )?;
+  let size = final_bytes.len() as u64;
+  let copy = backup_dir.join(&target_key);
+  crate::modules::backups::service::write_backup(copy.clone(), final_bytes).await?;
 
-  snapshot::apply(
+  // The event is recorded in the restore's own transaction.
+  let applied = snapshot::apply(
     state,
     &prepared,
     None,
     snapshot::RestoreRecord {
       key: &target_key,
-      details: serde_json::json!({}),
+      details: serde_json::json!({
+        "backup": target_key,
+        "size": size,
+        "rekeyed": needs_rekey,
+        "upgradedFrom": upgrade.as_ref().map(|report| report.upgraded_from.as_str()),
+        "upgrade": upgrade,
+      }),
     },
   )
-  .await?;
-
-  // Audit event for bootstrap restore
-  common::audit_standalone(
-    state.db.pool(),
-    "bootstrap",
-    None,
-    None,
-    crate::services::events::Action::BackupRestoredBootstrap,
-    None,
-    None,
-    Some("backup"),
-    Some(&target_key),
-    serde_json::json!({
-      "backup": target_key,
-      "size": final_bytes.len(),
-      "rekeyed": needs_rekey,
-      "upgradedFrom": upgrade.as_ref().map(|report| report.upgraded_from.as_str()),
-      "upgrade": upgrade,
-    }),
-  )
-  .await?;
+  .await;
+  if let Err(error) = applied {
+    // Nothing was restored, so the copy goes too and a retry starts clean.
+    crate::modules::backups::service::remove_leftover(&copy);
+    return Err(error);
+  }
 
   // Close bootstrap window
   setup.token = None;
@@ -315,7 +308,7 @@ pub async fn restore_bootstrap(
     message: "Backup restored successfully.".to_string(),
     restored: true,
     key: target_key,
-    size: final_bytes.len() as u64,
+    size,
     upgrade,
   })
 }

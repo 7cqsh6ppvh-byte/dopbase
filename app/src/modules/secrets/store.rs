@@ -177,8 +177,16 @@ pub async fn require_room(
     query = query.bind(*key);
   }
   let (others, other_bytes) = query.fetch_one(&mut *conn).await?;
-  let count = usize::try_from(others).unwrap_or_default() + written.len();
-  let bytes = usize::try_from(other_bytes).unwrap_or_default() + written.values().sum::<usize>();
+  // A negative count or total means a damaged row, and reading it as 0
+  // would let the limits pass.
+  let stored = |value: i64, what: &'static str| {
+    usize::try_from(value).map_err(|_| {
+      tracing::error!(value, what, environment_id, "a stored size is negative");
+      HttpError::internal()
+    })
+  };
+  let count = stored(others, "secret count")? + written.len();
+  let bytes = stored(other_bytes, "byte total")? + written.values().sum::<usize>();
   if count > MAX_SECRETS_PER_ENVIRONMENT {
     return Err(count_limit());
   }

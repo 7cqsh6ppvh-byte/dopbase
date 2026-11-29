@@ -71,6 +71,13 @@ All notable changes to Dopbase are documented in this file.
   bar and revealed values, the `.env` editor's problem list, token expiry
   fields, role settings, and the errors under fields and forms. With reduced
   motion turned on in your system, they appear at once.
+- A session records its last use at most once a minute, as tokens do, so
+  page loads no longer queue for the database. An idle session can end up to
+  a minute early.
+- Audit retention removes at most 5,000 records per pass. A larger backlog is
+  archived as several files, each with its own `audit.pruned` record.
+- Writing a large backup and opening the **Status** page no longer hold up
+  other requests.
 
 ### Fixed
 
@@ -79,6 +86,28 @@ All notable changes to Dopbase are documented in this file.
 - The sign-in page no longer jumps when the form appears. The placeholder
   shown while it loads now has the form's shape, and so does the recovery
   key's placeholder on setup.
+- A factory reset that couldn't remove its marker file answered `200`, and the
+  next restart asked for setup again. It fails, and the server answers `503`
+  until `dopbase server setup` finishes the reset.
+- Renaming a custom role, or editing its description, removed capabilities
+  this version doesn't know.
+- Two deletes of the same custom role at once both answered `200` and
+  recorded `role.deleted` twice. The second answers `404`.
+- Restore during setup can be retried with the same file after a failed try,
+  and a backup of the same name already there no longer blocks it.
+- Restore during setup records its audit event together with the restore.
+  Before, a failed record left the data restored and setup still open.
+- Deleting a backup keeps the file when the deletion can't be recorded.
+- A secret with a damaged stored nonce answers `500`. Before, the request
+  was dropped.
+
+### Security
+
+- Changing secrets, environments or projects, and creating a runner token,
+  check the caller's access in the same transaction as the write. Before, a
+  grant removed at that moment still allowed one write.
+- The first sign-in for an unknown email is hashed in the same worker pool as
+  every other sign-in.
 
 ### Note
 

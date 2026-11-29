@@ -55,6 +55,19 @@ async fn environment(
 ) -> Result<crate::modules::environments::model::EnvironmentResponse, HttpError> {
   crate::modules::environments::service::authorize(state, identity, id, needed).await
 }
+
+/// Like [`environment`], on the caller's write transaction, so a grant
+/// revoked a moment ago is seen.
+async fn environment_in(
+  conn: &mut sqlx::SqliteConnection,
+  identity: &AuthIdentity,
+  id: &str,
+  needed: Level,
+) -> Result<crate::modules::environments::model::EnvironmentResponse, HttpError> {
+  crate::modules::environments::service::authorize_in(conn, identity, id, needed)
+    .await
+    .map(|(environment, _)| environment)
+}
 pub async fn list(
   state: &AppState,
   identity: &AuthIdentity,
@@ -95,8 +108,9 @@ pub async fn set(
     .map(|file| store::file_tag(file, &input.value))
     .transpose()?;
   let account = require_account(identity)?;
-  let env = environment(state, identity, id, Level::Write).await?;
   let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
+  // Checked under the write lock, so a grant revoked a moment ago is seen.
+  let env = environment_in(&mut tx, identity, id, Level::Write).await?;
   let current = current_version(&mut tx, id, &key).await?;
   let existed = current.is_some();
   if request.create_only && existed {
@@ -207,20 +221,22 @@ pub async fn copy(
   if request.from == id {
     return Err(copy_source_invalid("Copy from a different environment."));
   }
-  let target = environment(state, identity, id, Level::Write).await?;
-  let source = environment(state, identity, &request.from, Level::Read).await?;
+  let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
+  // Both checks and the source read run under the write lock, so a grant
+  // revoked a moment ago is seen.
+  let target = environment_in(&mut tx, identity, id, Level::Write).await?;
+  let source = environment_in(&mut tx, identity, &request.from, Level::Read).await?;
   if source.project_id != target.project_id {
     return Err(copy_source_invalid(
       "Copy from an environment in the same project.",
     ));
   }
-  let row = repository::find(state.db.pool(), &source.id, &key)
+  let row = repository::find(&mut *tx, &source.id, &key)
     .await?
     .ok_or_else(secret_not_found)?;
   let value = Zeroizing::new(decrypt_row(state, &source.id, &row)?);
   // A copied file stays a file.
   let file = row.file.file();
-  let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
   let current = current_version(&mut tx, id, &key).await?;
   if current.as_ref().map(|(version, _)| *version) != request.expected_version {
     return Err(version_conflict());
@@ -286,23 +302,24 @@ pub async fn copy_many(
   if keys.len() > MAX_SECRETS_PER_ENVIRONMENT {
     return Err(secret_count_limit());
   }
-  let target = environment(state, identity, id, Level::Write).await?;
   let needed = if request.values {
     Level::Read
   } else {
     Level::Metadata
   };
-  let source = environment(state, identity, &request.from, needed).await?;
+  // The checks and the source read run in the write transaction, so a
+  // grant revoked a moment ago is seen, and what is copied and the versions
+  // the audit event records are the source as it is at the write. Only the
+  // chosen keys are read, and ciphertext only when values are copied, since
+  // the write lock is held meanwhile.
+  let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
+  let target = environment_in(&mut tx, identity, id, Level::Write).await?;
+  let source = environment_in(&mut tx, identity, &request.from, needed).await?;
   if source.project_id != target.project_id {
     return Err(copy_source_invalid(
       "Copy from an environment in the same project.",
     ));
   }
-  // The source is read in the write transaction, so what is copied and the
-  // versions the audit event records are the source as it is at the write.
-  // Only the chosen keys are read, and ciphertext only when values are
-  // copied, since the write lock is held meanwhile.
-  let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
   let chosen: Vec<&String> = keys.iter().collect();
   let source_versions: HashMap<String, i64> =
     repository::versions_of(&mut *tx, &source.id, &chosen)
@@ -548,8 +565,9 @@ pub async fn delete(
   key: &str,
 ) -> Result<(), HttpError> {
   let (admin_id, email) = require_account(identity)?;
-  let env = environment(state, identity, id, Level::Write).await?;
   let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
+  // Checked under the write lock, so a grant revoked a moment ago is seen.
+  let env = environment_in(&mut tx, identity, id, Level::Write).await?;
   // The version history goes with it through the foreign key cascade.
   let deleted = sqlx::query("DELETE FROM secrets WHERE environment_id=$1 AND key=$2")
     .bind(id)
@@ -783,10 +801,11 @@ pub async fn rollback(
 ) -> Result<RollbackSecretResponse, HttpError> {
   require_recent_browser_auth(identity)?;
   let (admin_id, email) = require_account(identity)?;
-  let env = environment(state, identity, id, Level::Write).await?;
-  // The write reservation is taken before reading, so the version check,
-  // the new version number, and the write are one state transition.
+  // The write reservation is taken before reading, so the access check,
+  // the version check, the new version number, and the write are one state
+  // transition.
   let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
+  let env = environment_in(&mut tx, identity, id, Level::Write).await?;
   let current: repository::SecretRow = repository::find(&mut *tx, id, key)
     .await?
     .ok_or_else(secret_not_found)?;
@@ -960,11 +979,12 @@ pub async fn import(
   validate_import(&request)?;
   let tags = import_file_tags(&request)?;
   let (admin_id, email) = require_account(identity)?;
-  let env = environment(state, identity, id, Level::Write).await?;
-  // The write lock comes first, so the diff, version selection, replacement
-  // deletes, layout, and audit are one serializable state transition. A
-  // preview reads under it too, rolls back, and only records its event.
+  // The write lock comes first, so the access check, diff, version
+  // selection, replacement deletes, layout, and audit are one serializable
+  // state transition. A preview reads under it too, rolls back, and only
+  // records its event.
   let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
+  let env = environment_in(&mut tx, identity, id, Level::Write).await?;
   let rows: Vec<repository::SecretRow> = repository::rows(&mut *tx, id).await?;
   let layout: Option<String> = repository::layout(&mut *tx, id).await?;
   let revision = collection_revision(id, rows.iter(), layout.as_deref());

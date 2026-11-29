@@ -24,7 +24,8 @@ never reaches further than that account does.
 Passwords are hashed with Argon2id. Browser sessions have an eight-hour idle
 and 24-hour absolute lifetime. CLI sessions are opaque bearer tokens with a
 30-day idle and 90-day absolute lifetime and are stored in an encrypted local
-session file. Offline password recovery verifies the master key, requires
+session file. A session records its last use at most once a minute, so an
+idle session can end up to a minute before its idle limit. Offline password recovery verifies the master key, requires
 the server to be stopped, and revokes every human session. A disabled account
 can't sign in, and its sessions and tokens stop working.
 
