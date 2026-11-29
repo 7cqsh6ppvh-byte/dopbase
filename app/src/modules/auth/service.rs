@@ -13,7 +13,7 @@ use crate::{
     },
     tokens::{ADMIN_SESSION_PREFIX, CSRF_TOKEN_PREFIX, SESSION_ID_PREFIX},
   },
-  extractors::{require_person, require_recent_browser_auth},
+  extractors::{PersonSession, require_person, require_recent_browser_auth, require_session},
   http::HttpError,
   models::{AdminRole, AuthIdentity, SessionKind},
   services::{
@@ -134,11 +134,12 @@ pub async fn login(
   let attempt = LoginAttempt { client, everyone };
   let admin = repository::admin_by_email(state.db.pool(), &email).await?;
   let valid = common::verify_password_or_dummy(
-    request.password.clone(),
+    request.password,
     admin.as_ref().map(|(_, _, hash, _)| hash.clone()),
   )
   .await?;
-  if !valid {
+  // One pattern says both things: the account exists and the password matched.
+  let (Some((admin_id, email, _, role_value)), true) = (admin, valid) else {
     attempt.fail();
     common::audit_standalone(
       state.db.pool(),
@@ -158,9 +159,8 @@ pub async fn login(
       AUTHENTICATION_INVALID,
       &wrong_credentials(remaining),
     ));
-  }
+  };
   attempt.succeed();
-  let (admin_id, email, _, role_value) = admin.expect("validated");
   let role = AdminRole::parse(&role_value).ok_or_else(HttpError::internal)?;
   // The password was right, so saying why it is refused leaks nothing.
   let mut conn = state.db.pool().acquire().await?;
@@ -388,8 +388,8 @@ fn session_summary(identity: &AuthIdentity) -> Result<SessionResponse, HttpError
       password_confirmation: false,
       sso_confirmation: None,
       csrf_token: csrf_hash
-        .as_deref()
-        .map(|hash| token::tab_csrf(CSRF_TOKEN_PREFIX, hash)),
+        .as_ref()
+        .map(|hash| token::tab_csrf(CSRF_TOKEN_PREFIX, hash.as_bytes())),
     }),
     AuthIdentity::Runner { .. } => Err(HttpError::forbidden(
       AUTHORIZATION_DENIED,
@@ -405,11 +405,12 @@ pub async fn logout(
   state: &AppState,
   identity: &AuthIdentity,
 ) -> Result<(), HttpError> {
-  let (admin_id, email) = require_person(identity)?;
-  let session_id = match identity {
-    AuthIdentity::Admin { session_id, .. } => session_id,
-    _ => unreachable!(),
-  };
+  let PersonSession {
+    admin_id,
+    email,
+    session_id,
+    ..
+  } = require_session(identity)?;
   let now = Utc::now().stamp();
   let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
   repository::revoke_session(&mut tx, session_id, &now).await?;
@@ -432,9 +433,14 @@ pub async fn logout(
 pub async fn reauthenticate(
   state: &AppState,
   identity: &AuthIdentity,
-  password: &str,
+  password: String,
 ) -> Result<(), HttpError> {
-  let (admin_id, email) = require_person(identity)?;
+  let PersonSession {
+    admin_id,
+    email,
+    session_id,
+    access,
+  } = require_session(identity)?;
   // Password re-verification is brute-forceable through a hijacked session,
   // so it shares the login limiter's budget for this account.
   let limit_key = format!("password_verify:{admin_id}");
@@ -448,10 +454,7 @@ pub async fn reauthenticate(
   let hash = repository::password_hash(state.db.pool(), admin_id)
     .await?
     .ok_or_else(|| HttpError::unauthorized(AUTHENTICATION_INVALID, "The session is invalid."))?;
-  let breakglass = match identity {
-    AuthIdentity::Admin { access, .. } => access.has(Capability::PasswordBreakglass),
-    _ => unreachable!(),
-  };
+  let breakglass = access.has(Capability::PasswordBreakglass);
   if !common::has_password(&hash) {
     return Err(HttpError::conflict(
       PASSWORD_NOT_SET,
@@ -464,7 +467,7 @@ pub async fn reauthenticate(
       "Passwords are turned off for this account. Confirm with single sign-on instead.",
     ));
   }
-  if !common::verify_password_async(password.to_owned(), hash).await? {
+  if !common::verify_password_async(password, hash).await? {
     attempt.fail();
     return Err(HttpError::unauthorized(
       AUTHENTICATION_INVALID,
@@ -472,10 +475,6 @@ pub async fn reauthenticate(
     ));
   }
   attempt.succeed();
-  let session_id = match identity {
-    AuthIdentity::Admin { session_id, .. } => session_id,
-    _ => unreachable!(),
-  };
   let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
   repository::mark_recent_auth(&mut tx, session_id, &Utc::now().stamp()).await?;
   common::audit(
@@ -515,7 +514,7 @@ pub async fn change_password(
     .await?
     .ok_or_else(|| HttpError::unauthorized(AUTHENTICATION_INVALID, "The session is invalid."))?;
   if common::has_password(&old) {
-    if !common::verify_password_async(request.current_password.clone(), old).await? {
+    if !common::verify_password_async(request.current_password, old).await? {
       attempt.fail();
       return Err(HttpError::unauthorized(
         AUTHENTICATION_INVALID,
@@ -540,7 +539,7 @@ pub async fn change_password(
     require_recent_browser_auth(identity)?;
   }
   attempt.succeed();
-  let new_hash = common::hash_password_async(request.new_password.clone()).await?;
+  let new_hash = common::hash_password_async(request.new_password).await?;
   let now = Utc::now().stamp();
   let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
   repository::set_password_hash(&mut tx, admin_id, &new_hash, &now).await?;

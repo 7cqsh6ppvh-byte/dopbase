@@ -333,7 +333,9 @@ pub async fn put_provider(
       row.client_secret_ciphertext.clone(),
       row.client_secret_nonce.clone(),
     ),
-    (None, None) => unreachable!("a new provider has a secret, checked above"),
+    // Refused above, before the discovery call. Said again here so the
+    // match needs no assumption.
+    (None, None) => return Err(invalid(SSO_CLIENT_INVALID, "Enter the client secret.")),
   };
   let fields = ProviderFields {
     id: &provider_id,
@@ -573,9 +575,11 @@ async fn create_flow(
   let now_text = now.stamp();
   let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
   repository::delete_expired_flows(&mut tx, &now_text).await?;
-  let client = client_ip::current().map(|address| address.to_string());
-  let (pending, pending_here) = repository::pending_flows(&mut tx, client.as_deref()).await?;
-  if pending >= MAX_PENDING_SSO_FLOWS || pending_here >= MAX_PENDING_SSO_FLOWS_PER_CLIENT {
+  let address = client_ip::current();
+  let client = address.map(|address| address.to_string());
+  let stored = repository::pending_flow_clients(&mut tx).await?;
+  let pending = client_ip::pending_from(address, &stored);
+  if pending.total >= MAX_PENDING_SSO_FLOWS || pending.here >= MAX_PENDING_SSO_FLOWS_PER_CLIENT {
     return Err(HttpError::new(
       StatusCode::TOO_MANY_REQUESTS,
       RATE_LIMITED,
@@ -738,6 +742,23 @@ impl From<HttpError> for Failure {
   }
 }
 
+/// Where the callback sends the browser, and whether the binding cookie
+/// has more work to do.
+pub enum CallbackRedirect {
+  /// A login goes on to the handoff page, which still needs the cookie.
+  Handoff(String),
+  /// A link, a confirmation or a failure. The binding is finished.
+  Finished(String),
+}
+
+/// A failed sign-in's page. Nothing is left for the binding cookie to do.
+fn refused(
+  target: Target,
+  reason: &str,
+) -> CallbackRedirect {
+  CallbackRedirect::Finished(error_location(target, reason))
+}
+
 /// Handle the provider's redirect back. Always returns a location in the
 /// Admin UI: the handoff page on a successful login, or a page with an
 /// `sso_error` reason.
@@ -745,20 +766,18 @@ pub async fn callback(
   state: &AppState,
   binding: Option<&str>,
   query: CallbackQuery,
-) -> String {
-  let limit_key = format!(
-    "sso_callback:{}",
-    client_ip::current().map_or_else(|| "unknown".to_owned(), |ip| ip.to_string())
-  );
+) -> CallbackRedirect {
+  // IPv6 clients share one budget per /64.
+  let limit_key = format!("sso_callback:{}", client_ip::bucket(client_ip::current()));
   let Some(attempt) = state.rate_limiter.reserve(&limit_key).await else {
-    return error_location(Target::Login, "rate_limited");
+    return refused(Target::Login, "rate_limited");
   };
   // Without the binding cookie the callback cannot be tied to the browser
   // that started it. Refuse before touching the database, so a replayed
   // callback URL can neither use nor burn someone else's sign-in.
   let (Some(binding), Some(state_param)) = (binding, query.state.as_deref()) else {
     attempt.fail();
-    return error_location(Target::Login, "expired");
+    return refused(Target::Login, "expired");
   };
   let now = Utc::now().stamp();
   let flow: Result<Option<FlowRow>, sqlx::Error> = repository::consume_flow(
@@ -772,11 +791,11 @@ pub async fn callback(
   // reads the returned error page as the flow itself and reports it reaching
   // the nonce check.
   let Ok(found) = flow else {
-    return error_location(Target::Login, "failed");
+    return refused(Target::Login, "failed");
   };
   let Some(flow) = found else {
     attempt.fail();
-    return error_location(Target::Login, "expired");
+    return refused(Target::Login, "expired");
   };
 
   match finish_callback(state, &flow, &query).await {
@@ -788,8 +807,14 @@ pub async fn callback(
     }
     Err(failure) => {
       attempt.fail();
-      if let Ok(mut conn) = state.db.pool().acquire().await {
-        let _ = repository::delete_flow(&mut conn, &flow.id).await;
+      // Best effort, since the sign-in has failed either way. A row left
+      // behind counts as pending until it expires, so the log says so.
+      let deleted = async {
+        let mut conn = state.db.pool().acquire().await?;
+        repository::delete_flow(&mut conn, &flow.id).await
+      };
+      if let Err(error) = deleted.await {
+        tracing::warn!(%error, "could not delete a failed single sign-on flow");
       }
       // This answer is a redirect, so a failed record is logged, not
       // returned; the sign-in fails either way.
@@ -809,7 +834,7 @@ pub async fn callback(
       {
         tracing::error!(%error, "could not record a failed single sign-on");
       }
-      error_location(failure.target, failure.reason)
+      refused(failure.target, failure.reason)
     }
   }
 }
@@ -818,7 +843,7 @@ async fn finish_callback(
   state: &AppState,
   flow: &FlowRow,
   query: &CallbackQuery,
-) -> Result<String, Failure> {
+) -> Result<CallbackRedirect, Failure> {
   let target = match flow.purpose.as_str() {
     "link" => {
       let mut conn = state.db.pool().acquire().await?;
@@ -874,7 +899,7 @@ async fn confirm_identity(
   state: &AppState,
   flow: &FlowRow,
   verified: &VerifiedIdentity,
-) -> Result<String, Failure> {
+) -> Result<CallbackRedirect, Failure> {
   let target = Target::Confirmation;
   let admin_id = flow
     .admin_id
@@ -927,7 +952,7 @@ async fn confirm_identity(
   .await?;
   repository::delete_flow(&mut tx, &flow.id).await?;
   tx.commit().await?;
-  Ok(CONFIRMED_PAGE.to_owned())
+  Ok(CallbackRedirect::Finished(CONFIRMED_PAGE.to_owned()))
 }
 
 /// The audit actor type for a stored role.
@@ -956,7 +981,7 @@ async fn login_identity(
   flow: &FlowRow,
   row: &ProviderRow,
   verified: &VerifiedIdentity,
-) -> Result<String, Failure> {
+) -> Result<CallbackRedirect, Failure> {
   let now = Utc::now();
   let now_text = now.stamp();
   let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
@@ -1051,7 +1076,9 @@ async fn login_identity(
   .await?;
   tx.commit().await?;
   // The fragment never reaches a server log; the Admin UI posts it back.
-  Ok(format!("{HANDOFF_PAGE}#code={handoff}"))
+  Ok(CallbackRedirect::Handoff(format!(
+    "{HANDOFF_PAGE}#code={handoff}"
+  )))
 }
 
 async fn link_identity(
@@ -1060,7 +1087,7 @@ async fn link_identity(
   row: &ProviderRow,
   verified: &VerifiedIdentity,
   target: Target,
-) -> Result<String, Failure> {
+) -> Result<CallbackRedirect, Failure> {
   let admin_id = flow
     .admin_id
     .as_deref()
@@ -1147,10 +1174,10 @@ async fn link_identity(
   }
   repository::delete_flow(&mut tx, &flow.id).await?;
   tx.commit().await?;
-  Ok(match target {
+  Ok(CallbackRedirect::Finished(match target {
     Target::Settings => format!("{SETTINGS_PAGE}?linked=1"),
     _ => format!("{ACCOUNT_PAGE}?sso=linked"),
-  })
+  }))
 }
 
 pub struct ExchangeResult {

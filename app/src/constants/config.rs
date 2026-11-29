@@ -9,8 +9,9 @@ pub const DATABASE_FILENAME: &str = "dopbase.db";
 pub const CLIENT_CONFIG_FILENAME: &str = "config.toml";
 pub const MASTER_KEY_FILENAME: &str = "master.key";
 pub const SERVER_CONFIG_FILENAME: &str = "server.toml";
-pub const DAEMON_PID_FILENAME: &str = "dopbase.pid";
-pub const DAEMON_LOG_FILENAME: &str = "serve.log";
+/// The PID file a background server wrote in Dopbase 0.2.1 and earlier.
+/// Only read, to name a server of that kind that is still running.
+pub const LEGACY_PID_FILENAME: &str = "dopbase.pid";
 
 /// Subdirectory of the data directory where retention archives expired audit
 /// records before deleting them.
@@ -144,33 +145,6 @@ pub const fn executable_environment_names() -> [&'static str; 23] {
     ENV_UPDATE_CHECK,
     ENV_VERSION_WARNING,
     ENV_MASTER_KEY_PATH,
-    ENV_SHUTDOWN_GRACE_SECONDS,
-    ENV_AUDIT_RETENTION_DAYS,
-    ENV_SECRET_HISTORY_VERSIONS,
-    ENV_TRUSTED_PROXIES,
-    ENV_SSO,
-    ENV_RBAC,
-    ENV_RBAC_ROLES,
-    ENV_RBAC_MAX_USERS,
-    ENV_SECRET_REFERENCES,
-    ENV_SECRET_EDITOR,
-  ]
-}
-
-/// Every `DOPBASE_*` environment variable the server configuration reads.
-/// The background server strips these from its child process so the daemon
-/// resolves its configuration from the captured launch inputs.
-pub const fn daemon_environment_names() -> [&'static str; 19] {
-  [
-    ENV_DATA_DIR,
-    ENV_DOCS,
-    ENV_WEB_UI,
-    ENV_UPDATE_CHECK,
-    ENV_HOST,
-    ENV_MASTER_KEY_PATH,
-    ENV_PORT,
-    ENV_PUBLIC_URL,
-    ENV_SERVER_URL,
     ENV_SHUTDOWN_GRACE_SECONDS,
     ENV_AUDIT_RETENTION_DAYS,
     ENV_SECRET_HISTORY_VERSIONS,

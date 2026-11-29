@@ -68,8 +68,8 @@ An initialized instance starts normally.
 To create root without browser setup, run
 `DOPBASE_ROOT_EMAIL=admin@dopbase.com dopbase server start`. Save the generated
 password shown once, then sign in. Later starts ignore this bootstrap input and
-preserve credentials. Background startup returns credentials to the launching
-command; Docker or redirected foreground output can retain them in logs.
+preserve credentials. Docker, systemd, or redirected output can retain the
+generated password in logs.
 
 `dopbase server setup` remains available for guided terminal setup;
 `server setup --email` generates a password and exits, while
@@ -90,7 +90,7 @@ Dopbase keeps application secrets in one binary: run a server, store secrets per
 Usage: dopbase [OPTIONS] <COMMAND>
 
 Commands:
-  server   Set up, start, stop, inspect, and read logs from a local Dopbase server
+  server   Set up, start and inspect a local Dopbase server
   client   Connect the CLI to a Dopbase server (`client connect <url>`)
   login    Authenticate with the active server
   logout   End the saved login on the server that issued it and remove it
@@ -132,9 +132,7 @@ Options:
 
 Quickstart:
   dopbase server setup                     # initialize the local instance once
-  dopbase server start                     # start on http://localhost:8840
-  dopbase server stop                      # stop the background server
-  dopbase server restart                   # restart with saved launch settings
+  dopbase server start                     # start on http://localhost:8840, Ctrl+C stops it
   dopbase login                            # authenticate with the active server
   dopbase init myapp/dev --from .env       # create a project + environment from a secrets file
   dopbase secret set myapp/dev API_KEY     # prompts for the value, the web UI works too
@@ -152,11 +150,10 @@ Fresh instances enter automatic setup during `server start`; completed resets
 use the same flow. Pending resets still require explicit setup. `init` creates
 a project and its first environment; it does not initialize the server.
 
-`server start` runs in the foreground. Add `--background` or `-b` to keep it running
-in the background. `server restart` preserves launch overrides and rereads configuration.
-`server up` and `server down` have been replaced by `server start --background`
-and `server stop`. The old commands show an informational migration notice and
-exit with status 1 without starting or stopping a server.
+`server start` runs in the terminal until you press Ctrl+C. To keep the server
+running, use the Docker image or a service manager such as systemd. See
+[server lifecycle](./docs/cli/serve.md) for a systemd unit and the commands
+that were removed with the background server.
 
 ## Why Dopbase
 

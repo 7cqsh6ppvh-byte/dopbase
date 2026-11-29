@@ -1,5 +1,5 @@
 use crate::utils::time::Stamp;
-use std::{fs, path::PathBuf, sync::OnceLock};
+use std::{fs, path::PathBuf, sync::LazyLock};
 
 use chrono::Utc;
 use regex::Regex;
@@ -117,10 +117,11 @@ fn read_backups(dir: &std::path::Path) -> Vec<BackupItem> {
 }
 
 pub fn sanitize_key(key: &str) -> Result<String, HttpError> {
-  static KEY_REGEX: OnceLock<Regex> = OnceLock::new();
-  let regex = KEY_REGEX.get_or_init(|| Regex::new(r"^[a-zA-Z0-9_-]+\.dop$").unwrap());
+  static KEY_REGEX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^[a-zA-Z0-9_-]+\.dop$").expect("the pattern is a literal that compiles")
+  });
 
-  if !regex.is_match(key) || key.contains("..") || key.contains('/') || key.contains('\\') {
+  if !KEY_REGEX.is_match(key) || key.contains("..") || key.contains('/') || key.contains('\\') {
     return Err(HttpError::bad_request(
       "BACKUP_KEY_INVALID",
       "Backup key is invalid.",
@@ -130,12 +131,13 @@ pub fn sanitize_key(key: &str) -> Result<String, HttpError> {
 }
 
 pub fn sanitize_name(name: &str) -> Result<String, HttpError> {
-  static NAME_REGEX: OnceLock<Regex> = OnceLock::new();
-  let regex = NAME_REGEX.get_or_init(|| Regex::new(r"^[a-zA-Z0-9_-]+$").unwrap());
+  static NAME_REGEX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^[a-zA-Z0-9_-]+$").expect("the pattern is a literal that compiles")
+  });
 
   let trimmed = name.trim();
   let base = trimmed.strip_suffix(BACKUP_EXTENSION).unwrap_or(trimmed);
-  if base.is_empty() || base.len() > 64 || !regex.is_match(base) {
+  if base.is_empty() || base.len() > 64 || !NAME_REGEX.is_match(base) {
     return Err(HttpError::bad_request(
       "BACKUP_NAME_INVALID",
       "Backup name must only contain alphanumeric characters, dashes, and underscores.",

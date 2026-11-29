@@ -389,6 +389,31 @@ async fn misses_from_one_ipv6_64_share_a_budget() {
   state.db.close().await;
 }
 
+// The tries for one email are counted per /64 too, like the misses above:
+// a new address in the same /64 is not a new client.
+#[tokio::test]
+async fn wrong_passcodes_from_one_ipv6_64_share_a_budget() {
+  let (_dir, state, router) = test_app().await;
+  bootstrap_admin(&state, &router).await;
+  mint(&state, ROOT, 60).await;
+  for n in 0..5 {
+    let address = format!("[2001:db8:1:2::{n:x}]:4000");
+    assert_eq!(launch_from(&router, &address, ROOT, "BBBB-BBBB").await, 401);
+  }
+  let code = mint(&state, ROOT, 60).await;
+  assert_eq!(
+    launch_from(&router, "[2001:db8:1:2::ffff]:4000", ROOT, &code).await,
+    429,
+    "the /64 is out of tries"
+  );
+  assert_eq!(
+    launch_from(&router, "[2001:db8:1:3::1]:4000", ROOT, &code).await,
+    200,
+    "another /64 has its own"
+  );
+  state.db.close().await;
+}
+
 // Security audit N1 and v1 H2: misses sent in parallel used to all pass the
 // check before any of them was counted.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

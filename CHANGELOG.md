@@ -100,6 +100,17 @@ All notable changes to Dopbase are documented in this file.
 - Deleting a backup keeps the file when the deletion can't be recorded.
 - A secret with a damaged stored nonce answers `500`. Before, the request
   was dropped.
+- `--help` for `dopbase import`, `export` and `secret get` matches what they do:
+  an import updates existing keys, and a token that reads values isn't prompted.
+- Shutdown waits for open requests for `shutdown_grace_seconds` at most, as the
+  setting says. Before, one stuck request held the server until it was killed.
+- A data directory with `?`, `#` or `%` in its path opened the wrong database
+  file.
+- `dopbase audit export --output` writes records as they arrive. Before, it
+  held the whole export in memory and refused an existing file only at the end.
+- `dopbase cache list` and `cache clean` say why a cache could not be read.
+- `dopbase env edit` no longer blames an old server for every reply it can't
+  read.
 
 ### Security
 
@@ -108,9 +119,21 @@ All notable changes to Dopbase are documented in this file.
   grant removed at that moment still allowed one write.
 - The first sign-in for an unknown email is hashed in the same worker pool as
   every other sign-in.
+- Passcode sign-in, single sign-on callbacks, and the caps on sign-ins and CLI
+  logins in progress count an IPv6 client per /64, as password sign-in does.
 
 ### Note
 
+- **Breaking:** Dopbase no longer runs the server in the background.
+  `server start --background`, `server stop`, `server restart` and
+  `server logs` print what to use instead and exit 1. Run `dopbase server start`
+  under Docker or systemd. See
+  [Removed commands](docs/cli/serve.md#removed-commands).
+- **Breaking:** Stop a background server with `dopbase server stop` before you
+  upgrade. If you already upgraded, `dopbase server status` shows its PID.
+- **Breaking:** `server status --json` has only `status`, `mode` and
+  `data_dir`. `client connect` no longer stops a local server, and its JSON has
+  no `background_server_stopped`.
 - **Breaking:** The **Editor** view is off by default. If your team edits
   secrets as a `.env` file in the web app, set `DOPBASE_SECRET_EDITOR=true`
   before upgrading.

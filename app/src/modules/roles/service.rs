@@ -54,7 +54,7 @@ fn sign_in(value: &str) -> SignIn {
 
 fn response(
   row: RoleRow,
-  capabilities: Vec<String>,
+  capabilities: &[String],
   caller: &Access,
 ) -> RoleResponse {
   let capabilities: Vec<Capability> = capabilities
@@ -125,7 +125,7 @@ pub async fn list(
   let mut roles = Vec::with_capacity(rows.len());
   for row in rows {
     let capabilities = repository::capabilities(&mut conn, &row.id).await?;
-    roles.push(response(row, capabilities, access));
+    roles.push(response(row, &capabilities, access));
   }
   Ok(roles)
 }
@@ -298,7 +298,7 @@ async fn fetch_in(
 ) -> Result<RoleResponse, HttpError> {
   let row = repository::find(conn, id).await?.ok_or_else(not_found)?;
   let capabilities = repository::capabilities(conn, id).await?;
-  Ok(response(row, capabilities, caller(identity)?))
+  Ok(response(row, &capabilities, caller(identity)?))
 }
 
 pub async fn create(

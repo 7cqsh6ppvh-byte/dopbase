@@ -22,6 +22,7 @@ Pin a version tag in production. `latest` moves to each new release, and a data 
 
 ```bash
 docker run -d --name dopbase --init \
+  --stop-timeout 15 \
   --cap-drop ALL \
   --security-opt no-new-privileges:true \
   -e DOPBASE_ROOT_EMAIL=root@dopbase.com \

@@ -1,4 +1,8 @@
-use super::{error::SsoError, model::*, service};
+use super::{
+  error::SsoError,
+  model::*,
+  service::{self, CallbackRedirect},
+};
 use crate::{
   constants::api::auth::SSO_CALLBACK,
   extractors::require_mutation,
@@ -289,13 +293,13 @@ pub async fn callback(
   Query(query): Query<CallbackQuery>,
 ) -> Response {
   let binding = read_binding(&headers);
-  let location = service::callback(&state, binding.as_deref(), query).await;
-  // A successful login still needs the binding for the exchange, and the
-  // cookie set by `start` is still valid, so it is left alone. Request data
-  // is never echoed back into a Set-Cookie header.
-  let cookie = (!location.starts_with(crate::constants::api::sso::HANDOFF_PAGE))
-    .then(|| binding_cookie(&state, None));
-  redirect(&location, cookie)
+  match service::callback(&state, binding.as_deref(), query).await {
+    // A successful login still needs the binding for the exchange, and the
+    // cookie set by `start` is still valid, so it is left alone.
+    CallbackRedirect::Handoff(location) => redirect(&location, None),
+    // Request data is never echoed back into a Set-Cookie header.
+    CallbackRedirect::Finished(location) => redirect(&location, Some(binding_cookie(&state, None))),
+  }
 }
 
 /// Exchange a single sign-on handoff code

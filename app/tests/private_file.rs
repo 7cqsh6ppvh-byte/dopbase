@@ -12,6 +12,41 @@ fn replace_writer_overwrites_existing_destination() {
 }
 
 #[test]
+fn a_pending_file_appears_only_at_commit_and_cleans_up_when_dropped() {
+  let directory = tempfile::TempDir::new().unwrap();
+  let path = directory.path().join("export.jsonl");
+  let entries = || std::fs::read_dir(directory.path()).unwrap().count();
+
+  let mut pending = app::utils::private_file::Pending::create(&path, false).unwrap();
+  pending.write_all(b"one\n").unwrap();
+  pending.write_all(b"two\n").unwrap();
+  assert!(!path.exists(), "nothing at the destination before commit");
+  pending.commit().unwrap();
+  assert_eq!(std::fs::read(&path).unwrap(), b"one\ntwo\n");
+  assert_eq!(entries(), 1, "the temporary is gone after commit");
+  #[cfg(unix)]
+  {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+  }
+
+  // An existing destination is refused when writing starts, not at the end.
+  let error = app::utils::private_file::Pending::create(&path, false)
+    .err()
+    .unwrap();
+  assert!(format!("{error:#}").contains("already exists"), "{error:#}");
+  assert_eq!(entries(), 1);
+
+  // Dropped without a commit: the destination keeps its old contents.
+  let mut replacing = app::utils::private_file::Pending::create(&path, true).unwrap();
+  replacing.write_all(b"half").unwrap();
+  drop(replacing);
+  assert_eq!(std::fs::read(&path).unwrap(), b"one\ntwo\n");
+  assert_eq!(entries(), 1, "the temporary is gone after a drop");
+}
+
+#[test]
 fn concurrent_no_replace_writers_never_overwrite_each_other() {
   let directory = tempfile::TempDir::new().unwrap();
   let path = directory.path().join("secrets.env");

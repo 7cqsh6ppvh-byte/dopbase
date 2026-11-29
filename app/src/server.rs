@@ -31,7 +31,7 @@ use crate::{
   config::{ServerConfig, database_path, ensure_data_dir},
   constants::{
     api,
-    config::AUDIT_RETENTION_INTERVAL,
+    config::{AUDIT_RETENTION_INTERVAL, LEGACY_PID_FILENAME},
     errors::{INTERNAL_ERROR, REQUEST_INVALID},
   },
   http::HttpError,
@@ -243,7 +243,37 @@ async fn normalize_error_response(response: Response) -> Response {
 }
 
 pub async fn serve(config: ServerConfig) -> Result<()> {
-  serve_with_ready(config, None).await
+  serve_instance(config, false, None).await
+}
+
+/// The process id of a server that Dopbase 0.2.1 or earlier started in the
+/// background and that still runs from `data_dir`. That server holds a lock
+/// on the PID file it wrote for as long as it lives, so an unlocked file is
+/// a leftover and reads as `None`. This build never signals the process; it
+/// only names it, so the person can stop it.
+pub fn legacy_background_pid(data_dir: &std::path::Path) -> Option<u32> {
+  #[derive(serde::Deserialize)]
+  struct LegacyPidFile {
+    pid: u32,
+  }
+  let path = data_dir.join(LEGACY_PID_FILENAME);
+  let file = File::open(&path).ok()?;
+  match file.try_lock() {
+    Err(std::fs::TryLockError::WouldBlock) => {}
+    // Free, or unreadable: nothing here is known to be running.
+    Ok(()) | Err(std::fs::TryLockError::Error(_)) => return None,
+  }
+  let contents = std::fs::read_to_string(&path).ok()?;
+  serde_json::from_str::<LegacyPidFile>(&contents)
+    .ok()
+    .map(|file| file.pid)
+}
+
+/// How to stop the server [`legacy_background_pid`] found.
+pub fn legacy_background_hint(pid: u32) -> String {
+  format!(
+    "An older Dopbase started a server in the background and it is still running (pid {pid}). Stop it with `kill {pid}`"
+  )
 }
 
 pub fn startup_banner(
@@ -312,27 +342,17 @@ fn setup_token_message_with_email(
   )
 }
 
-/// Run the server, optionally reporting readiness (or the startup failure) to
-/// the foreground command that spawned it in background mode.
-pub async fn serve_with_ready(
-  config: ServerConfig,
-  ready: Option<&crate::daemon::Ready>,
-) -> Result<()> {
-  serve_instance(config, ready, false, None).await
-}
-
 /// Run the existing foreground server with first-run web setup enabled.
 pub(crate) async fn serve_setup(
   mut config: ServerConfig,
   email: Option<&str>,
 ) -> Result<()> {
   config.web_ui_enabled = true;
-  serve_instance(config, None, true, email).await
+  serve_instance(config, true, email).await
 }
 
 async fn serve_instance(
   config: ServerConfig,
-  ready: Option<&crate::daemon::Ready>,
   setup_enabled: bool,
   setup_email: Option<&str>,
 ) -> Result<()> {
@@ -356,7 +376,15 @@ async fn serve_instance(
     None
   };
   ensure_data_dir(&config.data_dir)?;
-  let _lock = InstanceLock::acquire(&config.database_url)?;
+  let _lock = InstanceLock::acquire(&config.database_url).map_err(|error| {
+    match legacy_background_pid(&config.data_dir) {
+      Some(pid) => anyhow::anyhow!(
+        "Dopbase server is already running for this database. {}, then start the server again",
+        legacy_background_hint(pid)
+      ),
+      None => error,
+    }
+  })?;
   let mode = if setup_enabled {
     require_uninitialized(&config).await?;
     StartupMode::Web
@@ -412,43 +440,11 @@ async fn serve_instance(
   drop(prepared);
   let setup_token = state.setup.read().await.token.clone();
   let grace = state.config.shutdown_grace_seconds;
-  let daemonized = state.config.daemonized;
-  let _pid_file_lock = if daemonized {
-    match crate::daemon::write_pid_file_with_launch(
-      &crate::daemon::pid_file_path(&state.config.data_dir),
-      std::process::id(),
-      &state.config.bind_address,
-      &state.config.public_url,
-      state.config.daemon_launch.clone(),
-    ) {
-      Ok(lock) => Some(lock),
-      Err(error) => {
-        state.db.close().await;
-        return Err(match &generated_setup {
-          Some(setup) => setup.committed_error(error),
-          None => error,
-        });
-      }
-    }
-  } else {
-    None
-  };
-  if let Some(setup) = &generated_setup {
-    let delivered = if let Some(ready) = ready {
-      ready.ok_with_setup(std::process::id(), setup)
-    } else {
-      crate::cli::output::print_raw(&setup.human_output())
-    };
-    if let Err(error) = delivered {
-      if daemonized {
-        let _ =
-          crate::daemon::remove_pid_file(&crate::daemon::pid_file_path(&state.config.data_dir));
-      }
-      state.db.close().await;
-      return Err(setup.committed_error(error.context("failed to deliver setup output")));
-    }
-  } else if let Some(ready) = ready {
-    ready.ok(std::process::id(), setup_token.as_deref());
+  if let Some(setup) = &generated_setup
+    && let Err(error) = crate::cli::output::print_raw(&setup.human_output())
+  {
+    state.db.close().await;
+    return Err(setup.committed_error(error.context("failed to deliver setup output")));
   }
   drop(generated_setup);
   let public_url = state.config.public_url.trim_end_matches('/');
@@ -487,40 +483,83 @@ async fn serve_instance(
       AUDIT_RETENTION_INTERVAL,
     )
   });
+  // Tells the timer below when the stop signal arrived.
+  let (draining, drain_started) = tokio::sync::oneshot::channel::<()>();
   // Connection info carries the peer address the audit log records.
-  let serve_result = axum::serve(
+  let serve = axum::serve(
     listener,
     router(state.clone()).into_make_service_with_connect_info::<std::net::SocketAddr>(),
   )
-  .with_graceful_shutdown(shutdown_signal())
-  .await;
+  .with_graceful_shutdown(async move {
+    shutdown_signal().await;
+    // The receiver is gone only when serving has already ended, and then
+    // nobody is left to tell.
+    let _ = draining.send(());
+  })
+  .into_future();
+  let grace_over = async {
+    match drain_started.await {
+      Ok(()) => tokio::time::sleep(Duration::from_secs(grace)).await,
+      // Serving ended without a signal, so there is nothing to time.
+      Err(_) => std::future::pending::<()>().await,
+    }
+  };
+  // `shutdown_grace_seconds` bounds the wait for open requests. Past it the
+  // server stops accepting and goes on to close; a request still open ends
+  // with the process.
+  let (serve_result, drained) = tokio::select! {
+    result = serve => (result, true),
+    () = grace_over => {
+      tracing::warn!(grace, "requests were still open after the shutdown grace period");
+      (Ok(()), false)
+    }
+  };
   if let Some(task) = retention_task {
     task.abort();
-  }
-  if daemonized {
-    let _ = crate::daemon::remove_pid_file(&crate::daemon::pid_file_path(&state.config.data_dir));
   }
   serve_result?;
   crate::services::audit_chain::log_checkpoint(state.db.pool()).await;
   if let Err(error) = state.db.checkpoint().await {
     tracing::warn!(%error, "failed to checkpoint SQLite WAL during shutdown");
   }
-  let _ = tokio::time::timeout(Duration::from_secs(grace), state.db.close()).await;
+  // Requests cut off above may still hold connections, so the close gets a
+  // short wait in that case.
+  let close_wait = if drained {
+    Duration::from_secs(grace)
+  } else {
+    CLOSE_AFTER_FORCED_DRAIN
+  };
+  if tokio::time::timeout(close_wait, state.db.close())
+    .await
+    .is_err()
+  {
+    tracing::warn!("the database was still in use when the server exited");
+  }
   Ok(())
 }
 
+/// How long closing the database may take once the grace period has
+/// already run out on open requests.
+const CLOSE_AFTER_FORCED_DRAIN: Duration = Duration::from_secs(2);
+
 async fn shutdown_signal() {
   let ctrl_c = async {
-    let _ = tokio::signal::ctrl_c().await;
+    if let Err(error) = tokio::signal::ctrl_c().await {
+      // No listener means no Ctrl+C. It does not mean "stop now".
+      tracing::error!(%error, "could not listen for Ctrl+C; stop the server with SIGTERM");
+      std::future::pending::<()>().await;
+    }
   };
   #[cfg(unix)]
   let terminate = async {
-    if let Ok(mut signal) =
-      tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-    {
-      signal.recv().await;
-    } else {
-      std::future::pending::<()>().await;
+    match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+      Ok(mut signal) => {
+        signal.recv().await;
+      }
+      Err(error) => {
+        tracing::error!(%error, "could not listen for SIGTERM; stop the server with Ctrl+C");
+        std::future::pending::<()>().await;
+      }
     }
   };
   #[cfg(not(unix))]
@@ -654,7 +693,13 @@ fn embedded_asset(path: &str) -> Option<Response> {
   let key = if key.is_empty() { "index.html" } else { key };
   let asset = AdminAssets::get(key)?;
   let mime = mime_guess::from_path(key).first_or_octet_stream();
-  let mut response = asset.data.into_owned().into_response();
+  // A release build embeds the files, so this is a pointer into the binary
+  // and nothing is copied per request.
+  let body = match asset.data {
+    std::borrow::Cow::Borrowed(bytes) => axum::body::Bytes::from_static(bytes),
+    std::borrow::Cow::Owned(bytes) => axum::body::Bytes::from(bytes),
+  };
+  let mut response = body.into_response();
   response.headers_mut().insert(
     header::CONTENT_TYPE,
     HeaderValue::from_str(mime.as_ref()).ok()?,

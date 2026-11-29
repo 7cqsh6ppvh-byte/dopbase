@@ -53,18 +53,15 @@ error instead, while a reachable non-Dopbase endpoint reports a compatibility
 error.
 
 An actual server change requires a yes/no confirmation. The warning identifies
-the current and destination endpoints and explains that Dopbase will stop the
-current managed background server when present, delete the encrypted local CLI
-session, and clear the saved default environment. There is no non-interactive
-bypass.
+the current and destination endpoints and explains that Dopbase will delete the
+encrypted local CLI session and clear the saved default environment. There is
+no non-interactive bypass.
 
-If the current endpoint is a foreground `dopbase server start` process using
-the same data directory, stop it with Ctrl+C before switching away from it.
-Connecting to that foreground server, for example with `client connect local`
-after using a remote server, works while it runs. A
-`dopbase server start --background` process representing the current endpoint
-is stopped automatically after confirmation. Remote servers, unrelated local
-servers, and browser sessions are never stopped or revoked.
+If the current endpoint is a local server running from the same data
+directory, `connect` refuses to switch away from it and tells you to stop that
+server first. Stop it, then run `connect` again. Connecting to that server, for
+example with `client connect local` after using a remote server, works while it
+runs. `connect` never stops a server or revokes browser sessions.
 
 Connecting does not authenticate. Sign in separately after switching:
 

@@ -306,13 +306,12 @@ pub fn render_layout(
       continue;
     }
     let export = line.starts_with("export ");
-    let key = line
-      .strip_prefix("export ")
-      .unwrap_or(line)
-      .split_once('=')
-      .unwrap()
-      .0
-      .trim();
+    // `validate_layout` above refuses a line that is not `KEY=`. Said
+    // again here, in its words, so this needs no assumption.
+    let Some((key, _)) = line.strip_prefix("export ").unwrap_or(line).split_once('=') else {
+      bail!("invalid layout slot");
+    };
+    let key = key.trim();
     if let Some(value) = values.get(key) {
       if export {
         output.push_str("export ");

@@ -92,10 +92,15 @@ openidconnect = { version = "4", default-features = false, features = [
 tempfile = "3"
 
 [target.'cfg(unix)'.dependencies]
-nix = { version = "0.30", features = ["signal", "process", "fs", "hostname", "user"] }
-
-[target.'cfg(unix)'.dev-dependencies]
-nix = { version = "0.30", features = ["term"] }
+nix = { version = "0.30", features = [
+  "signal",
+  "process",
+  "fs",
+  "hostname",
+  "user",
+  "term",
+  "resource",
+] }
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }

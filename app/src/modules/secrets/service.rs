@@ -22,13 +22,14 @@ use chrono::Utc;
 use regex::Regex;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::OnceLock;
+use std::sync::LazyLock;
 use zeroize::Zeroizing;
 pub fn validate_entry(entry: &SecretInput) -> Result<(), HttpError> {
-  static KEY: OnceLock<Regex> = OnceLock::new();
-  let valid = KEY.get_or_init(|| Regex::new(r"^[A-Za-z_][A-Za-z0-9_]*$").unwrap());
+  static KEY: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^[A-Za-z_][A-Za-z0-9_]*$").expect("the pattern is a literal that compiles")
+  });
   let mut errors = BTreeMap::new();
-  if entry.key.len() > 128 || !valid.is_match(&entry.key) {
+  if entry.key.len() > 128 || !KEY.is_match(&entry.key) {
     errors.insert(
       "SECRET_KEY_INVALID".into(),
       "Secret keys must use letters, digits, and underscores and may not begin with a digit."
@@ -364,7 +365,8 @@ pub async fn copy_many(
     } else {
       (Zeroizing::new(String::new()), None)
     };
-    values.push((key, source_versions[key], value, file));
+    let version = *source_versions.get(key).ok_or_else(secret_not_found)?;
+    values.push((key, version, value, file));
   }
   let writes: Vec<(&str, usize)> = values
     .iter()
@@ -603,7 +605,7 @@ fn decrypt_row(
 ) -> Result<String, HttpError> {
   let clear = state
     .crypto
-    .decrypt(&row.encrypted(), id, &row.key, row.version)
+    .decrypt(&row.encrypted, id, &row.key, row.version)
     .map_err(|error| {
       tracing::error!(%error,"secret decryption failed");
       HttpError::internal()
@@ -702,10 +704,10 @@ fn decrypt_version(
   key: &str,
   stored: &repository::StoredVersion,
 ) -> Result<zeroize::Zeroizing<String>, HttpError> {
-  let encrypted = stored.encrypted().ok_or_else(version_expired)?;
+  let encrypted = stored.encrypted.as_ref().ok_or_else(version_expired)?;
   let clear = state
     .crypto
-    .decrypt(&encrypted, id, key, stored.version)
+    .decrypt(encrypted, id, key, stored.version)
     .map_err(|error| {
       tracing::error!(%error, version = stored.version, "secret version decryption failed");
       HttpError::internal()
