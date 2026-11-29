@@ -94,12 +94,21 @@ jobs:
 
       # build-mode none reads the source without compiling it, so the Rust
       # scan doesn't need ui/dist/, which the server embeds at compile time.
+      # Tests are left out: their fixtures hold made-up passwords and keys
+      # on purpose, and nothing in them ships.
       - name: Set up CodeQL
         uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           languages: ${{ matrix.language }}
           build-mode: none
           queries: security-and-quality
+          config: |
+            paths-ignore:
+              - app/tests
+              - e2e
+              - "**/*.test.ts"
+              - "**/*.test.tsx"
+              - "**/*.test.mjs"
 
       - name: Analyze
         uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5

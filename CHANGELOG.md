@@ -32,6 +32,10 @@ All notable changes to Dopbase are documented in this file.
 
 ### Fixed
 
+- **Set a password** kept loading when the sign-in was over ten minutes old.
+  It asks you to confirm first.
+- **Change password** and **Set a password** say when the session ended or
+  there were too many tries. An ended session read as a wrong password.
 - Switching environment while the **Editor** view was open left the
   **Secrets** tab blank. It goes back to **Table**.
 - The **Editor** view changed a value holding a backslash before `n`, `r` or
@@ -40,6 +44,17 @@ All notable changes to Dopbase are documented in this file.
   closed. Before, the quote was saved as part of the value.
 - Dropping a file that isn't a `.env` file on an empty environment says so.
   Before, nothing was shown.
+
+### Security
+
+- Wrong passwords count per email and client address, so knowing an email no
+  longer locks its owner out. All addresses share 50 per email. See
+  [Failed attempt limits](docs/reference/security.md#failed-attempt-limits).
+- A paused sign-in answers `429` with a `Retry-After` header.
+- `GET /api/v1/environments/{id}/secrets/runtime` asks a browser session to
+  confirm its password, like reveal and export. `dopbase run` is unchanged.
+- Updated `utoipa-swagger-ui` to 10 and `utoipa` to 6, which drops a
+  build-only `zip` 3.0.0 with three known CVEs.
 
 ## 0.2.0 - 2026-11-15
 

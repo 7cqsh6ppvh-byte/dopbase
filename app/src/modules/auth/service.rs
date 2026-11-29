@@ -18,7 +18,8 @@ use crate::{
   models::{AdminRole, AuthIdentity, SessionKind},
   services::{
     authx::{self, Capability, SignInRefusal},
-    token,
+    cache::Reservation,
+    client_ip, token,
   },
   state::AppState,
 };
@@ -45,30 +46,92 @@ fn wrong_credentials(remaining: u32) -> String {
   format!("Email or password is wrong. {remaining} more {tries}, then a {pause}-minute pause.")
 }
 
+/// Wrong passwords for one email that every client address shares per
+/// window: ten addresses' worth. Past it the email pauses for everyone.
+const LOGIN_SHARED_LIMIT: u32 = 50;
+
+/// One password sign-in try, held against two budgets: five wrong
+/// passwords per client address for the email, and a ceiling every address
+/// shares. Someone who only knows an email can pause their own address, not
+/// its owner's, and guesses spread over many addresses still run out.
+struct LoginAttempt {
+  client: Reservation,
+  everyone: Reservation,
+}
+
+impl LoginAttempt {
+  fn fail(self) {
+    self.client.fail();
+    self.everyone.fail();
+  }
+
+  fn succeed(self) {
+    self.client.succeed();
+    self.everyone.succeed();
+  }
+
+  /// Wrong passwords left before either budget pauses this client.
+  async fn remaining(
+    state: &AppState,
+    client_key: &str,
+    shared_key: &str,
+  ) -> u32 {
+    let client = state.rate_limiter.remaining(client_key).await;
+    let everyone = state.rate_limiter.remaining(shared_key).await;
+    client.min(everyone)
+  }
+}
+
+/// The 429 for a paused key, with the wait in the message and in
+/// `Retry-After`.
+async fn paused(
+  state: &AppState,
+  key: &str,
+) -> HttpError {
+  let Some(wait) = state.rate_limiter.retry_after(key).await else {
+    // Refused because the limiter is full, or because tries still being
+    // checked hold the rest of the budget: not a pause with a known end.
+    return HttpError::new(
+      axum::http::StatusCode::TOO_MANY_REQUESTS,
+      RATE_LIMITED,
+      "Too many login attempts. Please try again later.",
+    );
+  };
+  let minutes = whole_minutes(wait).max(1);
+  HttpError::new(
+    axum::http::StatusCode::TOO_MANY_REQUESTS,
+    RATE_LIMITED,
+    format!(
+      "Too many tries. Wait {minutes} {}, then try again.",
+      if minutes == 1 { "minute" } else { "minutes" }
+    ),
+  )
+  .with_retry_after(wait)
+}
+
 pub async fn login(
   state: &AppState,
   request: LoginRequest,
 ) -> Result<LoginResult, HttpError> {
   let email = common::validate_email(&request.email)?;
-  let limit_key = format!("login:{email}");
-  let Some(attempt) = state.rate_limiter.reserve(&limit_key).await else {
-    let message = match state.rate_limiter.retry_after(&limit_key).await {
-      Some(wait) => {
-        let minutes = whole_minutes(wait).max(1);
-        format!(
-          "Too many tries. Wait {minutes} {}, then try again.",
-          if minutes == 1 { "minute" } else { "minutes" }
-        )
-      }
-      // Refused because the limiter is full, not because of this email.
-      None => "Too many login attempts. Please try again later.".to_owned(),
-    };
-    return Err(HttpError::new(
-      axum::http::StatusCode::TOO_MANY_REQUESTS,
-      RATE_LIMITED,
-      message,
-    ));
+  // Keyed on the address too, so someone elsewhere who knows the email
+  // can't keep its owner from signing in. IPv6 clients share one budget
+  // per /64.
+  let client_key = format!("login:{}:{email}", client_ip::bucket(client_ip::current()));
+  // Its own prefix: an email is the caller's to choose, and one shaped like
+  // `address:email` must not land on another email's shared budget.
+  let shared_key = format!("login-all:{email}");
+  let Some(client) = state.rate_limiter.reserve(&client_key).await else {
+    return Err(paused(state, &client_key).await);
   };
+  let Some(everyone) = state
+    .rate_limiter
+    .reserve_up_to(&shared_key, LOGIN_SHARED_LIMIT)
+    .await
+  else {
+    return Err(paused(state, &shared_key).await);
+  };
+  let attempt = LoginAttempt { client, everyone };
   let admin = repository::admin_by_email(state.db.pool(), &email).await?;
   let valid = common::verify_password_or_dummy(
     request.password.clone(),
@@ -90,7 +153,7 @@ pub async fn login(
       serde_json::json!({}),
     )
     .await?;
-    let remaining = state.rate_limiter.remaining(&limit_key).await;
+    let remaining = LoginAttempt::remaining(state, &client_key, &shared_key).await;
     return Err(HttpError::unauthorized(
       AUTHENTICATION_INVALID,
       &wrong_credentials(remaining),
