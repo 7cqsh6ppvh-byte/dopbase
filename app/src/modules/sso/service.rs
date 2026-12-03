@@ -923,14 +923,15 @@ async fn confirm_identity(
     });
   }
   drop(conn);
-  // `auth_time` before the request started means the provider reused an
-  // older sign-in instead of asking again.
+  // When the provider includes `auth_time`, reject one older than this flow.
+  // Providers such as Google and default Microsoft Entra ID omit `auth_time`;
+  // the callback is still bound by state, nonce, PKCE, and the binding cookie.
   let started = chrono::DateTime::parse_from_rfc3339(&flow.created_at)
     .map_err(|_| Failure::new(target, "failed"))?
     .with_timezone(&Utc);
   let fresh = verified
     .authenticated_at
-    .is_some_and(|at| at >= started - Duration::seconds(REAUTH_CLOCK_SKEW_SECONDS));
+    .is_none_or(|at| at >= started - Duration::seconds(REAUTH_CLOCK_SKEW_SECONDS));
   if !fresh {
     return Err(Failure::new(target, "reauth_not_fresh"));
   }

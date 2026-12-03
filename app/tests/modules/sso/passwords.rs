@@ -275,13 +275,9 @@ async fn single_sign_on_confirms_an_account_without_a_password() {
     }
   };
 
-  // The provider reused an old sign-in, or did not say when it was.
+  // The provider reused an old sign-in.
   assert_eq!(
     reauth("stale", "sso-only-subject", Some(600)).await,
-    "/sso/confirmed?sso_error=reauth_not_fresh"
-  );
-  assert_eq!(
-    reauth("missing", "sso-only-subject", None).await,
     "/sso/confirmed?sso_error=reauth_not_fresh"
   );
   // Someone else signed in at the provider.
@@ -307,6 +303,12 @@ async fn single_sign_on_confirms_an_account_without_a_password() {
   .unwrap();
   assert_eq!(mismatch, "sso-only@dopbase.com");
 
+  // Providers that omit `auth_time` (such as Google and default Entra ID)
+  // still confirm the session.
+  assert_eq!(
+    reauth("missing", "sso-only-subject", None).await,
+    "/sso/confirmed"
+  );
   assert_eq!(
     reauth("fresh", "sso-only-subject", Some(0)).await,
     "/sso/confirmed"
