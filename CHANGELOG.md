@@ -23,6 +23,14 @@ All notable changes to Dopbase are documented in this file.
   The CLI still asks for a password on every `export`, `secret get --reveal`,
   `env edit` and `restore`.
 
+### Fixed
+
+- Single sign-on re-authentication now opens in a normal browser tab instead of
+  a popup window, reports provider errors back to the dialog immediately while
+  keeping **Cancel** usable, and no longer fails on providers that omit
+  `auth_time` (such as Google and default Microsoft Entra ID). With those
+  providers, a live provider session can confirm without a new sign-in.
+
 ## 0.2.2 - 2026-11-29
 
 [Dopbase](https://dopbase.com) 0.2.2 adds `dopbase run --command` for shell
