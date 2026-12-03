@@ -30,6 +30,8 @@ All notable changes to Dopbase are documented in this file.
   keeping **Cancel** usable, and no longer fails on providers that omit
   `auth_time` (such as Google and default Microsoft Entra ID). With those
   providers, a live provider session can confirm without a new sign-in.
+- The older-version banner on the 0.1 docs is solid now, so the page no longer
+  shows through it as you scroll.
 
 ## 0.2.2 - 2026-11-29
 
