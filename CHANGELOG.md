@@ -2,6 +2,19 @@
 
 All notable changes to Dopbase are documented in this file.
 
+## Unreleased
+
+### Added
+
+- `DOPBASE_REAUTH_INTERVAL_MINUTES` (or `reauth_interval_minutes`) asks for a
+  fresh password before sensitive actions, 1 to 1440 minutes; `0` turns it off.
+  See [Re-authentication interval](docs/self-hosting/operations.md#re-authentication-interval).
+
+### Note
+
+- The password prompt before revealing secrets, minting tokens and backups is
+  off by default. Set `DOPBASE_REAUTH_INTERVAL_MINUTES=10` to keep 0.2.2's.
+
 ## 0.2.2 - 2026-11-29
 
 [Dopbase](https://dopbase.com) 0.2.2 adds `dopbase run --command` for shell
