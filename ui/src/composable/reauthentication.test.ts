@@ -10,7 +10,11 @@ import {
 import { freshPinia } from "~/tests/pinia";
 import { ApiError } from "~/services/http.client";
 import * as authApi from "~/services/auth.api";
-import { requestConfirmation, useReauthentication } from "./reauthentication";
+import {
+  requestConfirmation,
+  SSO_REAUTH_CHANNEL,
+  useReauthentication,
+} from "./reauthentication";
 
 vi.mock("~/services/auth.api");
 
@@ -164,11 +168,12 @@ it("does not queue a challenge that arrives after cancellation", async () => {
   expect(action).toHaveBeenCalledTimes(1);
 });
 
-it("reports a blocked popup without starting single sign-on", async () => {
+it("reports a blocked tab without starting single sign-on", async () => {
   const reauth = useReauthentication();
   const open = vi.spyOn(window, "open").mockReturnValueOnce(null);
   await expect(reauth.confirmWithSso()).resolves.toBe(false);
-  expect(reauth.error.value).toContain("Allow pop-ups");
+  expect(open).toHaveBeenCalledWith("about:blank", "_blank");
+  expect(reauth.error.value).toContain("Allow new tabs");
   expect(authApi.startSsoReauth).not.toHaveBeenCalled();
   open.mockRestore();
 });
@@ -214,27 +219,79 @@ it("resumes parked work once the popup confirms the session", async () => {
   }
 });
 
-it("stops waiting when the popup closes unconfirmed", async () => {
+it("keeps waiting when the provider severs the opener and the tab reads as closed", async () => {
   vi.useFakeTimers();
   try {
     const reauth = useReauthentication();
-    const popup = { closed: true, close: vi.fn(), location: { href: "" } };
+    const tab = { closed: true, close: vi.fn(), location: { href: "" } };
     const open = vi
       .spyOn(window, "open")
-      .mockReturnValueOnce(popup as unknown as Window);
+      .mockReturnValueOnce(tab as unknown as Window);
     vi.mocked(authApi.startSsoReauth).mockResolvedValueOnce("https://idp");
-    vi.mocked(authApi.fetchSession).mockResolvedValueOnce({
+    const session = (recentAuthentication: boolean) => ({
       adminId: "usr_1",
       email: "a@b.c",
-      sessionKind: "browser",
-      recentAuthentication: false,
+      sessionKind: "browser" as const,
+      recentAuthentication,
     });
+    vi.mocked(authApi.fetchSession)
+      .mockResolvedValueOnce(session(false))
+      .mockResolvedValueOnce(session(false))
+      .mockResolvedValueOnce(session(true));
     const confirmed = reauth.confirmWithSso();
-    await vi.advanceTimersByTimeAsync(1500);
-    await expect(confirmed).resolves.toBe(false);
-    expect(reauth.error.value).toContain("closed");
+    await vi.advanceTimersByTimeAsync(3500);
+    await expect(confirmed).resolves.toBe(true);
+    expect(reauth.error.value).toBeNull();
     open.mockRestore();
   } finally {
+    vi.mocked(authApi.fetchSession).mockReset();
+    vi.useRealTimers();
+  }
+});
+
+it("goes back to polling once a second after a confirmation the session does not show yet", async () => {
+  vi.useFakeTimers();
+  try {
+    const reauth = useReauthentication();
+    const tab = { closed: false, close: vi.fn(), location: { href: "" } };
+    const open = vi
+      .spyOn(window, "open")
+      .mockReturnValueOnce(tab as unknown as Window);
+    vi.mocked(authApi.startSsoReauth).mockResolvedValueOnce("https://idp");
+    // A real request takes time; an instant mock would hide a busy loop
+    // behind an endless chain of microtasks.
+    vi.mocked(authApi.fetchSession).mockImplementation(
+      () =>
+        new Promise((resolve) =>
+          setTimeout(
+            () =>
+              resolve({
+                adminId: "usr_1",
+                email: "a@b.c",
+                sessionKind: "browser",
+                recentAuthentication: false,
+              }),
+            10,
+          ),
+        ),
+    );
+
+    const confirmed = reauth.confirmWithSso();
+    await Promise.resolve();
+    const sender = new BroadcastChannel(SSO_REAUTH_CHANNEL);
+    sender.postMessage({ ok: true, reason: null });
+    sender.close();
+    await vi.waitFor(() =>
+      expect(authApi.fetchSession).toHaveBeenCalledTimes(1),
+    );
+    await vi.advanceTimersByTimeAsync(3000);
+
+    expect(authApi.fetchSession).toHaveBeenCalledTimes(3);
+    reauth.dismiss();
+    await expect(confirmed).resolves.toBe(false);
+    open.mockRestore();
+  } finally {
+    vi.mocked(authApi.fetchSession).mockReset();
     vi.useRealTimers();
   }
 });
@@ -325,39 +382,87 @@ it("gives up on single sign-on after the timeout", async () => {
   }
 });
 
-it("ignores a dismiss while the single sign-on popup waits", async () => {
+it("cancels the wait and closes the tab when dismissed during single sign-on", async () => {
   vi.useFakeTimers();
   try {
     const reauth = useReauthentication();
-    const popup = { closed: false, close: vi.fn(), location: { href: "" } };
+    const tab = { closed: false, close: vi.fn(), location: { href: "" } };
     const open = vi
       .spyOn(window, "open")
-      .mockReturnValueOnce(popup as unknown as Window);
+      .mockReturnValueOnce(tab as unknown as Window);
     vi.mocked(authApi.startSsoReauth).mockResolvedValueOnce("https://idp");
-    vi.mocked(authApi.fetchSession).mockResolvedValue({
-      adminId: "usr_1",
-      email: "a@b.c",
-      sessionKind: "browser",
-      recentAuthentication: false,
-    });
     const action = vi.fn().mockRejectedValueOnce(challenge());
-    let outcome = "waiting";
-    void reauth.runWithReauth(action).catch(() => {
-      outcome = "rejected";
+    const result = reauth.runWithReauth(action);
+    const rejected = expect(result).rejects.toMatchObject({
+      name: "AbortError",
     });
     await vi.waitFor(() => expect(action).toHaveBeenCalledTimes(1));
     const confirmed = reauth.confirmWithSso();
+    await Promise.resolve();
 
     reauth.dismiss();
-    await vi.advanceTimersByTimeAsync(0);
+    await expect(confirmed).resolves.toBe(false);
+    await rejected;
 
-    expect(reauth.isOpen.value).toBe(true);
-    expect(outcome).toBe("waiting");
-    await vi.advanceTimersByTimeAsync(5 * 60 * 1000 + 2000);
-    await confirmed;
+    expect(reauth.isOpen.value).toBe(false);
+    expect(tab.close).toHaveBeenCalledTimes(1);
     open.mockRestore();
   } finally {
     vi.mocked(authApi.fetchSession).mockReset();
+    vi.useRealTimers();
+  }
+});
+
+it("surfaces the provider error immediately when the sign-in tab reports a failure", async () => {
+  vi.useFakeTimers();
+  try {
+    const reauth = useReauthentication();
+    const tab = { closed: false, close: vi.fn(), location: { href: "" } };
+    const open = vi
+      .spyOn(window, "open")
+      .mockReturnValueOnce(tab as unknown as Window);
+    vi.mocked(authApi.startSsoReauth).mockResolvedValueOnce("https://idp");
+
+    const confirmed = reauth.confirmWithSso();
+    await Promise.resolve();
+    const sender = new BroadcastChannel(SSO_REAUTH_CHANNEL);
+    sender.postMessage({ ok: false, reason: "identity_mismatch" });
+    sender.close();
+
+    await expect(confirmed).resolves.toBe(false);
+    expect(reauth.error.value).toContain("different account");
+    open.mockRestore();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("resumes immediately when the sign-in tab broadcasts confirmation", async () => {
+  vi.useFakeTimers();
+  try {
+    const reauth = useReauthentication();
+    const tab = { closed: false, close: vi.fn(), location: { href: "" } };
+    const open = vi
+      .spyOn(window, "open")
+      .mockReturnValueOnce(tab as unknown as Window);
+    vi.mocked(authApi.startSsoReauth).mockResolvedValueOnce("https://idp");
+    vi.mocked(authApi.fetchSession).mockResolvedValueOnce({
+      adminId: "usr_1",
+      email: "a@b.c",
+      sessionKind: "browser",
+      recentAuthentication: true,
+    });
+
+    const confirmed = reauth.confirmWithSso();
+    await Promise.resolve();
+    const sender = new BroadcastChannel(SSO_REAUTH_CHANNEL);
+    sender.postMessage({ ok: true, reason: null });
+    sender.close();
+
+    await expect(confirmed).resolves.toBe(true);
+    expect(tab.close).toHaveBeenCalledTimes(1);
+    open.mockRestore();
+  } finally {
     vi.useRealTimers();
   }
 });
