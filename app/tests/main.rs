@@ -34,6 +34,8 @@ async fn test_app_with_ui(
     docs_enabled,
     web_ui_enabled,
     features: app::services::features::Features::all(),
+    // Re-authentication is off by default; these tests check the prompt.
+    reauth_interval_minutes: 10,
     ..ServerConfig::default()
   };
   let state = server::build_setup_state(config).await.unwrap();

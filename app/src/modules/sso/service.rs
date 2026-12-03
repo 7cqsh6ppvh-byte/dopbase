@@ -197,9 +197,12 @@ async fn discover_issuer(issuer: &str) -> Option<String> {
 
 /// Changing single sign-on decides who can reach the instance, so it takes
 /// the root account in the Admin UI with a fresh password.
-fn require_root_change(identity: &AuthIdentity) -> Result<(&str, &str), HttpError> {
+fn require_root_change<'a>(
+  state: &AppState,
+  identity: &'a AuthIdentity,
+) -> Result<(&'a str, &'a str), HttpError> {
   let result = require_capability_browser(identity, Capability::SsoManage)?;
-  require_recent_browser_auth(identity)?;
+  require_recent_browser_auth(state, identity)?;
   Ok(result)
 }
 
@@ -251,7 +254,7 @@ pub async fn put_provider(
   identity: &AuthIdentity,
   request: ProviderRequest,
 ) -> Result<ProviderSettingsResponse, HttpError> {
-  let (admin_id, email) = require_root_change(identity)?;
+  let (admin_id, email) = require_root_change(state, identity)?;
   require_secure_public_url(state)?;
   let preset = presets::find(&request.preset)
     .ok_or_else(|| invalid(SSO_PRESET_INVALID, "Choose a provider from the list."))?;
@@ -384,7 +387,7 @@ pub async fn set_enabled(
   identity: &AuthIdentity,
   enabled: bool,
 ) -> Result<ProviderSettingsResponse, HttpError> {
-  let (admin_id, email) = require_root_change(identity)?;
+  let (admin_id, email) = require_root_change(state, identity)?;
   let row = provider_row(state)
     .await?
     .ok_or_else(|| HttpError::not_found(SSO_NOT_CONFIGURED, "Single sign-on is not configured."))?;
@@ -426,7 +429,7 @@ pub async fn set_required(
   identity: &AuthIdentity,
   required: bool,
 ) -> Result<ProviderSettingsResponse, HttpError> {
-  let (admin_id, email) = require_root_change(identity)?;
+  let (admin_id, email) = require_root_change(state, identity)?;
   let row = provider_row(state)
     .await?
     .filter(|row| row.enabled)
@@ -470,7 +473,7 @@ pub async fn set_password_form_hidden(
   identity: &AuthIdentity,
   hidden: bool,
 ) -> Result<ProviderSettingsResponse, HttpError> {
-  let (admin_id, email) = require_root_change(identity)?;
+  let (admin_id, email) = require_root_change(state, identity)?;
   let row = provider_row(state)
     .await?
     .ok_or_else(|| HttpError::not_found(SSO_NOT_CONFIGURED, "Single sign-on is not configured."))?;
@@ -497,7 +500,7 @@ pub async fn delete_provider(
   state: &AppState,
   identity: &AuthIdentity,
 ) -> Result<(), HttpError> {
-  let (admin_id, email) = require_root_change(identity)?;
+  let (admin_id, email) = require_root_change(state, identity)?;
   let row = provider_row(state)
     .await?
     .ok_or_else(|| HttpError::not_found(SSO_NOT_CONFIGURED, "Single sign-on is not configured."))?;
@@ -649,7 +652,7 @@ pub async fn start_link(
   };
   // A link is a new way into the account, so a stolen or forgotten browser
   // session alone can't add one.
-  require_recent_browser_auth(identity)?;
+  require_recent_browser_auth(state, identity)?;
   let row = provider_row(state)
     .await?
     .filter(|row| row.enabled || *role == AdminRole::Root)
@@ -1285,7 +1288,7 @@ pub async fn unlink_self(
       "Unlink single sign-on from the Admin UI.",
     ));
   }
-  require_recent_browser_auth(identity)?;
+  require_recent_browser_auth(state, identity)?;
   let hash = repository::password_hash(state.db.pool(), admin_id)
     .await?
     .unwrap_or_default();

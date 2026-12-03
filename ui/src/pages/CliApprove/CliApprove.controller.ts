@@ -24,6 +24,8 @@ export const CODE_LENGTH = 8;
 export const CLOSE_DELAY_SECONDS = 5;
 /** The CLI session length when an older server doesn't say. */
 export const DEFAULT_SESSION_DAYS = 90;
+/** Servers that don't send the interval always asked again after 10 minutes. */
+export const DEFAULT_REAUTH_INTERVAL_MINUTES = 10;
 
 /** `4:32` for 272 seconds. */
 export function formatCountdown(seconds: number): string {
@@ -79,6 +81,10 @@ export function useCliApproveController() {
   const machine = computed(() => request.value?.hostname ?? null);
   const sessionDays = computed(
     () => request.value?.sessionDays ?? DEFAULT_SESSION_DAYS,
+  );
+  const reauthIntervalMinutes = computed(
+    () =>
+      request.value?.reauthIntervalMinutes ?? DEFAULT_REAUTH_INTERVAL_MINUTES,
   );
   const expiresIn = computed(() =>
     secondsLeft.value === null ? "" : formatCountdown(secondsLeft.value),
@@ -316,6 +322,7 @@ export function useCliApproveController() {
     isConfirmation,
     machine,
     sessionDays,
+    reauthIntervalMinutes,
     secondsLeft,
     expiresIn,
     codeError,

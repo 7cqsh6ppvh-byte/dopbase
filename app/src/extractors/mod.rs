@@ -4,12 +4,11 @@ use axum::{
   extract::FromRequestParts,
   http::{HeaderMap, header, request::Parts},
 };
-use chrono::{Duration, Utc};
+use chrono::Utc;
 
 use crate::{
   constants::{
     errors::{AUTHORIZATION_DENIED, CSRF_REQUIRED_MESSAGE},
-    limits::RECENT_AUTHENTICATION_MINUTES,
     tokens::CSRF_TOKEN_PREFIX,
   },
   http::HttpError,
@@ -208,13 +207,17 @@ pub fn require_mutation(
   Ok(())
 }
 
-pub fn require_recent_browser_auth(identity: &AuthIdentity) -> Result<(), HttpError> {
-  if let AuthIdentity::Admin {
-    kind: SessionKind::Browser,
-    recent_auth_at,
-    ..
-  } = identity
-    && Utc::now() - *recent_auth_at > Duration::minutes(RECENT_AUTHENTICATION_MINUTES)
+pub fn require_recent_browser_auth(
+  state: &AppState,
+  identity: &AuthIdentity,
+) -> Result<(), HttpError> {
+  if let Some(window) = state.config.reauth_interval()
+    && let AuthIdentity::Admin {
+      kind: SessionKind::Browser,
+      recent_auth_at,
+      ..
+    } = identity
+    && Utc::now() - *recent_auth_at > window
   {
     return Err(HttpError::forbidden(
       "RECENT_AUTHENTICATION_REQUIRED",
@@ -228,9 +231,13 @@ pub fn require_recent_browser_auth(identity: &AuthIdentity) -> Result<(), HttpEr
 /// that hand out or replace everything (the master key, a restore), a
 /// stolen CLI token must not be enough: the CLI confirms its session first,
 /// which sets the same time the browser's confirmation does.
-pub fn require_recent_auth(identity: &AuthIdentity) -> Result<(), HttpError> {
-  if let AuthIdentity::Admin { recent_auth_at, .. } = identity
-    && Utc::now() - *recent_auth_at > Duration::minutes(RECENT_AUTHENTICATION_MINUTES)
+pub fn require_recent_auth(
+  state: &AppState,
+  identity: &AuthIdentity,
+) -> Result<(), HttpError> {
+  if let Some(window) = state.config.reauth_interval()
+    && let AuthIdentity::Admin { recent_auth_at, .. } = identity
+    && Utc::now() - *recent_auth_at > window
   {
     return Err(HttpError::forbidden(
       "RECENT_AUTHENTICATION_REQUIRED",

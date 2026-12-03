@@ -392,7 +392,10 @@ async fn a_confirmation_refreshes_the_cli_session_that_asked_for_it() {
   assert_eq!(status, 403, "a confirmation needs a CLI session");
 
   sqlx::query("UPDATE sessions SET recent_auth_at=? WHERE kind='cli'")
-    .bind((chrono::Utc::now() - chrono::Duration::hours(1)).to_rfc3339())
+    .bind(
+      (chrono::Utc::now() - state.config.reauth_interval().unwrap() - chrono::Duration::minutes(1))
+        .to_rfc3339(),
+    )
     .execute(state.db.pool())
     .await
     .unwrap();

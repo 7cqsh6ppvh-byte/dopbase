@@ -274,7 +274,7 @@ fn require_root_change(
   headers: &HeaderMap,
 ) -> Result<(String, String), HttpError> {
   require_mutation(identity, headers)?;
-  require_recent_browser_auth(identity)?;
+  require_recent_browser_auth(state, identity)?;
   state.config.features.require(Feature::RbacRoles)?;
   let (id, email) = require_capability_browser(identity, Capability::RolesManage)?;
   Ok((id.to_owned(), email.to_owned()))

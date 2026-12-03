@@ -399,6 +399,7 @@ pub async fn inspect(
     },
     // The same limit `issue_session` gives a CLI session.
     session_days: u32::try_from(CLI_SESSION_ABSOLUTE_DAYS).map_err(|_| HttpError::internal())?,
+    reauth_interval_minutes: state.config.reauth_interval_minutes,
   })
 }
 
@@ -410,7 +411,7 @@ pub async fn decide(
 ) -> Result<(), HttpError> {
   let (admin_id, email, session_id) = require_browser_human(identity)?;
   if approve {
-    require_recent_browser_auth(identity)?;
+    require_recent_browser_auth(state, identity)?;
   }
   let (attempt, hash) = user_code_hash(state, session_id, user_code).await?;
   let now = Utc::now().stamp();

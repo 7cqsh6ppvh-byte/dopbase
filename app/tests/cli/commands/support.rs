@@ -148,6 +148,8 @@ impl Fixture {
         path: data_dir.join("master.key"),
       },
       features: app::services::features::Features::all(),
+      // Re-authentication is off by default; these tests check the prompt.
+      reauth_interval_minutes: 10,
       ..ServerConfig::default()
     };
     configure(&mut config);

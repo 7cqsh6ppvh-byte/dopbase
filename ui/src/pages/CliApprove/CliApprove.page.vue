@@ -41,6 +41,7 @@ const {
   isConfirmation,
   machine,
   sessionDays,
+  reauthIntervalMinutes,
   expiresIn,
   codeError,
   formError,
@@ -220,7 +221,11 @@ const approveLabel = computed(() =>
           <template v-if="isConfirmation">
             Lets the terminal signed in as
             <span data-testid="cli-account-email">{{ account.email }}</span>
-            show secret values for the next 10 minutes.
+            <template v-if="reauthIntervalMinutes > 0">
+              show secret values for the next {{ reauthIntervalMinutes }}
+              {{ reauthIntervalMinutes === 1 ? "minute" : "minutes" }}.
+            </template>
+            <template v-else>show secret values.</template>
           </template>
           <template v-else>
             Signs in as

@@ -22,6 +22,8 @@ async fn test_app() -> (TempDir, app::state::AppState, Router) {
     },
     docs_enabled: true,
     features: app::services::features::Features::all(),
+    // Re-authentication is off by default; these tests check the prompt.
+    reauth_interval_minutes: 10,
     ..ServerConfig::default()
   };
   let state = server::build_setup_state(config).await.unwrap();
@@ -1401,7 +1403,10 @@ async fn the_master_key_and_restore_need_a_recent_sign_in_from_the_cli_too() {
   .await;
   assert_eq!(status, 201);
   sqlx::query("UPDATE sessions SET recent_auth_at = $1 WHERE kind = 'cli'")
-    .bind((Utc::now() - chrono::Duration::minutes(11)).to_rfc3339())
+    .bind(
+      (Utc::now() - state.config.reauth_interval().unwrap() - chrono::Duration::minutes(1))
+        .to_rfc3339(),
+    )
     .execute(state.db.pool())
     .await
     .unwrap();

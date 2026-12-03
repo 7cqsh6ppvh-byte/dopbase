@@ -2,7 +2,6 @@ pub const BROWSER_SESSION_ABSOLUTE_HOURS: i64 = 24;
 pub const BROWSER_SESSION_IDLE_HOURS: i64 = 8;
 pub const CLI_SESSION_ABSOLUTE_DAYS: i64 = 90;
 pub const CLI_SESSION_IDLE_DAYS: i64 = 30;
-pub const RECENT_AUTHENTICATION_MINUTES: i64 = 10;
 /// A revoked or expired token stays in its token list this long, then only
 /// the audit log shows it. Lists stay short however many tokens rotate.
 pub const DEAD_TOKEN_LIST_DAYS: i64 = 30;

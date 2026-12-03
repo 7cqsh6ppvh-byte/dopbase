@@ -404,6 +404,26 @@ describe("useCliApproveController", () => {
     expect(controller.sessionDays.value).toBe(DEFAULT_SESSION_DAYS);
   });
 
+  it("defaults reauthIntervalMinutes to 10 when the server omits it", async () => {
+    query.value = { code: "WDJB-MJHT" };
+    vi.mocked(authApi.inspectCliLogin).mockResolvedValueOnce(pending);
+    const { controller } = mountController(useCliApproveController);
+    await settle();
+    expect(controller.reauthIntervalMinutes.value).toBe(10);
+  });
+
+  it("uses reauthIntervalMinutes from the inspected request", async () => {
+    query.value = { code: "WDJB-MJHT" };
+    vi.mocked(authApi.inspectCliLogin).mockResolvedValueOnce({
+      ...pending,
+      purpose: "reauth",
+      reauthIntervalMinutes: 120,
+    });
+    const { controller } = mountController(useCliApproveController);
+    await settle();
+    expect(controller.reauthIntervalMinutes.value).toBe(120);
+  });
+
   it("counts down to expiry and stops offering approval at zero", async () => {
     vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
     vi.setSystemTime(new Date("2026-10-24T10:09:57Z"));

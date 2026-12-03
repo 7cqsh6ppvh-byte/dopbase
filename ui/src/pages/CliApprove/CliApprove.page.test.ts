@@ -24,6 +24,7 @@ const { controller, state } = await vi.hoisted(async () => {
       isConfirmation: ref(false),
       machine: ref<string | null>(null),
       sessionDays: ref(90),
+      reauthIntervalMinutes: ref(60),
       expiresIn: ref<string | null>(null),
       codeError: ref<string | null>(null),
       formError: ref<string | null>(null),
@@ -361,5 +362,19 @@ describe("CLI approval page with the real controller", () => {
     expect(
       byId(host, "cli-done")?.querySelector("h1")?.textContent?.trim(),
     ).toBe("build-box is signed in");
+  });
+
+  it("omits the minute duration on confirmation when recent authentication is disabled", async () => {
+    state.query = { code: "BCDF-GHJK" };
+    vi.mocked(authApi.inspectCliLogin).mockResolvedValueOnce({
+      ...pending,
+      purpose: "reauth",
+      reauthIntervalMinutes: 0,
+    });
+    const host = mount();
+    await vi.waitFor(() => expect(byId(host, "cli-review")).not.toBeNull());
+    const accountText = byId(host, "cli-account")?.textContent ?? "";
+    expect(accountText).toContain("show secret values.");
+    expect(accountText).not.toContain("0 minutes");
   });
 });

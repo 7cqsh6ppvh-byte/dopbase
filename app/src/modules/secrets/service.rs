@@ -636,7 +636,7 @@ pub async fn reveal(
   key: &str,
   references: Option<ExportReferences>,
 ) -> Result<RevealedSecret, HttpError> {
-  require_recent_browser_auth(identity)?;
+  require_recent_browser_auth(state, identity)?;
   let (admin_id, email) = require_account(identity)?;
   let env = environment(state, identity, id, Level::Read).await?;
   // Asking for filled-in values while references are off gets the stored
@@ -763,7 +763,7 @@ pub async fn reveal_version(
   key: &str,
   version: i64,
 ) -> Result<RevealedSecret, HttpError> {
-  require_recent_browser_auth(identity)?;
+  require_recent_browser_auth(state, identity)?;
   let (admin_id, email) = require_account(identity)?;
   let env = environment(state, identity, id, Level::Read).await?;
   let mut conn = state.db.pool().acquire().await?;
@@ -801,7 +801,7 @@ pub async fn rollback(
   key: &str,
   request: RollbackSecretRequest,
 ) -> Result<RollbackSecretResponse, HttpError> {
-  require_recent_browser_auth(identity)?;
+  require_recent_browser_auth(state, identity)?;
   let (admin_id, email) = require_account(identity)?;
   // The write reservation is taken before reading, so the access check,
   // the version check, the new version number, and the write are one state
@@ -977,7 +977,7 @@ pub async fn import(
   id: &str,
   request: ImportSecretsRequest,
 ) -> Result<ImportSecretsResponse, HttpError> {
-  require_recent_browser_auth(identity)?;
+  require_recent_browser_auth(state, identity)?;
   validate_import(&request)?;
   let tags = import_file_tags(&request)?;
   let (admin_id, email) = require_account(identity)?;
@@ -1303,7 +1303,7 @@ pub async fn export(
 ) -> Result<ExportSecretsResponse, HttpError> {
   let (actor_type, actor_id, actor_label) = match identity {
     AuthIdentity::Admin { .. } => {
-      require_recent_browser_auth(identity)?;
+      require_recent_browser_auth(state, identity)?;
       let (admin_id, email) = require_account(identity)?;
       (identity.audit_actor_type(), admin_id, Some(email))
     }
@@ -1373,7 +1373,7 @@ pub async fn runtime(
       // The same values reveal and export hand out, so a browser session
       // needs the same recent sign-in. A CLI session passes, which keeps
       // `dopbase run` working.
-      require_recent_browser_auth(identity)?;
+      require_recent_browser_auth(state, identity)?;
       (
         identity.audit_actor_type(),
         admin_id.as_str(),

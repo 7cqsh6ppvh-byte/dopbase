@@ -54,9 +54,10 @@ browser.
 If this browser is already signed in, the link opens straight on the request
 and shows which account it will sign in, with a button to switch accounts.
 Otherwise the page asks you to sign in first and then brings you back to the
-code. Approving needs a recent confirmation, like other sensitive actions: if
-you last entered your password or used single sign-on more than 10 minutes
-ago, the page asks you to confirm before it approves. Nothing signs you out.
+code. When the server sets `reauth_interval_minutes`, approving needs a recent
+confirmation, like other sensitive actions: if you last entered your password
+or used single sign-on longer ago than that, the page asks you to confirm
+before it approves. Nothing signs you out.
 Because a signed-in browser opens the request right away, check the code and
 the device before approving, and deny any link someone else sent you.
 

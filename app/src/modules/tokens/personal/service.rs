@@ -248,7 +248,7 @@ pub async fn create(
   kind: Kind,
 ) -> Result<CreatedPersonalTokenResponse, HttpError> {
   require_mutation(identity, headers)?;
-  require_recent_browser_auth(identity)?;
+  require_recent_browser_auth(state, identity)?;
   // Someone else's agent gets tokens from agents.manage, as in require_issuer.
   let others = if kind.is_agent() {
     Capability::AgentsManage

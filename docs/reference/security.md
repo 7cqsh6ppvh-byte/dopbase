@@ -82,10 +82,12 @@ Existing sessions require confirmation on every invocation, a login
 completed during the command counts as confirmation. Plaintext export follows
 that confirmation.
 
-The server also holds CLI sessions to a recent sign-in for the actions that
-hand out or replace everything: downloading the master key and restoring a
-backup. A CLI token on its own isn't enough; `dopbase restore` asks you to
-confirm your password first.
+With a [re-authentication interval](/self-hosting/operations#re-authentication-interval)
+set, the server also holds CLI sessions to a recent sign-in for the actions
+that hand out or replace everything: downloading the master key and restoring
+a backup. A CLI token on its own isn't enough then; `dopbase restore` asks you
+to confirm your password first. The interval is off by default, so set it on
+any server where a stolen CLI token is a concern.
 
 Its protected editor profiles disable user and project configuration, plugins,
 language servers, persistent history, backups, and swap files where applicable.

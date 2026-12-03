@@ -27,6 +27,13 @@ pub const DEFAULT_AUDIT_RETENTION_DAYS: u64 = 365;
 
 pub const ENV_AUDIT_RETENTION_DAYS: &str = "DOPBASE_AUDIT_RETENTION_DAYS";
 pub const ENV_SECRET_HISTORY_VERSIONS: &str = "DOPBASE_SECRET_HISTORY_VERSIONS";
+pub const ENV_REAUTH_INTERVAL_MINUTES: &str = "DOPBASE_REAUTH_INTERVAL_MINUTES";
+
+/// Re-authentication is an opt-in layer: 0 turns the check off until the
+/// operator sets an interval.
+pub const DEFAULT_REAUTH_INTERVAL_MINUTES: u32 = 0;
+/// Matches the 24-hour absolute browser session lifetime.
+pub const MAX_REAUTH_INTERVAL_MINUTES: u32 = 1440;
 
 /// Versions per secret that keep their encrypted value. Older versions keep
 /// their metadata only.
@@ -130,7 +137,7 @@ pub const RUN_SENSITIVE_NAMES: [&str; 5] = [
 ];
 
 /// Every environment variable read by the Dopbase executable.
-pub const fn executable_environment_names() -> [&'static str; 23] {
+pub const fn executable_environment_names() -> [&'static str; 24] {
   [
     ENV_TOKEN,
     ENV_SERVER_URL,
@@ -148,6 +155,7 @@ pub const fn executable_environment_names() -> [&'static str; 23] {
     ENV_SHUTDOWN_GRACE_SECONDS,
     ENV_AUDIT_RETENTION_DAYS,
     ENV_SECRET_HISTORY_VERSIONS,
+    ENV_REAUTH_INTERVAL_MINUTES,
     ENV_TRUSTED_PROXIES,
     ENV_SSO,
     ENV_RBAC,

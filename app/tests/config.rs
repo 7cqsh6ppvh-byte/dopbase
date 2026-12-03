@@ -492,6 +492,7 @@ fn uncomment_server_examples(reference: &str) -> String {
           "shutdown_grace_seconds",
           "audit_retention_days",
           "secret_history_versions",
+          "reauth_interval_minutes",
           "trusted_proxies",
           "docs",
           "web_ui",
@@ -559,6 +560,7 @@ fn generated_references_load_defaults_and_uncommented_server_examples() {
   assert_eq!(reloaded.shutdown_grace_seconds, 10);
   assert_eq!(reloaded.audit_retention_days, 365);
   assert_eq!(reloaded.secret_history_versions, 20);
+  assert_eq!(reloaded.reauth_interval_minutes, 0);
   assert_eq!(
     reloaded
       .trusted_proxies
@@ -817,6 +819,99 @@ fn secret_history_versions_reads_from_file_and_environment() {
   .unwrap_err();
   assert!(
     format!("{error:#}").contains("invalid DOPBASE_SECRET_HISTORY_VERSIONS"),
+    "{error:#}"
+  );
+}
+
+#[test]
+fn reauth_interval_minutes_defaults_to_off() {
+  assert_eq!(ServerConfig::default().reauth_interval_minutes, 0);
+  assert_eq!(ServerConfig::default().reauth_interval(), None);
+}
+
+#[test]
+fn reauth_interval_minutes_reads_from_file() {
+  let directory = tempfile::TempDir::new().unwrap();
+  let data_dir = directory.path().join("data");
+  fs::create_dir_all(&data_dir).unwrap();
+  fs::write(
+    data_dir.join(SERVER_CONFIG_FILENAME),
+    "reauth_interval_minutes = 120\n",
+  )
+  .unwrap();
+  let config = ServerConfig::load_with_environment(
+    &ServerOverrides {
+      data_dir: Some(data_dir),
+      ..Default::default()
+    },
+    EnvironmentOverrides::default(),
+  )
+  .unwrap();
+  assert_eq!(config.reauth_interval_minutes, 120);
+}
+
+#[test]
+fn reauth_interval_minutes_environment_overrides_file() {
+  let directory = tempfile::TempDir::new().unwrap();
+  let data_dir = directory.path().join("data");
+  fs::create_dir_all(&data_dir).unwrap();
+  fs::write(
+    data_dir.join(SERVER_CONFIG_FILENAME),
+    "reauth_interval_minutes = 120\n",
+  )
+  .unwrap();
+  let config = ServerConfig::load_with_environment(
+    &ServerOverrides {
+      data_dir: Some(data_dir),
+      ..Default::default()
+    },
+    EnvironmentOverrides {
+      reauth_interval_minutes: Some("30".into()),
+      ..Default::default()
+    },
+  )
+  .unwrap();
+  assert_eq!(config.reauth_interval_minutes, 30);
+}
+
+#[test]
+fn reauth_interval_minutes_rejects_out_of_range_values() {
+  let directory = tempfile::TempDir::new().unwrap();
+  let overrides = ServerOverrides {
+    data_dir: Some(directory.path().join("data")),
+    ..Default::default()
+  };
+  let error = ServerConfig::load_with_environment(
+    &overrides,
+    EnvironmentOverrides {
+      reauth_interval_minutes: Some("1441".into()),
+      ..Default::default()
+    },
+  )
+  .unwrap_err();
+  assert!(
+    format!("{error:#}")
+      .contains("reauth_interval_minutes must be 0 (disabled) or between 1 and 1440"),
+    "{error:#}"
+  );
+}
+
+#[test]
+fn reauth_interval_minutes_rejects_non_numeric_environment_value() {
+  let directory = tempfile::TempDir::new().unwrap();
+  let error = ServerConfig::load_with_environment(
+    &ServerOverrides {
+      data_dir: Some(directory.path().join("data")),
+      ..Default::default()
+    },
+    EnvironmentOverrides {
+      reauth_interval_minutes: Some("an-hour".into()),
+      ..Default::default()
+    },
+  )
+  .unwrap_err();
+  assert!(
+    format!("{error:#}").contains("invalid DOPBASE_REAUTH_INTERVAL_MINUTES"),
     "{error:#}"
   );
 }
