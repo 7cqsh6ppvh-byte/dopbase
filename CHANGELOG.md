@@ -10,10 +10,18 @@ All notable changes to Dopbase are documented in this file.
   fresh password before sensitive actions, 1 to 1440 minutes; `0` turns it off.
   See [Re-authentication interval](docs/self-hosting/operations.md#re-authentication-interval).
 
+### Improvement
+
+- A new project's setup list offers `local`, `stag` and `prod` instead of
+  `development`, `staging` and `production`, with `prod` protected. Existing
+  environments keep their names.
+
 ### Note
 
 - The password prompt before revealing secrets, minting tokens and backups is
   off by default. Set `DOPBASE_REAUTH_INTERVAL_MINUTES=10` to keep 0.2.2's.
+  The CLI still asks for a password on every `export`, `secret get --reveal`,
+  `env edit` and `restore`.
 
 ## 0.2.2 - 2026-11-29
 
