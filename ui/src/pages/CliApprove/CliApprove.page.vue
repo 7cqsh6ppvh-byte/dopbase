@@ -225,7 +225,7 @@ const approveLabel = computed(() =>
               show secret values for the next {{ reauthIntervalMinutes }}
               {{ reauthIntervalMinutes === 1 ? "minute" : "minutes" }}.
             </template>
-            <template v-else>show secret values.</template>
+            <template v-else> show secret values.</template>
           </template>
           <template v-else>
             Signs in as

@@ -374,7 +374,8 @@ describe("CLI approval page with the real controller", () => {
     const host = mount();
     await vi.waitFor(() => expect(byId(host, "cli-review")).not.toBeNull());
     const accountText = byId(host, "cli-account")?.textContent ?? "";
-    expect(accountText).toContain("show secret values.");
-    expect(accountText).not.toContain("0 minutes");
+    expect(accountText.replace(/\s+/g, " ")).toContain(
+      "Lets the terminal signed in as root@dopbase.com show secret values.",
+    );
   });
 });
