@@ -52,11 +52,15 @@ const props = defineProps<{
   /** The key whose value was just copied. */
   copiedKey: string | null;
   revealedKey: string | null;
+  /** The key whose value is on its way, to show it is loading. */
+  revealingKey: string | null;
   revealedValue: string | null;
   revealedFile: SecretFile | null;
   revealCountdown: string;
   showReferences: boolean;
   revealedResolved: string | null;
+  /** Whether the filled-in value is on its way. */
+  resolvingReferences: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -182,8 +186,8 @@ watch(tableRef, (table, _old, onCleanup) => {
   onCleanup(() => observer.disconnect());
 });
 
-// Below 640px the Value column is hidden, so a file chip or a revealed
-// value sits under its key.
+// Below 640px the Value column is hidden, so a file chip, a value on its
+// way or a revealed value sits under its key.
 const narrow = useMediaQuery(NARROW_SCREEN);
 
 /** Whether a row has something to show under its key on a narrow screen. */
@@ -191,6 +195,7 @@ function showsUnderKey(secret: SecretMetadata): boolean {
   return (
     secret.file !== undefined ||
     props.revealedKey === secret.key ||
+    props.revealingKey === secret.key ||
     props.copiedKey === secret.key
   );
 }
@@ -214,6 +219,7 @@ function valueCell(secret: SecretMetadata) {
     secret,
     canRead: props.canRead,
     copied: props.copiedKey === secret.key,
+    revealing: props.revealingKey === secret.key,
     revealedValue:
       props.revealedKey === secret.key ? props.revealedValue : null,
     revealedFile: props.revealedFile,
@@ -221,6 +227,7 @@ function valueCell(secret: SecretMetadata) {
     referenceKeys: props.referenceKeys,
     showReferences: props.showReferences,
     resolvedValue: props.revealedResolved,
+    resolvingReferences: props.resolvingReferences,
   };
 }
 
@@ -266,6 +273,10 @@ function valueCellEvents(secret: SecretMetadata) {
         }}</span>
       </div>
     </DbExpand>
+    <!-- Mounted always: a live region added with its text isn't read. -->
+    <span class="sr-only" aria-live="polite">{{
+      revealingKey ? `Loading ${revealingKey}` : ""
+    }}</span>
     <table
       ref="tableRef"
       class="min-w-full text-left text-sm"
@@ -436,11 +447,15 @@ function valueCellEvents(secret: SecretMetadata) {
                 <!-- Nothing readable in a binary file: download it, or
                      copy the base64 text it is stored as. -->
                 <template v-if="secret.file?.encoding === 'base64'">
-                  <DbMenuItem @select="emit('download-file', secret.key)">
+                  <DbMenuItem
+                    :disabled="revealingKey === secret.key"
+                    @select="emit('download-file', secret.key)">
                     <template #icon><DownloadIcon class="h-4 w-4" /></template>
                     Download file
                   </DbMenuItem>
-                  <DbMenuItem @select="emit('copy-value', secret.key)">
+                  <DbMenuItem
+                    :disabled="revealingKey === secret.key"
+                    @select="emit('copy-value', secret.key)">
                     <template #icon><CopyIcon class="h-4 w-4" /></template>
                     Copy as base64
                   </DbMenuItem>
@@ -448,6 +463,7 @@ function valueCellEvents(secret: SecretMetadata) {
                 <template v-else>
                   <DbMenuItem
                     v-if="revealedKey !== secret.key"
+                    :disabled="revealingKey === secret.key"
                     @select="emit('reveal', secret.key)">
                     <template #icon><EyeIcon class="h-4 w-4" /></template>
                     Reveal
@@ -456,12 +472,15 @@ function valueCellEvents(secret: SecretMetadata) {
                     <template #icon><EyeOffIcon class="h-4 w-4" /></template>
                     Hide
                   </DbMenuItem>
-                  <DbMenuItem @select="emit('copy-value', secret.key)">
+                  <DbMenuItem
+                    :disabled="revealingKey === secret.key"
+                    @select="emit('copy-value', secret.key)">
                     <template #icon><CopyIcon class="h-4 w-4" /></template>
                     Copy value
                   </DbMenuItem>
                   <DbMenuItem
                     v-if="secret.file"
+                    :disabled="revealingKey === secret.key"
                     @select="emit('download-file', secret.key)">
                     <template #icon><DownloadIcon class="h-4 w-4" /></template>
                     Download file

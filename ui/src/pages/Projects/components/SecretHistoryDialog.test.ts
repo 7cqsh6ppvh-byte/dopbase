@@ -219,6 +219,32 @@ describe("SecretHistoryDialog", () => {
     expect(button("Reveal v2")).toBeUndefined();
   });
 
+  it("has no references switch on a revealed version", async () => {
+    revealsValue("u=${DB_USER}");
+    await mountLoaded();
+
+    await revealV2();
+
+    expect(
+      document.querySelector('[data-testid="secret-show-references"]'),
+    ).toBeNull();
+  });
+
+  it("shows a spinner on the version being revealed", async () => {
+    vi.mocked(secretsApi.revealSecretVersion).mockReturnValueOnce(
+      new Promise(() => {}),
+    );
+    await mountLoaded();
+
+    button("Reveal v2")!.click();
+    await nextTick();
+
+    expect(button("Reveal v2")!.disabled).toBe(true);
+    expect(
+      document.querySelector('[data-testid="history-revealing-2"]'),
+    ).not.toBeNull();
+  });
+
   it("offers no download for a plain value", async () => {
     revealsValue("old-value");
     await mountLoaded();

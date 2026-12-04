@@ -3,7 +3,7 @@ import { computed, ref, useId } from "vue";
 import RevealedValue from "./RevealedValue.vue";
 import SecretFileChip from "./SecretFileChip.vue";
 import { DownloadIcon } from "~/assets/icons";
-import { DbButton, DbCopyButton } from "~/components/ui";
+import { DbButton, DbCopyButton, DbSpinner } from "~/components/ui";
 import type { SecretFile, SecretMetadata } from "~/services/secrets.api";
 import { scanReferences } from "~/utils/secret-references";
 
@@ -23,6 +23,8 @@ const props = defineProps<{
   canRead: boolean;
   /** Whether this value was just copied. */
   copied: boolean;
+  /** Whether the value is on its way from the server. */
+  revealing?: boolean;
   /** The revealed value, or null while it is hidden. */
   revealedValue: string | null;
   revealedFile: SecretFile | null;
@@ -33,6 +35,8 @@ const props = defineProps<{
   showReferences?: boolean;
   /** The revealed value filled in, once asked for. */
   resolvedValue?: string | null;
+  /** Whether the filled-in value is on its way. */
+  resolvingReferences?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -83,6 +87,7 @@ const binaryTip = ref(false);
     :self-key="secret.key"
     :hide-label="`Hide ${secret.key}`"
     :show-references="canFill ? (showReferences ?? false) : undefined"
+    :references-loading="resolvingReferences"
     @hide="emit('hide')"
     @update:show-references="emit('update:showReferences', $event)">
     <template #actions>
@@ -102,21 +107,33 @@ const binaryTip = ref(false);
       </DbButton>
     </template>
   </RevealedValue>
+  <!-- In the slot the value will fill, in the same type as "Copied". -->
+  <span
+    v-else-if="revealing && !secret.file"
+    class="inline-flex items-center gap-2 self-start font-mono text-[13px] leading-[22px] text-ink-muted"
+    aria-busy="true"
+    data-testid="secret-revealing">
+    <DbSpinner class="h-3.5 w-3.5 shrink-0" />
+    Loading…
+  </span>
   <template v-else-if="secret.file">
     <button
       v-if="canRead && secret.file.encoding === 'text'"
       type="button"
-      class="inline-flex max-w-full cursor-pointer self-start rounded-control text-left transition-opacity hover:opacity-80"
+      class="inline-flex max-w-full cursor-pointer self-start rounded-control text-left transition-opacity hover:opacity-80 disabled:cursor-progress disabled:hover:opacity-100"
       :aria-label="`Reveal ${secret.key}`"
-      title="Reveal"
+      :aria-busy="revealing || undefined"
+      :disabled="revealing"
+      :title="revealing ? undefined : 'Reveal'"
       @click="emit('reveal')">
-      <SecretFileChip :file="secret.file" />
+      <SecretFileChip :file="secret.file" :loading="revealing" />
     </button>
     <!-- Nothing to reveal in a binary file. A title never shows on a touch
          screen, so a click or tap opens the same note. -->
     <span
       v-else-if="canRead"
-      class="relative inline-flex max-w-full self-start">
+      class="relative inline-flex max-w-full self-start"
+      :aria-busy="revealing || undefined">
       <button
         type="button"
         class="inline-flex max-w-full cursor-help rounded-control text-left"
@@ -127,7 +144,7 @@ const binaryTip = ref(false);
         @click="binaryTip = !binaryTip"
         @blur="binaryTip = false"
         @keydown.esc="binaryTip = false">
-        <SecretFileChip :file="secret.file" />
+        <SecretFileChip :file="secret.file" :loading="revealing" />
       </button>
       <span
         v-if="binaryTip"

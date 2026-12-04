@@ -23,30 +23,43 @@ import { referenceSegments, scanReferences } from "~/utils/secret-references";
  * reference left over is one that nothing fills in, and a line says so.
  * Presentation-only.
  */
-const props = defineProps<{
-  value: string;
-  /** Set when the value was stored from a file. */
-  file?: SecretFile | null;
-  /** Time left before the value hides, e.g. `28s`. */
-  countdown: string;
-  /**
-   * Names the countdown as a hide button, e.g. `Hide API_KEY`. Leave it out
-   * where something else already hides the value.
-   */
-  hideLabel?: string;
-  /**
-   * Keys a `${KEY}` reference can name, while the server fills them in.
-   * References to them are coloured. Null or left out: one colour.
-   */
-  referenceKeys?: ReadonlySet<string> | null;
-  /** This secret's own key, which a reference can't resolve to. */
-  selfKey?: string;
-  /**
-   * Whether `value` is shown filled in (true) or as stored (false). Set it
-   * to show the "Show references" switch; leave it out for no switch.
-   */
-  showReferences?: boolean;
-}>();
+// Vue turns a boolean prop that is left out into `false`. The undefined
+// default keeps "no switch" apart from "switch off".
+const props = withDefaults(
+  defineProps<{
+    value: string;
+    /** Set when the value was stored from a file. */
+    file?: SecretFile | null;
+    /** Time left before the value hides, e.g. `28s`. */
+    countdown: string;
+    /**
+     * Names the countdown as a hide button, e.g. `Hide API_KEY`. Leave it out
+     * where something else already hides the value.
+     */
+    hideLabel?: string;
+    /**
+     * Keys a `${KEY}` reference can name, while the server fills them in.
+     * References to them are coloured. Null or left out: one colour.
+     */
+    referenceKeys?: ReadonlySet<string> | null;
+    /** This secret's own key, which a reference can't resolve to. */
+    selfKey?: string;
+    /**
+     * Whether `value` is shown filled in (true) or as stored (false). Set it
+     * to show the "Show references" switch; leave it out for no switch.
+     */
+    showReferences?: boolean;
+    /** Whether the filled-in value is on its way. */
+    referencesLoading?: boolean;
+  }>(),
+  {
+    file: null,
+    hideLabel: undefined,
+    referenceKeys: null,
+    selfKey: undefined,
+    showReferences: undefined,
+  },
+);
 
 const emit = defineEmits<{
   hide: [];
@@ -152,6 +165,7 @@ const length = computed(() => {
           v-if="showReferences !== undefined"
           :model-value="showReferences"
           label="Show references"
+          :loading="referencesLoading"
           data-testid="secret-show-references"
           @update:model-value="emit('update:showReferences', $event)" />
         <slot name="actions" />

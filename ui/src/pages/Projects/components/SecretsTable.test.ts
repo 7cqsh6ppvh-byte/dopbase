@@ -19,10 +19,12 @@ const state = reactive({
   referenceKeys: null as ReadonlySet<string> | null,
   copiedKey: null as string | null,
   revealedKey: null as string | null,
+  revealingKey: null as string | null,
   revealedValue: null as string | null,
   revealedFile: null as SecretFile | null,
   showReferences: false,
   revealedResolved: null as string | null,
+  resolvingReferences: false,
 });
 
 /** One spy per event the table sends up. */
@@ -58,11 +60,13 @@ function render(level?: Level) {
         referenceKeys: state.referenceKeys,
         copiedKey: state.copiedKey,
         revealedKey: state.revealedKey,
+        revealingKey: state.revealingKey,
         revealedValue: state.revealedValue,
         revealedFile: state.revealedFile,
         revealCountdown: "28s",
         showReferences: state.showReferences,
         revealedResolved: state.revealedResolved,
+        resolvingReferences: state.resolvingReferences,
         onReveal: events.reveal,
         onHide: events.hide,
         onDownloadRevealed: events.downloadRevealed,
@@ -137,10 +141,12 @@ afterEach(() => {
     referenceKeys: null,
     copiedKey: null,
     revealedKey: null,
+    revealingKey: null,
     revealedValue: null,
     revealedFile: null,
     showReferences: false,
     revealedResolved: null,
+    resolvingReferences: false,
   });
   for (const spy of Object.values(events)) spy.mockClear();
   clipboard.copyText.mockClear();
@@ -201,6 +207,34 @@ describe("SecretsTable rows", () => {
       .click();
 
     expect(events.reveal).toHaveBeenCalledWith("API_KEY");
+  });
+
+  it("shows a spinner only on the row whose value is on its way", async () => {
+    state.secrets = [API_KEY, { ...API_KEY, key: "OTHER" }] as never;
+    render();
+    await nextTick();
+
+    state.revealingKey = "API_KEY";
+    await nextTick();
+
+    expect(
+      Array.from(
+        document.querySelectorAll('[data-testid="secret-revealing"]'),
+      ).map((spinner) =>
+        spinner.closest("[data-key]")?.getAttribute("data-key"),
+      ),
+    ).toEqual(["API_KEY"]);
+  });
+
+  it("offers no second reveal while a value is on its way", async () => {
+    state.secrets = [API_KEY] as never;
+    state.revealingKey = "API_KEY";
+    render();
+    await nextTick();
+
+    expect(
+      document.querySelector('button[aria-label="Reveal API_KEY"]'),
+    ).toBeNull();
   });
 
   it("shows a revealed value in its own row, in place of the mask", async () => {
@@ -374,6 +408,30 @@ describe("SecretsTable rows", () => {
     expect(events.reveal).toHaveBeenCalledWith("TLS_CERT");
   });
 
+  it("shows a spinner on a text file's chip while its content is on its way", async () => {
+    await withFileRows();
+
+    state.revealingKey = "TLS_CERT";
+    await nextTick();
+
+    expect(
+      document
+        .querySelector('button[aria-label="Reveal TLS_CERT"]')!
+        .querySelector('[data-testid="secret-revealing"]'),
+    ).not.toBeNull();
+  });
+
+  it("shows a spinner on a binary file's chip while it downloads", async () => {
+    await withFileRows();
+
+    state.revealingKey = "ANDROID_KEYSTORE";
+    await nextTick();
+
+    expect(
+      row("ANDROID_KEYSTORE").querySelector('[data-testid="secret-revealing"]'),
+    ).not.toBeNull();
+  });
+
   /** Shows TLS_CERT's content as the controller holds it once revealed. */
   async function revealCertificate(): Promise<void> {
     await withFileRows();
@@ -518,6 +576,30 @@ describe("SecretsTable row menu", () => {
     await withRow();
     menuItem(await openRowMenu("TLS_CERT"), "Copy value")!.click();
     expect(events.copyValue).toHaveBeenCalledWith("TLS_CERT");
+  });
+
+  it.each(["Reveal", "Copy value", "Download file"])(
+    "disables %s while the row's value is on its way",
+    async (label) => {
+      await withRow();
+      state.secrets = [{ ...TLS_CERT, key: "API_KEY" }] as never;
+      state.revealingKey = "API_KEY";
+      await nextTick();
+
+      expect(menuItem(await openRowMenu("API_KEY"), label)!.disabled).toBe(
+        true,
+      );
+    },
+  );
+
+  it("keeps another row's menu enabled while one value is on its way", async () => {
+    await withRow();
+    state.revealingKey = "TLS_CERT";
+    await nextTick();
+
+    expect(menuItem(await openRowMenu("API_KEY"), "Copy value")!.disabled).toBe(
+      false,
+    );
   });
 
   it.each([
@@ -997,6 +1079,19 @@ describe("SecretsTable on a narrow screen", () => {
     expect(events.hide).toHaveBeenCalledTimes(1);
   });
 
+  it("shows a spinner under a plain key while its value is on its way", async () => {
+    await onNarrowScreen();
+    state.secrets = [API_KEY] as never;
+    state.revealingKey = "API_KEY";
+    await nextTick();
+
+    expect(
+      row("API_KEY")
+        .querySelectorAll("td")[1]!
+        .querySelector('[data-testid="secret-revealing"]'),
+    ).not.toBeNull();
+  });
+
   it("puts nothing under a plain key on a narrow screen", async () => {
     vi.spyOn(window, "matchMedia").mockImplementation(
       (query: string) =>
@@ -1125,6 +1220,24 @@ describe("SecretsTable with secret references", () => {
     await nextTick();
 
     expect(clipboard.copyText).toHaveBeenCalledWith("u=app p=${DB_PASS}");
+  });
+
+  it("locks the switch while the filled-in value is on its way", async () => {
+    const cell = await revealWithReferences();
+
+    state.resolvingReferences = true;
+    await nextTick();
+
+    expect(
+      cell.querySelector<HTMLInputElement>(
+        '[data-testid="secret-show-references"] input[role="switch"]',
+      )!.disabled,
+    ).toBe(true);
+    expect(
+      cell.querySelector(
+        '[data-testid="secret-show-references"] [data-testid="switch-loading"]',
+      ),
+    ).not.toBeNull();
   });
 
   it.each([

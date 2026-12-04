@@ -100,11 +100,13 @@ const {
   loadError,
   actionError,
   revealedKey,
+  revealingKey,
   revealedValue,
   revealedFile,
   revealCountdown,
   showReferences,
   revealedResolved,
+  resolvingReferences,
   hideRevealed,
   reveal,
   editorHiddenFiles,
@@ -503,11 +505,13 @@ async function confirmDelete(): Promise<void> {
         :reference-keys="referenceKeySet"
         :copied-key="copiedKey"
         :revealed-key="revealedKey"
+        :revealing-key="revealingKey"
         :revealed-value="revealedValue"
         :revealed-file="revealedFile"
         :reveal-countdown="revealCountdown"
         :show-references="showReferences"
         :revealed-resolved="revealedResolved"
+        :resolving-references="resolvingReferences"
         @reveal="reveal"
         @hide="hideRevealed()"
         @download-revealed="controller.downloadRevealed()"
