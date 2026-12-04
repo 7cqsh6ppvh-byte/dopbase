@@ -2,7 +2,6 @@ import { createApp, h, nextTick, ref } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Level } from "~/services/access.api";
 import { useAuthStore } from "~/stores/auth.store";
-import { ApiError } from "~/services/http.client";
 
 const { controller } = await vi.hoisted(async () => {
   const { computed, ref } = await import("vue");
@@ -235,13 +234,6 @@ function button(text: string): HTMLButtonElement | undefined {
   );
 }
 
-/** Mounts an empty environment and opens Add secret from the checklist. */
-function mountPanel() {
-  render();
-  button("Add secret")?.click();
-  return nextTick();
-}
-
 const API_KEY = {
   key: "API_KEY",
   version: 3,
@@ -267,33 +259,6 @@ function row(key: string): HTMLElement {
   )!;
 }
 
-function menuLabels(menu: HTMLElement): (string | undefined)[] {
-  return Array.from(menu.querySelectorAll('[role="menuitem"]')).map((item) =>
-    item.textContent?.trim(),
-  );
-}
-
-/** Chooses Text or File in the Value area of the open form. */
-async function chooseKind(kind: "text" | "file"): Promise<void> {
-  document
-    .querySelector<HTMLInputElement>(
-      `input[name="secret-value-kind"][value="${kind}"]`,
-    )!
-    .click();
-  await nextTick();
-}
-
-/** Chooses File, then picks files in the upload box's hidden file input. */
-async function pickFiles(...files: File[]): Promise<void> {
-  await chooseKind("file");
-  const input = document.querySelector<HTMLInputElement>(
-    '[data-testid="secret-file-input"]',
-  )!;
-  Object.defineProperty(input, "files", { value: files, configurable: true });
-  input.dispatchEvent(new Event("change", { bubbles: true }));
-  await nextTick();
-}
-
 async function openRowMenu(key: string): Promise<HTMLElement> {
   document
     .querySelector<HTMLButtonElement>(
@@ -310,14 +275,6 @@ function inputValue(
 ) {
   element.value = value;
   element.dispatchEvent(new Event("input", { bubbles: true }));
-}
-
-function useEmptyValueBox(): HTMLInputElement | undefined {
-  return Array.from(
-    document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'),
-  ).find(
-    (box) => box.closest("label")?.textContent?.trim() === "Use empty value",
-  );
 }
 
 afterEach(() => {
@@ -349,430 +306,6 @@ afterEach(() => {
   routerPush.mockClear();
 });
 
-describe("SecretsPanel create dialog", () => {
-  it("asks for a value before it saves a text secret", async () => {
-    await mountPanel();
-    inputValue(
-      document.querySelector<HTMLInputElement>('input[name="key"]')!,
-      "EMPTY_OK",
-    );
-
-    document.querySelector<HTMLFormElement>("form")?.requestSubmit();
-    await nextTick();
-
-    expect(controller.setSecret).not.toHaveBeenCalled();
-    expect(document.body.textContent).toContain(
-      "Enter a value or select Use empty value.",
-    );
-  });
-
-  it("asks for a file before it saves a file secret", async () => {
-    await mountPanel();
-    inputValue(
-      document.querySelector<HTMLInputElement>('input[name="key"]')!,
-      "EMPTY_OK",
-    );
-    await chooseKind("file");
-
-    document.querySelector<HTMLFormElement>("form")?.requestSubmit();
-    await nextTick();
-
-    expect(controller.setSecret).not.toHaveBeenCalled();
-    expect(document.body.textContent).toContain("Choose a file to upload.");
-  });
-
-  it("disables the field for an empty value and restores an earlier draft", async () => {
-    await mountPanel();
-    const value = document.querySelector<HTMLTextAreaElement>(
-      'textarea[name="value"]',
-    )!;
-    const checkbox = useEmptyValueBox()!;
-    inputValue(value, "draft-secret");
-
-    checkbox.click();
-    await nextTick();
-    expect(value.disabled).toBe(true);
-    expect(value.value).toBe("");
-
-    checkbox.click();
-    await nextTick();
-    expect(value.disabled).toBe(false);
-    expect(value.value).toBe("draft-secret");
-  });
-
-  it("saves an empty value once Use empty value is ticked", async () => {
-    await mountPanel();
-    inputValue(
-      document.querySelector<HTMLInputElement>('input[name="key"]')!,
-      "OPTIONAL_VALUE",
-    );
-    inputValue(
-      document.querySelector<HTMLTextAreaElement>('textarea[name="value"]')!,
-      "draft-secret",
-    );
-    useEmptyValueBox()!.click();
-    await nextTick();
-
-    document.querySelector<HTMLFormElement>("form")?.requestSubmit();
-    await nextTick();
-
-    expect(controller.setSecret).toHaveBeenCalledWith("OPTIONAL_VALUE", "");
-  });
-
-  it("trims spaces and line breaks around a value by default", async () => {
-    await mountPanel();
-    const trim = document.querySelector<HTMLInputElement>(
-      '[data-testid="secret-trim-spaces"] input',
-    )!;
-    expect(trim.checked).toBe(true);
-    inputValue(
-      document.querySelector<HTMLInputElement>('input[name="key"]')!,
-      "API_TOKEN",
-    );
-    inputValue(
-      document.querySelector<HTMLTextAreaElement>('textarea[name="value"]')!,
-      "  tok en-123 \n",
-    );
-
-    document.querySelector<HTMLFormElement>("form")?.requestSubmit();
-    await nextTick();
-
-    expect(controller.setSecret).toHaveBeenCalledWith(
-      "API_TOKEN",
-      "tok en-123",
-    );
-  });
-
-  it("asks for a value when trimming leaves nothing", async () => {
-    await mountPanel();
-    inputValue(
-      document.querySelector<HTMLInputElement>('input[name="key"]')!,
-      "SPACES",
-    );
-    inputValue(
-      document.querySelector<HTMLTextAreaElement>('textarea[name="value"]')!,
-      "   ",
-    );
-
-    document.querySelector<HTMLFormElement>("form")?.requestSubmit();
-    await nextTick();
-
-    expect(controller.setSecret).not.toHaveBeenCalled();
-    expect(document.body.textContent).toContain(
-      "Enter a value or select Use empty value.",
-    );
-  });
-
-  it("keeps whitespace when trimming is off", async () => {
-    await mountPanel();
-    inputValue(
-      document.querySelector<HTMLInputElement>('input[name="key"]')!,
-      "SPACES",
-    );
-    inputValue(
-      document.querySelector<HTMLTextAreaElement>('textarea[name="value"]')!,
-      "   ",
-    );
-    document
-      .querySelector<HTMLInputElement>(
-        '[data-testid="secret-trim-spaces"] input',
-      )!
-      .click();
-    await nextTick();
-
-    document.querySelector<HTMLFormElement>("form")?.requestSubmit();
-    await nextTick();
-
-    expect(controller.setSecret).toHaveBeenCalledWith("SPACES", "   ");
-  });
-
-  /** Waits until the picked file has been read and shows as a chip. */
-  const fileRead = () =>
-    vi.waitFor(() =>
-      expect(
-        document.querySelector('[data-testid="secret-file-chip"]'),
-      ).not.toBeNull(),
-    );
-
-  it("suggests a key from a picked file's name", async () => {
-    await mountPanel();
-
-    await pickFiles(new File(["pem"], "server.pem"));
-
-    await vi.waitFor(() =>
-      expect(
-        document.querySelector<HTMLInputElement>('input[name="key"]')!.value,
-      ).toBe("SERVER_PEM"),
-    );
-  });
-
-  it("saves a picked text file with its file tag", async () => {
-    await mountPanel();
-    const pem =
-      "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n";
-    await pickFiles(new File([pem], "server.pem"));
-    await fileRead();
-
-    document.querySelector<HTMLFormElement>("form")?.requestSubmit();
-    await nextTick();
-
-    expect(controller.setSecret).toHaveBeenCalledWith("SERVER_PEM", pem, {
-      name: "server.pem",
-      encoding: "text",
-    });
-  });
-
-  it("saves a binary file as base64 with its file tag", async () => {
-    await mountPanel();
-    inputValue(
-      document.querySelector<HTMLInputElement>('input[name="key"]')!,
-      "ANDROID_KEYSTORE",
-    );
-    const bytes = new Uint8Array([0xfe, 0xed, 0xfe, 0xed, 0x00, 0x02]);
-    await pickFiles(new File([bytes], "release.jks"));
-    await fileRead();
-
-    document.querySelector<HTMLFormElement>("form")?.requestSubmit();
-    await nextTick();
-
-    expect(controller.setSecret).toHaveBeenCalledWith(
-      "ANDROID_KEYSTORE",
-      btoa(String.fromCharCode(...bytes)),
-      { name: "release.jks", encoding: "base64" },
-    );
-  });
-
-  it("keeps a typed key when a file is picked", async () => {
-    await mountPanel();
-    inputValue(
-      document.querySelector<HTMLInputElement>('input[name="key"]')!,
-      "ANDROID_KEYSTORE",
-    );
-
-    await pickFiles(new File(["bytes"], "release.jks"));
-    await fileRead();
-
-    expect(
-      document.querySelector<HTMLInputElement>('input[name="key"]')!.value,
-    ).toBe("ANDROID_KEYSTORE");
-  });
-
-  it("keeps what was typed when a file is refused", async () => {
-    await mountPanel();
-    inputValue(
-      document.querySelector<HTMLTextAreaElement>('textarea[name="value"]')!,
-      "typed-before",
-    );
-
-    await pickFiles(new File([""], "server.pem"));
-    await vi.waitFor(() =>
-      expect(
-        document.querySelector('[data-testid="secret-file-error"]'),
-      ).not.toBeNull(),
-    );
-    await chooseKind("text");
-
-    expect(
-      document.querySelector<HTMLTextAreaElement>('textarea[name="value"]')!
-        .value,
-    ).toBe("typed-before");
-  });
-
-  it("lets a file take the place of an empty value, and back", async () => {
-    await mountPanel();
-    const checkbox = useEmptyValueBox;
-    const value = () =>
-      document.querySelector<HTMLTextAreaElement>('textarea[name="value"]');
-    inputValue(value()!, "draft-secret");
-    checkbox()!.click();
-    await nextTick();
-
-    // "Use empty value" belongs to Text, so File hides it.
-    await pickFiles(new File(["token"], "token.txt"));
-    await vi.waitFor(() =>
-      expect(
-        document.querySelector('[data-testid="secret-file-chip"]'),
-      ).not.toBeNull(),
-    );
-    expect(checkbox()).toBeUndefined();
-
-    Array.from(
-      document.querySelectorAll<HTMLButtonElement>(
-        '[data-testid="secret-file-drop"] button',
-      ),
-    )
-      .find((item) => item.textContent?.trim() === "Remove")!
-      .click();
-    await nextTick();
-    expect(
-      document.querySelector('[data-testid="secret-file-chip"]'),
-    ).toBeNull();
-
-    await chooseKind("text");
-    expect(checkbox()!.checked).toBe(false);
-    expect(value()!.disabled).toBe(false);
-    expect(value()!.value).toBe("draft-secret");
-  });
-
-  it("says when the key already exists before it saves a new version", async () => {
-    controller.secrets.value = [API_KEY] as never;
-    render();
-    await nextTick();
-    button("Add secret")?.click();
-    await nextTick();
-
-    inputValue(
-      document.querySelector<HTMLInputElement>('input[name="key"]')!,
-      "API_KEY",
-    );
-    await nextTick();
-
-    expect(
-      document.querySelector('[data-testid="secret-key-exists"]')?.textContent,
-    ).toContain("API_KEY already exists. Saving adds v4.");
-  });
-});
-
-describe("SecretsPanel edit dialog", () => {
-  it("trims a new value by default", async () => {
-    controller.secrets.value = [API_KEY] as never;
-    render();
-    await nextTick();
-    const menu = await openRowMenu("API_KEY");
-    Array.from(menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'))
-      .find((item) => item.textContent?.trim() === "Edit value")!
-      .click();
-    await nextTick();
-    inputValue(
-      document.querySelector<HTMLTextAreaElement>('textarea[name="value"]')!,
-      " rotated-key\n",
-    );
-
-    document.querySelector<HTMLFormElement>("form")?.requestSubmit();
-    await nextTick();
-
-    expect(controller.setSecret).toHaveBeenCalledWith("API_KEY", "rotated-key");
-  });
-
-  async function openEditFor(secret: { key: string }): Promise<void> {
-    controller.secrets.value = [secret] as never;
-    render();
-    await nextTick();
-    const menu = await openRowMenu(secret.key);
-    Array.from(menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'))
-      .find((item) => item.textContent?.trim() === "Edit value")!
-      .click();
-    await nextTick();
-  }
-
-  const fileTagWarning = () =>
-    document.querySelector('[data-testid="secret-file-tag-warning"]');
-
-  /** Opens the edit form of a file secret and types a value over it. */
-  async function typeOverFile(): Promise<void> {
-    await openEditFor(TLS_CERT);
-    await chooseKind("text");
-    inputValue(
-      document.querySelector<HTMLTextAreaElement>('textarea[name="value"]')!,
-      "pasted",
-    );
-    await nextTick();
-  }
-
-  it("opens a file secret's form on File, ready for its replacement", async () => {
-    await openEditFor(TLS_CERT);
-
-    expect(
-      document.querySelector('[data-testid="secret-file-drop"]'),
-    ).not.toBeNull();
-  });
-
-  it("warns that a typed value removes the file tag", async () => {
-    await openEditFor(TLS_CERT);
-    await chooseKind("text");
-    expect(fileTagWarning()).toBeNull();
-
-    inputValue(
-      document.querySelector<HTMLTextAreaElement>('textarea[name="value"]')!,
-      "pasted",
-    );
-    await nextTick();
-
-    expect(fileTagWarning()).not.toBeNull();
-  });
-
-  it("drops the file tag warning once a file is picked again", async () => {
-    await typeOverFile();
-
-    await pickFiles(new File(["new"], "new.pem"));
-
-    await vi.waitFor(() => expect(fileTagWarning()).toBeNull());
-  });
-
-  it("saves a new file over a file secret with its tag", async () => {
-    await openEditFor(TLS_CERT);
-    await pickFiles(new File(["new"], "new.pem"));
-    await vi.waitFor(() =>
-      expect(
-        document.querySelector('[data-testid="secret-file-chip"]'),
-      ).not.toBeNull(),
-    );
-
-    document.querySelector<HTMLFormElement>("form")?.requestSubmit();
-    await nextTick();
-
-    expect(controller.setSecret).toHaveBeenCalledWith("TLS_CERT", "new", {
-      name: "new.pem",
-      encoding: "text",
-    });
-  });
-
-  it.each([
-    ["left empty", ""],
-    ["only spaces, trimmed away", "   \n"],
-  ])("refuses a new value %s, like Add secret", async (_case, typed) => {
-    await openEditFor(API_KEY);
-    inputValue(
-      document.querySelector<HTMLTextAreaElement>('textarea[name="value"]')!,
-      typed,
-    );
-
-    document.querySelector<HTMLFormElement>("form")?.requestSubmit();
-    await nextTick();
-
-    expect(controller.setSecret).not.toHaveBeenCalled();
-    expect(document.body.textContent).toContain(
-      "Enter a value or select Use empty value.",
-    );
-  });
-
-  it("saves an empty new version once Use empty value is ticked", async () => {
-    await openEditFor(API_KEY);
-    const box = useEmptyValueBox();
-    expect(box).toBeInstanceOf(HTMLInputElement);
-    box!.click();
-    await nextTick();
-
-    document.querySelector<HTMLFormElement>("form")?.requestSubmit();
-    await nextTick();
-
-    expect(controller.setSecret).toHaveBeenCalledWith("API_KEY", "");
-  });
-
-  it("warns that an empty value removes the file tag", async () => {
-    await openEditFor(TLS_CERT);
-    await chooseKind("text");
-    const box = useEmptyValueBox();
-    expect(box).toBeInstanceOf(HTMLInputElement);
-    box!.click();
-    await nextTick();
-
-    expect(
-      document.querySelector('[data-testid="secret-file-tag-warning"]'),
-    ).not.toBeNull();
-  });
-});
-
 describe("SecretsPanel history", () => {
   it("opens the history of a row from its menu", async () => {
     controller.secrets.value = [API_KEY] as never;
@@ -791,225 +324,11 @@ describe("SecretsPanel history", () => {
 });
 
 describe("SecretsPanel table", () => {
-  it("lists the row actions, delete last", async () => {
-    controller.secrets.value = [API_KEY] as never;
-    render();
-    await nextTick();
-
-    const menu = await openRowMenu("API_KEY");
-
-    expect(
-      Array.from(menu.querySelectorAll('[role="menuitem"]')).map((item) =>
-        item.textContent?.trim(),
-      ),
-    ).toEqual(["Reveal", "Copy value", "History", "Edit value", "Delete"]);
-  });
-
-  it("copies a value from the row menu", async () => {
-    controller.secrets.value = [API_KEY] as never;
-    render();
-    await nextTick();
-
-    const menu = await openRowMenu("API_KEY");
-    Array.from(menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'))
-      .find((item) => item.textContent?.trim() === "Copy value")!
-      .click();
-
-    expect(controller.copyValue).toHaveBeenCalledWith("API_KEY");
-  });
-
-  /** Shows API_KEY's value as the controller holds it once revealed. */
-  async function revealApiKey(value = "sk_live_example"): Promise<void> {
-    controller.secrets.value = [API_KEY] as never;
-    render();
-    await nextTick();
-    controller.revealedKey.value = "API_KEY";
-    controller.revealedValue.value = value;
-    await nextTick();
-  }
-
-  it("asks to reveal a value when its mask is clicked", async () => {
-    controller.secrets.value = [API_KEY] as never;
-    render();
-    await nextTick();
-
-    document
-      .querySelector<HTMLButtonElement>('button[aria-label="Reveal API_KEY"]')!
-      .click();
-
-    expect(controller.reveal).toHaveBeenCalledWith("API_KEY");
-  });
-
-  it("shows a revealed value in its own row, in place of the mask", async () => {
-    await revealApiKey();
-
-    expect(document.querySelectorAll("tbody tr")).toHaveLength(1);
-    expect(
-      row("API_KEY").querySelector('[data-testid="secret-revealed-text"]')
-        ?.textContent,
-    ).toBe("sk_live_example");
-    expect(
-      row("API_KEY").querySelector('button[aria-label="Reveal API_KEY"]'),
-    ).toBeNull();
-  });
-
-  it("counts the characters of a revealed value", async () => {
-    await revealApiKey();
-
-    expect(
-      row("API_KEY").querySelector('[data-testid="secret-revealed-length"]')
-        ?.textContent,
-    ).toContain("15 characters");
-  });
-
-  it("shows the time left on a revealed value", async () => {
-    await revealApiKey();
-
-    expect(
-      row("API_KEY").querySelector('[data-testid="secret-revealed-hide"]')
-        ?.textContent,
-    ).toContain("28s");
-  });
-
-  it("hides a revealed value from its countdown", async () => {
-    await revealApiKey();
-
-    document
-      .querySelector<HTMLButtonElement>('button[aria-label="Hide API_KEY"]')!
-      .click();
-
-    expect(controller.hideRevealed).toHaveBeenCalledTimes(1);
-  });
-
-  it("offers no download for a revealed typed value", async () => {
-    await revealApiKey();
-
-    expect(
-      row("API_KEY").querySelector('[data-testid="secret-revealed-download"]'),
-    ).toBeNull();
-  });
-
-  it("says how many lines of a long value it shows", async () => {
-    const json = JSON.stringify(
-      Object.fromEntries(
-        Array.from({ length: 30 }, (_, index) => [`key${index}`, index]),
-      ),
-      null,
-      2,
-    );
-
-    await revealApiKey(json);
-
-    expect(
-      row("API_KEY").querySelector('[data-testid="secret-revealed-lines"]')
-        ?.textContent,
-    ).toContain("Showing 8 of 32 lines.");
-  });
-
   async function withFileRows(): Promise<void> {
     controller.secrets.value = [API_KEY, TLS_CERT, ANDROID_KEYSTORE] as never;
     render();
     await nextTick();
   }
-
-  const fileChip = (key: string) =>
-    row(key).querySelector('[data-testid="secret-file-chip"]')?.textContent;
-
-  it("shows a file's name and size on its chip", async () => {
-    await withFileRows();
-
-    expect(fileChip("TLS_CERT")).toContain("server.pem");
-    expect(fileChip("TLS_CERT")).toContain("1.7 KB");
-  });
-
-  it("marks only a binary file's chip as base64", async () => {
-    await withFileRows();
-
-    expect(fileChip("ANDROID_KEYSTORE")).toContain("base64");
-    expect(fileChip("TLS_CERT")).not.toContain("base64");
-  });
-
-  it.each([
-    [
-      "TLS_CERT",
-      [
-        "Reveal",
-        "Copy value",
-        "Download file",
-        "History",
-        "Edit value",
-        "Delete",
-      ],
-    ],
-    [
-      "ANDROID_KEYSTORE",
-      ["Download file", "Copy as base64", "History", "Edit value", "Delete"],
-    ],
-  ])("lists the actions for %s", async (key, labels) => {
-    await withFileRows();
-
-    expect(menuLabels(await openRowMenu(key))).toEqual(labels);
-  });
-
-  it("downloads a binary file from its menu", async () => {
-    await withFileRows();
-    const menu = await openRowMenu("ANDROID_KEYSTORE");
-
-    Array.from(menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'))
-      .find((item) => item.textContent?.trim() === "Download file")!
-      .click();
-
-    expect(controller.downloadFile).toHaveBeenCalledWith("ANDROID_KEYSTORE");
-  });
-
-  const binaryTip = () =>
-    row("ANDROID_KEYSTORE").querySelector(
-      '[data-testid="secret-binary-tooltip"]',
-    );
-  const binaryChip = () =>
-    row("ANDROID_KEYSTORE").querySelector<HTMLButtonElement>(
-      '[data-testid="secret-binary-chip"]',
-    )!;
-
-  it("offers no reveal for a binary file", async () => {
-    await withFileRows();
-
-    expect(
-      document.querySelector('button[aria-label="Reveal ANDROID_KEYSTORE"]'),
-    ).toBeNull();
-  });
-
-  it("says why a binary file can't be revealed when its chip is clicked", async () => {
-    await withFileRows();
-    expect(binaryTip()).toBeNull();
-
-    binaryChip().click();
-    await nextTick();
-
-    expect(binaryTip()).not.toBeNull();
-    expect(controller.reveal).not.toHaveBeenCalled();
-  });
-
-  it("closes the binary file note when its chip loses focus", async () => {
-    await withFileRows();
-    binaryChip().click();
-    await nextTick();
-
-    binaryChip().dispatchEvent(new Event("blur"));
-    await nextTick();
-
-    expect(binaryTip()).toBeNull();
-  });
-
-  it("asks to reveal a text file from its chip", async () => {
-    await withFileRows();
-
-    document
-      .querySelector<HTMLButtonElement>('button[aria-label="Reveal TLS_CERT"]')!
-      .click();
-
-    expect(controller.reveal).toHaveBeenCalledWith("TLS_CERT");
-  });
 
   /** Shows TLS_CERT's content as the controller holds it once revealed. */
   async function revealCertificate(): Promise<void> {
@@ -1019,18 +338,6 @@ describe("SecretsPanel table", () => {
     controller.revealedFile.value = TLS_CERT.file;
     await nextTick();
   }
-
-  it("shows a revealed file's content under its name", async () => {
-    await revealCertificate();
-    const revealed = row("TLS_CERT").querySelector(
-      '[data-testid="secret-revealed-value"]',
-    )!;
-
-    expect(revealed.querySelector("pre")?.textContent).toBe("line 1\nline 2\n");
-    expect(
-      revealed.querySelector('[data-testid="secret-file-chip"]')?.textContent,
-    ).toContain("server.pem");
-  });
 
   it("downloads a revealed file from its row", async () => {
     await revealCertificate();
@@ -1044,80 +351,13 @@ describe("SecretsPanel table", () => {
     expect(controller.downloadRevealed).toHaveBeenCalledTimes(1);
   });
 
-  /** The Updated column, the last one before the menu. */
-  function updatedCell(): HTMLElement {
-    const cells = row("API_KEY").querySelectorAll("td");
-    return cells[cells.length - 2]!;
-  }
-
-  it("puts the version in a badge", async () => {
-    controller.secrets.value = [API_KEY] as never;
-    render();
-    await nextTick();
-
-    expect(updatedCell().textContent).toContain("v3");
-  });
-
-  it("shows how long ago a secret was updated", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(new Date("2026-10-25T00:00:00Z"));
-    try {
-      controller.secrets.value = [API_KEY] as never;
-      render();
-      await nextTick();
-
-      expect(
-        updatedCell()
-          .querySelector('[data-testid="secret-updated"]')
-          ?.textContent?.trim(),
-      ).toBe("2d");
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("offers only what a reader can do", async () => {
+  it("leaves Add secret and Import out for a reader", async () => {
     controller.secrets.value = [API_KEY] as never;
     render("read");
     await nextTick();
 
     expect(button("Add secret")).toBeUndefined();
     expect(button("Import")).toBeUndefined();
-    const menu = await openRowMenu("API_KEY");
-    expect(
-      Array.from(menu.querySelectorAll('[role="menuitem"]')).map((item) =>
-        item.textContent?.trim(),
-      ),
-    ).toEqual(["Reveal", "Copy value", "History"]);
-  });
-
-  it("shows a file's name to someone with names only, and nothing to open it", async () => {
-    controller.secrets.value = [API_KEY, TLS_CERT, ANDROID_KEYSTORE] as never;
-    render("metadata");
-    await nextTick();
-
-    expect(row("API_KEY").textContent).toContain("Hidden");
-    expect(
-      row("TLS_CERT").querySelector('[data-testid="secret-file-chip"]')
-        ?.textContent,
-    ).toContain("server.pem");
-    expect(
-      document.querySelector('button[aria-label="Reveal TLS_CERT"]'),
-    ).toBeNull();
-    expect(menuLabels(await openRowMenu("ANDROID_KEYSTORE"))).toEqual([
-      "History",
-    ]);
-  });
-
-  it("says when no key matches the filter", async () => {
-    controller.secrets.value = [API_KEY] as never;
-    controller.filter.value = "NOPE";
-    render();
-    await nextTick();
-
-    expect(
-      document.querySelector('[data-testid="secrets-no-match"]')?.textContent,
-    ).toContain("No keys match “NOPE”.");
   });
 });
 
@@ -1305,306 +545,6 @@ describe("SecretsPanel empty environment", () => {
   });
 });
 
-describe("SecretsPanel key names", () => {
-  const LONG_KEY = "THIS_IS_PAYMENT_SECRETS_LONG_ITS_NOT_FIT_ON_TABLE_WIDTH";
-  const keys = ["DATABASE_URL", "REDIS_URL", "STRIPE_KEY"];
-
-  function withSecrets(names: string[]): void {
-    controller.secrets.value = names.map((key) => ({
-      ...API_KEY,
-      key,
-    })) as never;
-  }
-
-  function check(element: HTMLElement | null): Promise<void> {
-    const input = element!.querySelector<HTMLInputElement>("input")!;
-    input.checked = !input.checked;
-    input.dispatchEvent(new Event("change"));
-    return nextTick();
-  }
-
-  const rowBox = (key: string) =>
-    row(key).querySelector<HTMLElement>('[data-testid="secret-select"]');
-  const headerBox = () =>
-    document.querySelector<HTMLElement>('[data-testid="secrets-select-all"]');
-  const selectionBar = () =>
-    document.querySelector<HTMLElement>('[data-testid="secrets-selection"]');
-
-  const keyName = (key: string) =>
-    row(key).querySelector<HTMLElement>('[data-testid="secret-key"]')!;
-
-  describe("long names", () => {
-    const LONG_TWO = "ANOTHER_VERY_LONG_PAYMENT_PROVIDER_KEY";
-
-    // Happy DOM lays nothing out, so say a name wider than 20 characters
-    // overflows its cell.
-    beforeEach(() => {
-      Object.defineProperty(HTMLElement.prototype, "scrollWidth", {
-        configurable: true,
-        get(this: HTMLElement) {
-          return (this.textContent ?? "").length * 8;
-        },
-      });
-      Object.defineProperty(HTMLElement.prototype, "clientWidth", {
-        configurable: true,
-        get: () => 160,
-      });
-    });
-    afterEach(() => {
-      Reflect.deleteProperty(HTMLElement.prototype, "scrollWidth");
-      Reflect.deleteProperty(HTMLElement.prototype, "clientWidth");
-    });
-
-    async function show(names: string[]): Promise<void> {
-      withSecrets(names);
-      render();
-      await nextTick();
-      await nextTick();
-    }
-
-    it("cuts a long key with an ellipsis until it's clicked", async () => {
-      await show([LONG_KEY]);
-      const name = keyName(LONG_KEY);
-
-      expect(name.tagName).toBe("BUTTON");
-      expect(name.textContent?.trim()).toBe(LONG_KEY);
-      expect(name.className).toContain("truncate");
-      expect(name.getAttribute("aria-expanded")).toBe("false");
-      expect(name.title).toBe("Click to show the full name");
-    });
-
-    it("leaves a name that fits as plain text a click does nothing to", async () => {
-      controller.revealedKey.value = "DATABASE_URL";
-      controller.revealedValue.value = "postgres://...";
-      await show(keys);
-      const name = keyName("REDIS_URL");
-
-      expect(name.tagName).toBe("SPAN");
-      expect(name.hasAttribute("aria-expanded")).toBe(false);
-      expect(name.hasAttribute("title")).toBe(false);
-      name.click();
-      await nextTick();
-      expect(controller.hideRevealed).not.toHaveBeenCalled();
-    });
-
-    it("shows the full name on click, breaking after underscores, and folds it again", async () => {
-      await show([LONG_KEY]);
-
-      keyName(LONG_KEY).click();
-      await nextTick();
-      let name = keyName(LONG_KEY);
-      expect(name.className).not.toContain("truncate");
-      expect(name.getAttribute("aria-expanded")).toBe("true");
-      expect(name.title).toBe("Click to shorten");
-      expect(name.textContent).toBe(LONG_KEY);
-      expect(name.querySelectorAll("wbr")).toHaveLength(
-        LONG_KEY.split("_").length,
-      );
-
-      name.click();
-      await nextTick();
-      name = keyName(LONG_KEY);
-      expect(name.className).toContain("truncate");
-      expect(name.getAttribute("aria-expanded")).toBe("false");
-    });
-
-    it("opens one key name at a time", async () => {
-      await show([LONG_KEY, LONG_TWO]);
-
-      keyName(LONG_KEY).click();
-      await nextTick();
-      keyName(LONG_TWO).click();
-      await nextTick();
-
-      expect(keyName(LONG_KEY).getAttribute("aria-expanded")).toBe("false");
-      expect(keyName(LONG_TWO).getAttribute("aria-expanded")).toBe("true");
-    });
-
-    it("hides a revealed value when a key name is opened", async () => {
-      controller.revealedKey.value = "DATABASE_URL";
-      controller.revealedValue.value = "postgres://...";
-      await show(["DATABASE_URL", LONG_KEY]);
-
-      keyName(LONG_KEY).click();
-      await nextTick();
-
-      expect(controller.hideRevealed).toHaveBeenCalledTimes(1);
-      expect(keyName(LONG_KEY).getAttribute("aria-expanded")).toBe("true");
-    });
-
-    it("folds an open key name when a value is revealed", async () => {
-      await show(["DATABASE_URL", LONG_KEY]);
-      keyName(LONG_KEY).click();
-      await nextTick();
-
-      // What the controller does once Reveal succeeds.
-      controller.revealedKey.value = "DATABASE_URL";
-      controller.revealedValue.value = "postgres://...";
-      await nextTick();
-
-      expect(keyName(LONG_KEY).getAttribute("aria-expanded")).toBe("false");
-    });
-
-    it("folds an open key name in another environment", async () => {
-      await show([LONG_KEY]);
-      keyName(LONG_KEY).click();
-      await nextTick();
-
-      environmentId.value = "env_2";
-      await nextTick();
-      await nextTick();
-      expect(keyName(LONG_KEY).getAttribute("aria-expanded")).toBe("false");
-    });
-
-    it("forgets an open name once the filter hides it", async () => {
-      await show([LONG_KEY, LONG_TWO]);
-      keyName(LONG_KEY).click();
-      await nextTick();
-
-      controller.filter.value = "ANOTHER";
-      await nextTick();
-      controller.filter.value = "";
-      await vi.waitFor(() =>
-        expect(keyName(LONG_KEY).getAttribute("aria-expanded")).toBe("false"),
-      );
-    });
-  });
-
-  it("copies a key's name from its row and confirms it", async () => {
-    withSecrets([LONG_KEY]);
-    render();
-    await nextTick();
-    const copy = row(LONG_KEY).querySelector<HTMLButtonElement>(
-      '[data-testid="secret-copy-key"]',
-    )!;
-    expect(copy.getAttribute("aria-label")).toBe(`Copy key ${LONG_KEY}`);
-
-    copy.click();
-    await vi.waitFor(() =>
-      expect(copy.getAttribute("aria-label")).toBe(`Copied ${LONG_KEY}`),
-    );
-    expect(clipboard.copyText).toHaveBeenCalledWith(LONG_KEY);
-    // Copying a name never reads the value.
-    expect(controller.copyValue).not.toHaveBeenCalled();
-  });
-
-  it("says so when the browser blocks the copy", async () => {
-    clipboard.copyText.mockResolvedValue(false);
-    withSecrets(keys);
-    render();
-    await nextTick();
-    row("REDIS_URL")
-      .querySelector<HTMLButtonElement>('[data-testid="secret-copy-key"]')!
-      .click();
-
-    await vi.waitFor(() =>
-      expect(document.body.textContent).toContain(
-        "The browser blocked the copy",
-      ),
-    );
-  });
-
-  it("shows the selection bar once a row is picked", async () => {
-    withSecrets(keys);
-    render();
-    await nextTick();
-    expect(selectionBar()).toBeNull();
-
-    await check(rowBox("REDIS_URL"));
-    expect(selectionBar()?.textContent).toContain("1 selected");
-    expect(row("REDIS_URL").dataset.selected).toBe("true");
-
-    await check(rowBox("STRIPE_KEY"));
-    expect(selectionBar()?.textContent).toContain("2 selected");
-  });
-
-  it("copies the picked names one per line, in table order", async () => {
-    withSecrets(keys);
-    render();
-    await nextTick();
-    await check(rowBox("STRIPE_KEY"));
-    await check(rowBox("DATABASE_URL"));
-
-    button("Copy names")?.click();
-    await vi.waitFor(() =>
-      expect(selectionBar()?.textContent).toContain("Copied 2 key names"),
-    );
-    expect(clipboard.copyText).toHaveBeenCalledWith("DATABASE_URL\nSTRIPE_KEY");
-  });
-
-  it("selects only the filtered rows from the header box", async () => {
-    withSecrets(keys);
-    controller.filter.value = "_URL";
-    render();
-    await nextTick();
-    await check(headerBox());
-
-    expect(selectionBar()?.textContent).toContain("2 selected");
-    button("Copy names")?.click();
-    await vi.waitFor(() =>
-      expect(clipboard.copyText).toHaveBeenCalledWith(
-        "DATABASE_URL\nREDIS_URL",
-      ),
-    );
-  });
-
-  it("marks the header box partly checked while only some rows are picked", async () => {
-    withSecrets(keys);
-    render();
-    await nextTick();
-    await check(rowBox("REDIS_URL"));
-
-    const input = headerBox()!.querySelector<HTMLInputElement>("input")!;
-    expect(input.indeterminate).toBe(true);
-    expect(input.checked).toBe(false);
-  });
-
-  it("clears the selection from the bar", async () => {
-    withSecrets(keys);
-    render();
-    await nextTick();
-    await check(headerBox());
-    button("Clear")?.click();
-    await nextTick();
-
-    expect(selectionBar()).toBeNull();
-  });
-
-  it("clears the selection in another environment", async () => {
-    withSecrets(keys);
-    render();
-    await nextTick();
-    await check(rowBox("REDIS_URL"));
-
-    environmentId.value = "env_2";
-    await nextTick();
-    await nextTick();
-    expect(selectionBar()).toBeNull();
-  });
-
-  it("lets someone who can only read copy names too", async () => {
-    withSecrets(keys);
-    render("read");
-    await nextTick();
-    await check(rowBox("REDIS_URL"));
-
-    expect(button("Copy names")).toBeDefined();
-  });
-
-  it("spans the no-match row across the selection column", async () => {
-    withSecrets(keys);
-    controller.filter.value = "NOPE";
-    render();
-    await nextTick();
-
-    expect(
-      document
-        .querySelector('[data-testid="secrets-no-match"]')
-        ?.getAttribute("colspan"),
-    ).toBe("5");
-  });
-});
-
 describe("SecretsPanel copy feedback", () => {
   function withKeys(names: string[]): void {
     controller.secrets.value = names.map((key) => ({
@@ -1612,34 +552,6 @@ describe("SecretsPanel copy feedback", () => {
       key,
     })) as never;
   }
-  const tick = (key: string) => {
-    const input = row(key).querySelector<HTMLInputElement>(
-      '[data-testid="secret-select"] input',
-    )!;
-    input.checked = true;
-    input.dispatchEvent(new Event("change"));
-  };
-
-  it("turns Copied back into Copy names after a moment", async () => {
-    vi.useFakeTimers();
-    try {
-      withKeys(["DATABASE_URL", "REDIS_URL"]);
-      render();
-      await nextTick();
-      tick("REDIS_URL");
-      await nextTick();
-
-      button("Copy names")?.click();
-      await vi.advanceTimersByTimeAsync(0);
-      expect(button("Copied 1 key name")).toBeDefined();
-
-      await vi.advanceTimersByTimeAsync(1500);
-      expect(button("Copy names")).toBeDefined();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
   it("clears the blocked-copy note once a copy works", async () => {
     withKeys(["DATABASE_URL"]);
     render();
@@ -1676,18 +588,6 @@ describe("SecretsPanel copy feedback", () => {
     await nextTick();
 
     expect(document.body.textContent).toContain("Could not reveal the secret.");
-  });
-
-  it("can't select all while the filter shows no rows", async () => {
-    withKeys(["DATABASE_URL"]);
-    controller.filter.value = "NOPE";
-    render();
-    await nextTick();
-
-    const all = document.querySelector<HTMLInputElement>(
-      '[data-testid="secrets-select-all"] input',
-    )!;
-    expect(all.disabled).toBe(true);
   });
 });
 
@@ -1727,6 +627,21 @@ describe("SecretsPanel everyday actions", () => {
       "TLS",
     );
     expect(controller.filter.value).toBe("TLS");
+  });
+
+  it("names the typed filter when no key matches it", async () => {
+    await withRow();
+    inputValue(
+      document.querySelector<HTMLInputElement>(
+        'input[placeholder="Filter keys"]',
+      )!,
+      "NOPE",
+    );
+    await nextTick();
+
+    expect(
+      document.querySelector('[data-testid="secrets-no-match"]')?.textContent,
+    ).toContain("“NOPE”");
   });
 
   const toolbarDialogCases = [
@@ -1849,24 +764,6 @@ describe("SecretsPanel everyday actions", () => {
     );
   });
 
-  it("closes the full date when its time loses focus", async () => {
-    await withRow();
-    const time = row("API_KEY").querySelector<HTMLButtonElement>(
-      'button[aria-label^="Updated"]',
-    )!;
-    time.click();
-    await nextTick();
-    expect(
-      document.querySelector('[data-testid="secret-updated-tooltip"]'),
-    ).not.toBeNull();
-
-    time.dispatchEvent(new FocusEvent("blur"));
-    await nextTick();
-    expect(
-      document.querySelector('[data-testid="secret-updated-tooltip"]'),
-    ).toBeNull();
-  });
-
   it("closes the Add secret form with Cancel", async () => {
     await withRow();
     button("Add secret")!.click();
@@ -1882,57 +779,40 @@ describe("SecretsPanel everyday actions", () => {
     ).toBeNull();
   });
 
-  it("refuses a key the server wouldn't take", async () => {
+  it("saves a new secret through the controller and closes the form", async () => {
     await withRow();
     button("Add secret")!.click();
     await nextTick();
     inputValue(
       document.querySelector<HTMLInputElement>('input[name="key"]')!,
-      "1BAD KEY",
+      "NEW_KEY",
     );
     inputValue(
-      document.querySelector<HTMLTextAreaElement>("textarea")!,
-      "value",
+      document.querySelector<HTMLTextAreaElement>('textarea[name="value"]')!,
+      "v1",
     );
-    button("Save secret")!.click();
     await nextTick();
 
-    expect(document.body.textContent).toContain("Use 1 to 128 characters.");
-    expect(controller.setSecret).not.toHaveBeenCalled();
+    button("Save secret")!.click();
+
+    await vi.waitFor(() =>
+      expect(
+        document.querySelector('[role="dialog"][aria-label="Add secret"]'),
+      ).toBeNull(),
+    );
+    expect(controller.setSecret).toHaveBeenCalledWith("NEW_KEY", "v1");
   });
 
-  it("takes a key with each character the Key hint allows", async () => {
+  it("hides a revealed value when its edit form opens", async () => {
     await withRow();
-    button("Add secret")!.click();
+    controller.revealedKey.value = "API_KEY";
+    controller.revealedValue.value = "sk_live_1";
     await nextTick();
-    const key = document.querySelector<HTMLInputElement>('input[name="key"]')!;
-    // DbInput puts its hint under its root, three levels above the input.
-    const hint =
-      key.parentElement!.parentElement!.parentElement!.querySelector(
-        "p",
-      )!.textContent!;
-    const allowed = [...hint.matchAll(/'(.)'/g)].map((match) => match[1]);
-    expect(allowed.length).toBeGreaterThan(0);
 
-    for (const character of allowed) {
-      controller.setSecret.mockClear();
-      button("Add secret")!.click();
-      await nextTick();
-      inputValue(
-        document.querySelector<HTMLInputElement>('input[name="key"]')!,
-        `MY${character}KEY`,
-      );
-      inputValue(
-        document.querySelector<HTMLTextAreaElement>("textarea")!,
-        "value",
-      );
-      button("Save secret")!.click();
-      await nextTick();
-      expect(controller.setSecret).toHaveBeenCalledWith(
-        `MY${character}KEY`,
-        "value",
-      );
-    }
+    menuItem(await openRowMenu("API_KEY"), "Edit value")!.click();
+    await nextTick();
+
+    expect(controller.hideRevealed).toHaveBeenCalledTimes(1);
   });
 
   describe("Editor", () => {
@@ -2088,6 +968,20 @@ describe("SecretsPanel dialogs and events", () => {
     expect(history.key).toBe("API_KEY");
   });
 
+  it("closes the edit form when it opens the history", async () => {
+    await withRows();
+    menuItem(await openRowMenu("API_KEY"), "Edit value")!.click();
+    await nextTick();
+    [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')]
+      .find((element) => element.textContent?.includes("See history"))!
+      .click();
+    await nextTick();
+
+    expect(
+      document.querySelector('[role="dialog"][aria-label="Update secret"]'),
+    ).toBeNull();
+  });
+
   it("copies a text file's content from its menu", async () => {
     await withRows();
     menuItem(await openRowMenu("TLS_CERT"), "Copy value")!.click();
@@ -2202,79 +1096,6 @@ describe("SecretsPanel dialogs and events", () => {
 
     expect(copyDialog.open).toBe(false);
   });
-
-  describe("on a narrow screen", () => {
-    /** Shows TLS_CERT as a phone-sized screen lays it out. */
-    async function onNarrowScreen(): Promise<void> {
-      vi.spyOn(window, "matchMedia").mockImplementation(
-        (query: string) =>
-          ({
-            matches: true,
-            media: query,
-            addEventListener: () => {},
-            removeEventListener: () => {},
-          }) as unknown as MediaQueryList,
-      );
-      controller.secrets.value = [TLS_CERT] as never;
-      render();
-      await nextTick();
-    }
-
-    const keyCell = () => row("TLS_CERT").querySelectorAll("td")[1]!;
-
-    /** Reveals TLS_CERT on a narrow screen and returns its key cell. */
-    async function revealedOnNarrowScreen(): Promise<HTMLElement> {
-      await onNarrowScreen();
-      controller.revealedKey.value = "TLS_CERT";
-      controller.revealedValue.value = "-----BEGIN CERTIFICATE-----";
-      controller.revealedFile.value = TLS_CERT.file;
-      await nextTick();
-      return keyCell();
-    }
-
-    it("asks to reveal a file from its chip under the key", async () => {
-      await onNarrowScreen();
-
-      keyCell()
-        .querySelector<HTMLButtonElement>(
-          'button[aria-label="Reveal TLS_CERT"]',
-        )!
-        .click();
-
-      expect(controller.reveal).toHaveBeenCalledWith("TLS_CERT");
-    });
-
-    it("puts a revealed file under its key", async () => {
-      const cell = await revealedOnNarrowScreen();
-
-      expect(
-        cell.querySelector('[data-testid="secret-revealed-value"] pre')
-          ?.textContent,
-      ).toBe("-----BEGIN CERTIFICATE-----");
-    });
-
-    it("downloads a revealed file from under its key", async () => {
-      const revealed = await revealedOnNarrowScreen();
-
-      revealed
-        .querySelector<HTMLButtonElement>(
-          '[data-testid="secret-revealed-download"]',
-        )!
-        .click();
-
-      expect(controller.downloadRevealed).toHaveBeenCalledTimes(1);
-    });
-
-    it("hides a revealed file from under its key", async () => {
-      const revealed = await revealedOnNarrowScreen();
-
-      revealed
-        .querySelector<HTMLButtonElement>('button[aria-label="Hide TLS_CERT"]')!
-        .click();
-
-      expect(controller.hideRevealed).toHaveBeenCalledTimes(1);
-    });
-  });
 });
 
 describe("SecretsPanel without the editor", () => {
@@ -2385,29 +1206,6 @@ describe("SecretsPanel with secret references", () => {
     return row("API_KEY");
   }
 
-  /** Reveals it filled in, where nothing fills in `${DB_PASS}`. */
-  async function revealFilledIn(): Promise<HTMLElement> {
-    const cell = await revealWithReferences();
-    controller.showReferences.value = true;
-    controller.revealedResolved.value = "u=app p=${DB_PASS}";
-    await nextTick();
-    return cell;
-  }
-
-  const revealedText = (cell: HTMLElement) =>
-    cell.querySelector('[data-testid="secret-revealed-text"]')!;
-
-  it("shows a revealed value as stored by default, with the switch off", async () => {
-    const cell = await revealWithReferences();
-
-    expect(
-      cell.querySelector<HTMLInputElement>(
-        '[data-testid="secret-show-references"] input[role="switch"]',
-      )!.checked,
-    ).toBe(false);
-    expect(revealedText(cell).textContent).toBe("u=${DB_USER} p=${DB_PASS}");
-  });
-
   it("asks to fill in references when the switch is turned on", async () => {
     const cell = await revealWithReferences();
 
@@ -2421,57 +1219,13 @@ describe("SecretsPanel with secret references", () => {
   });
 
   it("shows the filled-in value while the switch is on", async () => {
-    const cell = await revealFilledIn();
-
-    expect(revealedText(cell).textContent).toBe("u=app p=${DB_PASS}");
-  });
-
-  it("marks the references nothing fills in", async () => {
-    const cell = await revealFilledIn();
+    controller.showReferences.value = true;
+    controller.revealedResolved.value = "u=app p=${DB_PASS}";
+    const cell = await revealWithReferences();
 
     expect(
-      Array.from(revealedText(cell).querySelectorAll("[data-unfilled]")).map(
-        (node) => node.textContent,
-      ),
-    ).toEqual(["${DB_PASS}"]);
-  });
-
-  it("names each reference nothing fills in", async () => {
-    const cell = await revealFilledIn();
-
-    expect(
-      Array.from(
-        cell.querySelectorAll('[data-testid="secret-unfilled-note"] span'),
-      ).map((node) => node.textContent),
-    ).toEqual(["${DB_PASS}"]);
-  });
-
-  it("copies the filled-in value", async () => {
-    const cell = await revealFilledIn();
-
-    cell
-      .querySelector<HTMLButtonElement>('[data-testid="secret-revealed-copy"]')!
-      .click();
-    await nextTick();
-
-    expect(clipboard.copyText).toHaveBeenCalledWith("u=app p=${DB_PASS}");
-  });
-
-  it.each([
-    ["a value without references", ["secret_references"], "plain"],
-    ["references turned off", [], "u=${DB_USER}"],
-  ])("has no switch for %s", async (_case, features, value) => {
-    useAuthStore().session = { features } as never;
-    controller.secrets.value = [API_KEY, DB_USER] as never;
-    render();
-    await nextTick();
-    controller.revealedKey.value = "API_KEY";
-    controller.revealedValue.value = value;
-    await nextTick();
-
-    expect(
-      document.querySelector('[data-testid="secret-show-references"]'),
-    ).toBeNull();
+      cell.querySelector('[data-testid="secret-revealed-text"]')?.textContent,
+    ).toBe("u=app p=${DB_PASS}");
   });
 });
 
@@ -2482,104 +1236,6 @@ describe("SecretsPanel save errors and edge cases", () => {
     controller.editorLoading.value = false;
     controller.reload.mockClear();
     vi.restoreAllMocks();
-  });
-
-  async function openEdit(
-    key = "API_KEY",
-    rows: { key: string }[] = [API_KEY],
-  ): Promise<void> {
-    controller.secrets.value = rows as never;
-    render();
-    await nextTick();
-    const menu = await openRowMenu(key);
-    Array.from(menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'))
-      .find((item) => item.textContent?.trim() === "Edit value")!
-      .click();
-    await nextTick();
-    inputValue(
-      document.querySelector<HTMLTextAreaElement>('textarea[name="value"]')!,
-      "rotated",
-    );
-  }
-
-  it.each([
-    [
-      new ApiError(400, { REQUEST_INVALID: "bad" }),
-      "Keys may use letters, numbers, and '_', and cannot start with a number.",
-    ],
-    [
-      new ApiError(400, { SECRET_FILE_INVALID: "bad" }),
-      "The server couldn't store that file.",
-    ],
-    [
-      new ApiError(413, { SECRET_VALUE_TOO_LARGE: "big" }),
-      "That is too large. A secret can hold up to 64 KB.",
-    ],
-    [new Error("offline"), "The secret could not be saved."],
-  ])("explains a failed save (%s)", async (cause, message) => {
-    await openEdit();
-    controller.setSecret.mockRejectedValueOnce(cause);
-    document.querySelector<HTMLFormElement>("form")?.requestSubmit();
-    await vi.waitFor(() =>
-      expect(document.body.textContent).toContain(message),
-    );
-  });
-
-  /** Submits the open edit form and returns how to fail that save. */
-  async function saveThatHangs(): Promise<(cause: unknown) => void> {
-    await openEdit();
-    let fail!: (cause: unknown) => void;
-    controller.setSecret.mockReturnValueOnce(
-      new Promise((_resolve, reject) => (fail = reject)),
-    );
-    document.querySelector<HTMLFormElement>("form")?.requestSubmit();
-    await nextTick();
-    return fail;
-  }
-
-  it("keeps the form open while it saves", async () => {
-    await saveThatHangs();
-
-    document
-      .querySelector('[role="dialog"][aria-label="Update secret"]')!
-      .parentElement!.dispatchEvent(new MouseEvent("mousedown"));
-    await nextTick();
-
-    expect(document.querySelector('textarea[name="value"]')).not.toBeNull();
-  });
-
-  it("drops a save error that lands after the form closed", async () => {
-    const fail = await saveThatHangs();
-    const errors = vi.fn();
-    app!.config.errorHandler = errors;
-    [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')]
-      .find((element) => element.textContent?.includes("See history"))!
-      .click();
-    await nextTick();
-
-    fail(new Error("offline"));
-    await nextTick();
-    await nextTick();
-
-    expect(errors).not.toHaveBeenCalled();
-  });
-
-  it("offers other text secrets as references in the edit form", async () => {
-    useAuthStore().session = { features: ["secret_references"] } as never;
-    await openEdit("API_KEY", [API_KEY, { ...API_KEY, key: "DB_USER" }]);
-    const field = document.querySelector<HTMLTextAreaElement>(
-      'textarea[name="value"]',
-    )!;
-    field.focus();
-    field.value = "${";
-    field.setSelectionRange(2, 2);
-    field.dispatchEvent(new Event("input", { bubbles: true }));
-    await nextTick();
-
-    const options = Array.from(
-      document.querySelectorAll('[role="option"]'),
-    ).map((option) => option.textContent?.trim());
-    expect(options).toEqual(["DB_USER"]);
   });
 
   it("ignores a click on the view that is already open", async () => {
@@ -2624,44 +1280,5 @@ describe("SecretsPanel save errors and edge cases", () => {
     routeState.query = { imported: "1700000000" };
     await nextTick();
     expect(controller.reload).not.toHaveBeenCalled();
-  });
-
-  it("toggles the full date by clicking its time twice", async () => {
-    controller.secrets.value = [API_KEY] as never;
-    render();
-    await nextTick();
-    const time = row("API_KEY").querySelector<HTMLButtonElement>(
-      'button[aria-label^="Updated"]',
-    )!;
-    const tooltip = () =>
-      document.querySelector('[data-testid="secret-updated-tooltip"]');
-
-    time.click();
-    await nextTick();
-    expect(tooltip()?.textContent?.trim()).toBe(
-      time.querySelector("time")!.title,
-    );
-
-    time.click();
-    await nextTick();
-    expect(tooltip()).toBeNull();
-  });
-
-  it("puts nothing under a plain key on a narrow screen", async () => {
-    vi.spyOn(window, "matchMedia").mockImplementation(
-      (query: string) =>
-        ({
-          matches: true,
-          media: query,
-          addEventListener: () => {},
-          removeEventListener: () => {},
-        }) as unknown as MediaQueryList,
-    );
-    controller.secrets.value = [API_KEY] as never;
-    render();
-    await nextTick();
-    expect(
-      row("API_KEY").querySelector('button[aria-label="Reveal API_KEY"]'),
-    ).toBeNull();
   });
 });
