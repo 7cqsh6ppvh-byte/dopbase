@@ -141,7 +141,7 @@ pub(crate) async fn execute(
       .as_ref()
       .map(|k| serde_json::json!({ "master_key": hex::encode(k.as_bytes()) }));
     let restore_res = auth_client
-      .request(Method::POST, &restore_url, restore_body)
+      .request_transfer(Method::POST, &restore_url, restore_body)
       .await?;
 
     if json_output {
