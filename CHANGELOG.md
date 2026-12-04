@@ -24,6 +24,15 @@ longer see them. 0.2.3 doesn't migrate the database.
   environments keep their names.
 - **Revert** and **Save** sit beside the **Table** and **Editor** switch, and
   the secrets toolbar no longer wraps unevenly on phones.
+- Revealing, copying or downloading a secret, revealing an older version, and
+  turning on **Show references** show a spinner until the value arrives.
+  Before, a slow server looked like a click that did nothing.
+- Switches are rounded pills with a round knob, and the off track is lighter
+  so it stands out from the row behind it. While **Show references**
+  loads, its switch moves to on, outlined, with three dots pulsing in turn.
+- While **Editor** loads, it shows the editor's frame with placeholder lines
+  shaped like a `.env` file instead of a grey block, so nothing jumps when the
+  secrets arrive.
 - Update test app rust test coverage up to 95% plus.
 
 ### Note
@@ -35,6 +44,15 @@ longer see them. 0.2.3 doesn't migrate the database.
 
 ### Fixed
 
+- **Show references** says why a reference stays as written, such as two
+  secrets that refer to each other in a loop, and reveal returns it as
+  `unfilled`. Before, every case read "Nothing fills in".
+- A version revealed in a secret's **History** no longer shows a
+  **Show references** switch, which did nothing there.
+- When filling in references fails, the **Show references** switch stays off.
+  Before, it looked off but the next click did nothing.
+- Loading spinners in buttons and the account menu show at their small size
+  instead of 20px.
 - `dopbase server start` shuts down cleanly on SIGTERM or Ctrl+C that arrives
   as soon as the port opens. Before, such a signal could kill the server.
 - Single sign-on re-authentication now opens in a normal browser tab instead of
