@@ -33,6 +33,14 @@ All notable changes to Dopbase are documented in this file.
 - The older-version banner on the 0.1 docs is solid now, so the page no longer
   shows through it as you scroll.
 
+### Security
+
+- A personal token made for one environment is recorded under that
+  environment's project in the audit log. Before, the record had no project,
+  so anyone with `audit.read` saw its name and owner whatever projects they
+  could reach. Records written before this release show only to readers of
+  the whole log and to the person who made the token.
+
 ## 0.2.2 - 2026-11-29
 
 [Dopbase](https://dopbase.com) 0.2.2 adds `dopbase run --command` for shell
