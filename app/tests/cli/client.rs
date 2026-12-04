@@ -482,3 +482,74 @@ fn environment_token_set_follows_the_credential_rules() {
     .to_string();
   assert!(invalid.contains("invalid Unicode"), "{invalid}");
 }
+
+/// A server that answers every request `delay` after reading its headers.
+async fn slow_server(delay: Duration) -> ResolvedServer {
+  let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+  let address = listener.local_addr().unwrap();
+  tokio::spawn(async move {
+    while let Ok((mut stream, _)) = listener.accept().await {
+      tokio::spawn(async move {
+        let mut request = Vec::new();
+        let mut buffer = [0_u8; 2048];
+        while !request.windows(4).any(|bytes| bytes == b"\r\n\r\n") {
+          let count = stream.read(&mut buffer).await.unwrap();
+          if count == 0 {
+            return;
+          }
+          request.extend_from_slice(&buffer[..count]);
+        }
+        tokio::time::sleep(delay).await;
+        let _ = stream
+          .write_all(
+            b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 12\r\nConnection: close\r\n\r\nbackup-bytes",
+          )
+          .await;
+      });
+    }
+  });
+  let directory = TempDir::new().unwrap();
+  ResolvedServer {
+    url: format!("http://{address}"),
+    source: ServerSource::Argument,
+    config_path: directory.path().join("config.toml"),
+    config: ClientConfig::default(),
+  }
+}
+
+#[tokio::test]
+async fn a_backup_download_gets_the_transfer_limit() {
+  let server = slow_server(Duration::from_millis(1500)).await;
+  let client = ApiClient::new(&server, Some("test-token".into()))
+    .unwrap()
+    .with_timeouts(Duration::from_secs(1), Duration::from_secs(10));
+
+  let bytes = client
+    .download_bytes("/api/v1/backups/nightly.dop")
+    .await
+    .unwrap();
+
+  assert_eq!(bytes, b"backup-bytes");
+}
+
+#[tokio::test]
+async fn an_ordinary_request_past_its_limit_says_which_limit() {
+  let server = slow_server(Duration::from_millis(1500)).await;
+  let client = ApiClient::new(&server, Some("test-token".into()))
+    .unwrap()
+    .with_timeouts(Duration::from_secs(1), Duration::from_secs(10));
+
+  let error = client
+    .request(Method::GET, "/api/v1/environments", None)
+    .await
+    .unwrap_err();
+
+  assert_eq!(
+    format!("{error:#}"),
+    format!(
+      "Dopbase at {} did not respond within 1 second.\n\
+Check the network connection and that the server is running, then try again.",
+      server.url
+    )
+  );
+}

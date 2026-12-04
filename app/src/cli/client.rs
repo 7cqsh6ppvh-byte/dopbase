@@ -2,7 +2,7 @@ use super::{
   local_config::{ResolvedServer, normalize},
   prompt, session, version_check,
 };
-use crate::constants::{api, client::USER_AGENT, config::ENV_TOKEN};
+use crate::constants::{api, client::USER_AGENT, config::ENV_TOKEN, limits};
 use anyhow::{Context, Result, bail};
 use reqwest::Method;
 use serde::Serialize;
@@ -192,6 +192,9 @@ pub struct ApiClient {
   client: reqwest::Client,
   /// Wiped when the client is dropped.
   token: Option<Zeroizing<String>>,
+  request_timeout: Duration,
+  /// For backups sent or fetched whole and for a restore.
+  transfer_timeout: Duration,
 }
 
 const MAX_RUNTIME_RESPONSE_BYTES: u64 = 4 * 1024 * 1024;
@@ -208,24 +211,55 @@ impl ApiClient {
       // Every request goes to `base_url` and redirects are off, so a plain
       // HTTP server never needs root certificates. Loading them from the
       // macOS keychain costs about 100 ms per command.
+      // The total limit is set per request in `send`, by kind of request.
       client: reqwest::Client::builder()
         .user_agent(USER_AGENT)
-        .timeout(std::time::Duration::from_secs(30))
+        .connect_timeout(limits::CONNECT_TIMEOUT)
         .redirect(reqwest::redirect::Policy::none())
         .https_only(https_only)
         .tls_built_in_root_certs(https_only)
         .build()?,
       // Moved in, so the buffer wiped on drop is the caller's own.
       token: token.map(Zeroizing::new),
+      request_timeout: limits::REQUEST_TIMEOUT,
+      transfer_timeout: limits::TRANSFER_TIMEOUT,
     })
   }
+
+  /// Shorter limits, so tests can reach them without waiting minutes.
+  #[doc(hidden)]
+  pub fn with_timeouts(
+    mut self,
+    request: Duration,
+    transfer: Duration,
+  ) -> Self {
+    self.request_timeout = request;
+    self.transfer_timeout = transfer;
+    self
+  }
+
   pub async fn request(
     &self,
     method: Method,
     path: &str,
     body: Option<Value>,
   ) -> Result<Value> {
-    self.request_inner(method, path, body, false).await
+    self
+      .request_inner(method, path, body, false, self.request_timeout)
+      .await
+  }
+
+  /// [`ApiClient::request`] for a call that copies a whole instance, such as
+  /// a restore, under the transfer limit.
+  pub(crate) async fn request_transfer(
+    &self,
+    method: Method,
+    path: &str,
+    body: Option<Value>,
+  ) -> Result<Value> {
+    self
+      .request_inner(method, path, body, false, self.transfer_timeout)
+      .await
   }
 
   pub(crate) async fn request_json<T>(
@@ -238,7 +272,9 @@ impl ApiClient {
     T: Serialize + ?Sized,
   {
     let request = self.request_builder(method, path)?.json(body);
-    self.send_request(request, false).await
+    self
+      .send_request(request, false, self.request_timeout)
+      .await
   }
 
   pub(crate) async fn request_runtime(
@@ -247,7 +283,9 @@ impl ApiClient {
     path: &str,
     body: Option<Value>,
   ) -> Result<Value> {
-    self.request_inner(method, path, body, true).await
+    self
+      .request_inner(method, path, body, true, self.request_timeout)
+      .await
   }
 
   async fn request_inner(
@@ -256,6 +294,7 @@ impl ApiClient {
     path: &str,
     body: Option<Value>,
     classify_availability: bool,
+    limit: Duration,
   ) -> Result<Value> {
     let empty_post = method == Method::POST && body.is_none();
     let mut request = self.request_builder(method, path)?;
@@ -264,7 +303,9 @@ impl ApiClient {
     } else if empty_post {
       request = request.header(reqwest::header::CONTENT_LENGTH, 0);
     }
-    self.send_request(request, classify_availability).await
+    self
+      .send_request(request, classify_availability, limit)
+      .await
   }
 
   fn request_builder(
@@ -302,17 +343,20 @@ impl ApiClient {
     Ok(url)
   }
 
-  /// Send one request. Every response goes through here so the CLI always
-  /// sees the server's version header.
+  /// Send one request, which must finish within `limit`, body included.
+  /// Every response goes through here so the CLI always sees the server's
+  /// version header.
   async fn send(
     &self,
     request: reqwest::RequestBuilder,
     classify_availability: bool,
+    limit: Duration,
   ) -> Result<reqwest::Response> {
     let response = request
+      .timeout(limit)
       .send()
       .await
-      .map_err(|error| transport_error(&error, &self.base_url, classify_availability))?;
+      .map_err(|error| transport_error(&error, &self.base_url, classify_availability, limit))?;
     version_check::note(response.headers());
     Ok(response)
   }
@@ -321,8 +365,9 @@ impl ApiClient {
     &self,
     request: reqwest::RequestBuilder,
     classify_availability: bool,
+    limit: Duration,
   ) -> Result<Value> {
-    let response = self.send(request, classify_availability).await?;
+    let response = self.send(request, classify_availability, limit).await?;
     let status = response.status();
     if classify_availability && status.is_server_error() {
       return Err(
@@ -393,7 +438,7 @@ impl ApiClient {
     path: &str,
   ) -> Result<Vec<u8>> {
     let request = self.request_builder(Method::GET, path)?;
-    let response = self.send(request, false).await?;
+    let response = self.send(request, false, self.transfer_timeout).await?;
     let status = response.status();
     if !status.is_success() {
       let value: Value = response.json().await.unwrap_or(Value::Null);
@@ -413,7 +458,14 @@ impl ApiClient {
       bail!(errors);
     }
     // No copy of a download that can be hundreds of megabytes.
-    Ok(Vec::from(response.bytes().await?))
+    let bytes = response.bytes().await.map_err(|error| {
+      if error.is_timeout() {
+        transport_error(&error, &self.base_url, false, self.transfer_timeout)
+      } else {
+        anyhow::Error::new(error).context("failed to read the download")
+      }
+    })?;
+    Ok(Vec::from(bytes))
   }
 
   pub async fn upload_multipart(
@@ -492,7 +544,7 @@ impl ApiClient {
     if let Some(token) = &self.token {
       request = request.bearer_auth(token.as_str());
     }
-    let response = self.send(request, false).await?;
+    let response = self.send(request, false, self.transfer_timeout).await?;
     let status = response.status();
     let value: Value = response
       .json()
@@ -530,11 +582,13 @@ fn transport_error(
   error: &reqwest::Error,
   base_url: &str,
   classify_availability: bool,
+  limit: Duration,
 ) -> anyhow::Error {
   let message = if error.is_timeout() {
     format!(
-      "Dopbase at {base_url} did not respond within 30 seconds.\n\
-Check the server health and network connection, then try again."
+      "Dopbase at {base_url} did not respond within {}.\n\
+Check the network connection and that the server is running, then try again.",
+      describe_limit(limit)
     )
   } else if error.is_connect() {
     format!(
@@ -554,6 +608,18 @@ Check DNS, TLS, proxy, and network settings, then try again."
     return UnreachableError { message }.into();
   }
   anyhow::anyhow!(message)
+}
+
+/// `30 seconds`, `1 second` or `15 minutes`.
+fn describe_limit(limit: Duration) -> String {
+  let seconds = limit.as_secs();
+  let (count, unit) = if seconds >= 60 && seconds.is_multiple_of(60) {
+    (seconds / 60, "minute")
+  } else {
+    (seconds, "second")
+  };
+  let plural = if count == 1 { "" } else { "s" };
+  format!("{count} {unit}{plural}")
 }
 
 /// The address refused the connection, so nothing is listening there.

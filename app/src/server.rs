@@ -33,6 +33,7 @@ use crate::{
     api,
     config::{AUDIT_RETENTION_INTERVAL, LEGACY_PID_FILENAME},
     errors::{INTERNAL_ERROR, REQUEST_INVALID},
+    limits,
   },
   http::HttpError,
   middlewares, modules,
@@ -183,7 +184,11 @@ async fn request_timeout(
   let long = path == api::backups::UPLOAD
     || path == api::bootstrap::RESTORE
     || (path.starts_with(api::backups::COLLECTION) && path.ends_with("/restore"));
-  let limit = Duration::from_secs(if long { 15 * 60 } else { 30 });
+  let limit = if long {
+    limits::TRANSFER_TIMEOUT
+  } else {
+    limits::REQUEST_TIMEOUT
+  };
   match tokio::time::timeout(limit, next.run(request)).await {
     Ok(response) => response,
     Err(_) => StatusCode::REQUEST_TIMEOUT.into_response(),
