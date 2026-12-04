@@ -205,20 +205,9 @@ impl ApiClient {
     token: Option<String>,
   ) -> Result<Self> {
     let base_url = normalize(&server.url)?;
-    let https_only = base_url.starts_with("https://");
     Ok(Self {
+      client: http_client(&base_url, limits::CONNECT_TIMEOUT)?,
       base_url,
-      // Every request goes to `base_url` and redirects are off, so a plain
-      // HTTP server never needs root certificates. Loading them from the
-      // macOS keychain costs about 100 ms per command.
-      // The total limit is set per request in `send`, by kind of request.
-      client: reqwest::Client::builder()
-        .user_agent(USER_AGENT)
-        .connect_timeout(limits::CONNECT_TIMEOUT)
-        .redirect(reqwest::redirect::Policy::none())
-        .https_only(https_only)
-        .tls_built_in_root_certs(https_only)
-        .build()?,
       // Moved in, so the buffer wiped on drop is the caller's own.
       token: token.map(Zeroizing::new),
       request_timeout: limits::REQUEST_TIMEOUT,
@@ -236,6 +225,16 @@ impl ApiClient {
     self.request_timeout = request;
     self.transfer_timeout = transfer;
     self
+  }
+
+  /// A shorter connect limit, for the same reason.
+  #[doc(hidden)]
+  pub fn with_connect_timeout(
+    mut self,
+    connect: Duration,
+  ) -> Result<Self> {
+    self.client = http_client(&self.base_url, connect)?;
+    Ok(self)
   }
 
   pub async fn request(
@@ -578,22 +577,45 @@ impl ApiClient {
   }
 }
 
+/// The client every request goes through. The total limit is set per
+/// request in [`ApiClient::send`]; only connecting has a limit of its own.
+fn http_client(
+  base_url: &str,
+  connect: Duration,
+) -> Result<reqwest::Client> {
+  let https_only = base_url.starts_with("https://");
+  // Every request goes to `base_url` and redirects are off, so a plain HTTP
+  // server never needs root certificates. Loading them from the macOS
+  // keychain costs about 100 ms per command.
+  Ok(
+    reqwest::Client::builder()
+      .user_agent(USER_AGENT)
+      .connect_timeout(connect)
+      .redirect(reqwest::redirect::Policy::none())
+      .https_only(https_only)
+      .tls_built_in_root_certs(https_only)
+      .build()?,
+  )
+}
+
 fn transport_error(
   error: &reqwest::Error,
   base_url: &str,
   classify_availability: bool,
   limit: Duration,
 ) -> anyhow::Error {
-  let message = if error.is_timeout() {
+  // Connect first: reqwest marks a connect timeout as a timeout too, and
+  // `limit` is the request's limit, not the connect limit that ran out.
+  let message = if error.is_connect() {
+    format!(
+      "Could not connect to Dopbase at {base_url}.\n\
+Check that the server is running and verify the active endpoint with `dopbase client status`."
+    )
+  } else if error.is_timeout() {
     format!(
       "Dopbase at {base_url} did not respond within {}.\n\
 Check the network connection and that the server is running, then try again.",
       describe_limit(limit)
-    )
-  } else if error.is_connect() {
-    format!(
-      "Could not connect to Dopbase at {base_url}.\n\
-Check that the server is running and verify the active endpoint with `dopbase client status`."
     )
   } else {
     format!(

@@ -553,3 +553,31 @@ Check the network connection and that the server is running, then try again.",
     )
   );
 }
+
+#[tokio::test]
+async fn a_connect_timeout_is_reported_as_a_failed_connection() {
+  // Nothing answers on this address, so connecting runs into its limit.
+  // On a network that refuses it at once instead, the answer is the same.
+  let directory = TempDir::new().unwrap();
+  let server = ResolvedServer {
+    url: "http://10.255.255.1:9".into(),
+    source: ServerSource::Argument,
+    config_path: directory.path().join("config.toml"),
+    config: ClientConfig::default(),
+  };
+  let client = ApiClient::new(&server, Some("test-token".into()))
+    .unwrap()
+    .with_connect_timeout(Duration::from_secs(1))
+    .unwrap();
+
+  let error = client
+    .request(Method::GET, "/api/v1/environments", None)
+    .await
+    .unwrap_err();
+
+  assert_eq!(
+    format!("{error:#}"),
+    "Could not connect to Dopbase at http://10.255.255.1:9.\n\
+Check that the server is running and verify the active endpoint with `dopbase client status`."
+  );
+}
