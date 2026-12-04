@@ -21,12 +21,20 @@
 //!   and references to it stay as written. If the whole environment would
 //!   pass the collection limit, every value goes out as written, so a run
 //!   never fails on size because of references.
+//! - [`resolve_explained`] also says why each reference left in a value was
+//!   not filled in, for the web app's reveal. Runs and exports don't ask.
 
 use std::collections::{HashMap, HashSet};
 
 use crate::{
-  constants::limits::MAX_SECRET_COLLECTION_BYTES, models::SecretInput,
-  modules::secrets::repository::SecretRow, services::features::Feature, state::AppState,
+  constants::limits::MAX_SECRET_COLLECTION_BYTES,
+  models::SecretInput,
+  modules::secrets::{
+    model::{UnfilledReason, UnfilledReference},
+    repository::SecretRow,
+  },
+  services::features::Feature,
+  state::AppState,
 };
 
 /// The longest key a reference can name, the same limit stored keys have.
@@ -126,12 +134,16 @@ pub(crate) fn resolve_when_on(
   if !state.config.features.enabled(Feature::SecretReferences) {
     return;
   }
-  let files: HashSet<&str> = rows
+  resolve(entries, &file_keys(rows));
+}
+
+/// The keys of the file secrets among `rows`.
+pub(crate) fn file_keys(rows: &[SecretRow]) -> HashSet<&str> {
+  rows
     .iter()
     .filter(|row| row.file.is_file())
     .map(|row| row.key.as_str())
-    .collect();
-  resolve(entries, &files);
+    .collect()
 }
 
 /// Fills in the references in `entries`, all from one environment. `files`
@@ -140,14 +152,98 @@ pub fn resolve(
   entries: &mut [SecretInput],
   files: &HashSet<&str>,
 ) {
-  let Some(resolved) = resolved_values(entries, files) else {
-    return;
+  let values = match fill(entries, files) {
+    Filled::Built { values, .. } => values,
+    Filled::Unchanged | Filled::OverLimit { .. } => return,
   };
-  for (entry, value) in entries.iter_mut().zip(resolved) {
+  apply(entries, values);
+}
+
+/// Like [`resolve`], and also says which references are still in the value
+/// at `position` and why nothing filled them in, each once, in the order
+/// they appear.
+pub fn resolve_explained(
+  entries: &mut [SecretInput],
+  files: &HashSet<&str>,
+  position: usize,
+) -> Vec<UnfilledReference> {
+  let (values, unfilled) = match fill(entries, files) {
+    Filled::Unchanged => return Vec::new(),
+    Filled::OverLimit { scanned } => {
+      let leftovers = every_reference(&scanned[position], Why::EnvironmentTooLarge);
+      return explain(&leftovers, entries, &[]);
+    }
+    Filled::Built {
+      values,
+      leftovers,
+      components,
+    } => {
+      let unfilled = explain(&leftovers[position], entries, &components);
+      (values, unfilled)
+    }
+  };
+  apply(entries, values);
+  unfilled
+}
+
+fn apply(
+  entries: &mut [SecretInput],
+  values: Vec<Option<String>>,
+) {
+  for (entry, value) in entries.iter_mut().zip(values) {
     if let Some(value) = value {
       entry.value = value;
     }
   }
+}
+
+/// Each reference in `parts`, left as written for the same reason.
+fn every_reference<'a>(
+  parts: &[Part<'a>],
+  why: Why,
+) -> Vec<Leftover<'a>> {
+  parts
+    .iter()
+    .filter_map(|part| match part {
+      Part::Reference(reference) => Some(Leftover {
+        raw: reference.raw,
+        why,
+      }),
+      Part::Text(_) => None,
+    })
+    .collect()
+}
+
+/// The wire form of `leftovers`, each reference once.
+fn explain(
+  leftovers: &[Leftover<'_>],
+  entries: &[SecretInput],
+  components: &[Vec<usize>],
+) -> Vec<UnfilledReference> {
+  let mut seen = HashSet::new();
+  leftovers
+    .iter()
+    .filter(|leftover| seen.insert(leftover.raw))
+    .map(|leftover| UnfilledReference {
+      reference: leftover.raw.to_owned(),
+      reason: match leftover.why {
+        Why::Missing => UnfilledReason::Missing,
+        Why::File => UnfilledReason::File,
+        Why::Loop(component) => {
+          let mut keys: Vec<String> = components[component]
+            .iter()
+            .map(|&member| entries[member].key.clone())
+            .collect();
+          // Tarjan's pop order depends on the order rows were read in.
+          keys.sort_unstable();
+          UnfilledReason::Loop { keys }
+        }
+        Why::TooLarge => UnfilledReason::TooLarge,
+        Why::ValueTooLarge => UnfilledReason::ValueTooLarge,
+        Why::EnvironmentTooLarge => UnfilledReason::EnvironmentTooLarge,
+      },
+    })
+    .collect()
 }
 
 /// How a secret goes out after resolving.
@@ -159,13 +255,47 @@ enum Outcome {
   AsWritten,
 }
 
-/// The new value of each entry that changes, or `None` when nothing does or
-/// the environment would grow past its limit.
-fn resolved_values(
-  entries: &[SecretInput],
+/// Why a reference stays as written.
+#[derive(Clone, Copy)]
+enum Why {
+  Missing,
+  File,
+  /// The target is in this strongly connected component, which loops.
+  Loop(usize),
+  TooLarge,
+  ValueTooLarge,
+  EnvironmentTooLarge,
+}
+
+/// A reference left in a final value, written there or brought in by a
+/// reference that was filled.
+#[derive(Clone, Copy)]
+struct Leftover<'a> {
+  raw: &'a str,
+  why: Why,
+}
+
+enum Filled<'a> {
+  /// No value has a reference.
+  Unchanged,
+  /// Filled in, the environment would pass its limit, so every value goes
+  /// out as written. `scanned` holds each entry's parts, none for a file.
+  OverLimit { scanned: Vec<Vec<Part<'a>>> },
+  Built {
+    /// The new value of each entry that changes.
+    values: Vec<Option<String>>,
+    /// The references left in each entry's final value.
+    leftovers: Vec<Vec<Leftover<'a>>>,
+    /// The strongly connected components, which [`Why::Loop`] points into.
+    components: Vec<Vec<usize>>,
+  },
+}
+
+fn fill<'a>(
+  entries: &'a [SecretInput],
   files: &HashSet<&str>,
-) -> Option<Vec<Option<String>>> {
-  let scanned: Vec<Vec<Part<'_>>> = entries
+) -> Filled<'a> {
+  let scanned: Vec<Vec<Part<'a>>> = entries
     .iter()
     .map(|entry| {
       if files.contains(entry.key.as_str()) {
@@ -180,7 +310,7 @@ fn resolved_values(
     .flatten()
     .any(|part| matches!(part, Part::Reference(_)))
   {
-    return None;
+    return Filled::Unchanged;
   }
 
   let index: HashMap<&str, usize> = entries
@@ -206,14 +336,16 @@ fn resolved_values(
   // Components come out with everything they point at before them, so each
   // target is settled before the secrets that name it.
   let components = strongly_connected(&edges);
-  let mut in_loop = vec![false; entries.len()];
-  for component in &components {
+  let mut loop_of: Vec<Option<usize>> = vec![None; entries.len()];
+  for (position, component) in components.iter().enumerate() {
     let looped = match component.as_slice() {
       [single] => edges[*single].contains(single),
       _ => true,
     };
-    for member in component {
-      in_loop[*member] = looped;
+    if looped {
+      for member in component {
+        loop_of[*member] = Some(position);
+      }
     }
   }
 
@@ -224,7 +356,7 @@ fn resolved_values(
         Part::Text(text) => text.len(),
         Part::Reference(reference) => match target(reference) {
           None => reference.fallback.map_or(reference.raw.len(), str::len),
-          Some(other) if in_loop[other] => reference.raw.len(),
+          Some(other) if loop_of[other].is_some() => reference.raw.len(),
           Some(other) => match outcomes[other] {
             Outcome::AsWritten => reference.raw.len(),
             Outcome::Resolved(0) => reference.fallback.map_or(0, str::len),
@@ -252,12 +384,14 @@ fn resolved_values(
       total.saturating_add(entry.key.len()).saturating_add(value)
     });
   if total > MAX_RESOLVED_COLLECTION_BYTES {
-    return None;
+    return Filled::OverLimit { scanned };
   }
 
-  let mut built: Vec<Option<String>> = vec![None; entries.len()];
+  let mut values: Vec<Option<String>> = vec![None; entries.len()];
+  let mut leftovers: Vec<Vec<Leftover<'a>>> = vec![Vec::new(); entries.len()];
   for &node in components.iter().flatten() {
     let Outcome::Resolved(length) = outcomes[node] else {
+      leftovers[node] = every_reference(&scanned[node], Why::ValueTooLarge);
       continue;
     };
     if !scanned[node]
@@ -267,30 +401,54 @@ fn resolved_values(
       continue;
     }
     let mut value = String::with_capacity(length);
+    let mut left = Vec::new();
     for part in &scanned[node] {
-      match part {
-        Part::Text(text) => value.push_str(text),
-        Part::Reference(reference) => match target(reference) {
-          None => value.push_str(reference.fallback.unwrap_or(reference.raw)),
-          Some(other) if in_loop[other] => value.push_str(reference.raw),
-          Some(other) => match outcomes[other] {
-            Outcome::AsWritten => value.push_str(reference.raw),
-            Outcome::Resolved(_) => {
-              let text = built[other]
-                .as_deref()
-                .unwrap_or(entries[other].value.as_str());
-              match reference.fallback {
-                Some(fallback) if text.is_empty() => value.push_str(fallback),
-                _ => value.push_str(text),
+      let reference = match part {
+        Part::Text(text) => {
+          value.push_str(text);
+          continue;
+        }
+        Part::Reference(reference) => reference,
+      };
+      let mut keep = |why: Why| {
+        value.push_str(reference.raw);
+        left.push(Leftover {
+          raw: reference.raw,
+          why,
+        });
+      };
+      match target(reference) {
+        None => match reference.fallback {
+          Some(fallback) => value.push_str(fallback),
+          None if files.contains(reference.key) => keep(Why::File),
+          None => keep(Why::Missing),
+        },
+        Some(other) => match (loop_of[other], outcomes[other]) {
+          (Some(component), _) => keep(Why::Loop(component)),
+          (None, Outcome::AsWritten) => keep(Why::TooLarge),
+          (None, Outcome::Resolved(_)) => {
+            let text = values[other]
+              .as_deref()
+              .unwrap_or(entries[other].value.as_str());
+            match reference.fallback {
+              Some(fallback) if text.is_empty() => value.push_str(fallback),
+              _ => {
+                value.push_str(text);
+                left.extend_from_slice(&leftovers[other]);
               }
             }
-          },
+          }
         },
       }
     }
-    built[node] = Some(value);
+    values[node] = Some(value);
+    leftovers[node] = left;
   }
-  Some(built)
+  Filled::Built {
+    values,
+    leftovers,
+    components,
+  }
 }
 
 /// Tarjan's strongly connected components, without recursion so a long

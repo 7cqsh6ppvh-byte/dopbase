@@ -22,7 +22,7 @@ import {
 } from "~/assets/icons";
 import { formatAge, formatDateTime } from "~/utils/format";
 import { NARROW_SCREEN, useMediaQuery } from "~/composable";
-import type { SecretFile, SecretMetadata } from "~/services";
+import type { FilledInValue, SecretFile, SecretMetadata } from "~/services";
 
 /**
  * SecretsTable — the rows of one environment, with picking rows to copy
@@ -58,7 +58,7 @@ const props = defineProps<{
   revealedFile: SecretFile | null;
   revealCountdown: string;
   showReferences: boolean;
-  revealedResolved: string | null;
+  revealedResolved: FilledInValue | null;
   /** Whether the filled-in value is on its way. */
   resolvingReferences: boolean;
 }>();
@@ -226,7 +226,7 @@ function valueCell(secret: SecretMetadata) {
     countdown: props.revealCountdown,
     referenceKeys: props.referenceKeys,
     showReferences: props.showReferences,
-    resolvedValue: props.revealedResolved,
+    resolved: props.revealedResolved,
     resolvingReferences: props.resolvingReferences,
   };
 }

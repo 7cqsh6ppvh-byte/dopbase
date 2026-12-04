@@ -208,8 +208,34 @@ describe("useSecretsPanelController", () => {
       { resolve: true },
     );
     expect(c.showReferences.value).toBe(true);
-    expect(c.revealedResolved.value).toBe("postgres://app@db");
+    expect(c.revealedResolved.value).toEqual({
+      value: "postgres://app@db",
+      unfilled: [],
+    });
     expect(c.revealedValue.value).toBe("postgres://${DB_USER}@db");
+  });
+
+  it("keeps why each reference stays as written", async () => {
+    const unfilled = [
+      {
+        reference: "${DB_HOST}",
+        reason: "loop" as const,
+        keys: ["DB_HOST", "DATABASE_URL"],
+      },
+    ];
+    vi.mocked(secretsApi.revealSecret)
+      .mockResolvedValueOnce(storedWithReference)
+      .mockResolvedValueOnce({
+        ...storedWithReference,
+        value: "postgres://${DB_HOST}",
+        unfilled,
+      });
+    const c = makeController();
+    await c.reveal("DATABASE_URL");
+
+    await c.setShowReferences(true);
+
+    expect(c.revealedResolved.value?.unfilled).toEqual(unfilled);
   });
 
   it("keeps the countdown running while references are filled in", async () => {

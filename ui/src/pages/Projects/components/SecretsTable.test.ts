@@ -1,7 +1,7 @@
 import { createApp, h, nextTick, reactive } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { reaches, type Level } from "~/services/access.api";
-import type { SecretFile, SecretMetadata } from "~/services";
+import type { FilledInValue, SecretFile, SecretMetadata } from "~/services";
 import { COPY_BLOCKED } from "./SecretKeySelection.controller";
 
 const clipboard = vi.hoisted(() => ({
@@ -23,7 +23,7 @@ const state = reactive({
   revealedValue: null as string | null,
   revealedFile: null as SecretFile | null,
   showReferences: false,
-  revealedResolved: null as string | null,
+  revealedResolved: null as FilledInValue | null,
   resolvingReferences: false,
 });
 
@@ -1150,11 +1150,16 @@ describe("SecretsTable with secret references", () => {
     return row("API_KEY");
   }
 
-  /** Reveals it filled in, where nothing fills in `${DB_PASS}`. */
-  async function revealFilledIn(): Promise<HTMLElement> {
+  /** Reveals it filled in, where no secret is named `DB_PASS`. */
+  async function revealFilledIn(
+    value = "u=app p=${DB_PASS}",
+    unfilled: FilledInValue["unfilled"] = [
+      { reference: "${DB_PASS}", reason: "missing" },
+    ],
+  ): Promise<HTMLElement> {
     const cell = await revealWithReferences();
     state.showReferences = true;
-    state.revealedResolved = "u=app p=${DB_PASS}";
+    state.revealedResolved = { value, unfilled };
     await nextTick();
     return cell;
   }
@@ -1209,6 +1214,28 @@ describe("SecretsTable with secret references", () => {
         cell.querySelectorAll('[data-testid="secret-unfilled-note"] span'),
       ).map((node) => node.textContent),
     ).toEqual(["${DB_PASS}"]);
+  });
+
+  it("says why a reference stays as written", async () => {
+    const cell = await revealFilledIn("u=app p=${DB_HOST}", [
+      { reference: "${DB_HOST}", reason: "loop", keys: ["API_KEY", "DB_HOST"] },
+    ]);
+
+    expect(
+      cell.querySelector('[data-testid="secret-unfilled-note"]')?.textContent,
+    ).toContain("API_KEY and DB_HOST refer to each other");
+  });
+
+  it("leaves reference text the server filled in unmarked", async () => {
+    // A fallback put `${DB_USER}` there as text; the server lists nothing.
+    const cell = await revealFilledIn("u=${DB_USER}", []);
+
+    expect(revealedText(cell).querySelectorAll("[data-unfilled]")).toHaveLength(
+      0,
+    );
+    expect(
+      cell.querySelector('[data-testid="secret-unfilled-note"]'),
+    ).toBeNull();
   });
 
   it("copies the filled-in value", async () => {

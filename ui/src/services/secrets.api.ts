@@ -31,6 +31,34 @@ export interface RevealedSecret {
   version: number;
   /** Present when this version was stored from a file. */
   file?: SecretFile;
+  /**
+   * Filled-in reveals only: each reference still in `value` and why
+   * nothing filled it in. Left out when there are none.
+   */
+  unfilled?: UnfilledReference[];
+}
+
+/** A reference left as written in a filled-in value, and why. */
+export type UnfilledReference = {
+  /** The reference as written, `$` to `}`. */
+  reference: string;
+} & (
+  | {
+      reason:
+        | "missing"
+        | "file"
+        | "tooLarge"
+        | "valueTooLarge"
+        | "environmentTooLarge";
+    }
+  /** `keys`: every secret in the loop, sorted. */
+  | { reason: "loop"; keys: string[] }
+);
+
+/** A value filled in the way apps get it, and the references left in it. */
+export interface FilledInValue {
+  value: string;
+  unfilled: UnfilledReference[];
 }
 
 export type ImportMode = "merge" | "replace";

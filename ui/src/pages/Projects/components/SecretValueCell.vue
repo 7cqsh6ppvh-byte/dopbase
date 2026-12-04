@@ -4,7 +4,11 @@ import RevealedValue from "./RevealedValue.vue";
 import SecretFileChip from "./SecretFileChip.vue";
 import { DownloadIcon } from "~/assets/icons";
 import { DbButton, DbCopyButton, DbSpinner } from "~/components/ui";
-import type { SecretFile, SecretMetadata } from "~/services/secrets.api";
+import type {
+  FilledInValue,
+  SecretFile,
+  SecretMetadata,
+} from "~/services/secrets.api";
 import { scanReferences } from "~/utils/secret-references";
 
 /**
@@ -34,7 +38,7 @@ const props = defineProps<{
   /** Whether the revealed value shows filled in, not as stored. */
   showReferences?: boolean;
   /** The revealed value filled in, once asked for. */
-  resolvedValue?: string | null;
+  resolved?: FilledInValue | null;
   /** Whether the filled-in value is on its way. */
   resolvingReferences?: boolean;
 }>();
@@ -55,12 +59,15 @@ const canFill = computed(
     scanReferences(props.revealedValue).length > 0,
 );
 
-/** The value on screen, and what Copy copies. */
-const shown = computed(() =>
+/** The filled-in value, while it is the one on screen. */
+const filledIn = computed(() =>
   canFill.value && props.showReferences === true
-    ? (props.resolvedValue ?? props.revealedValue)
-    : props.revealedValue,
+    ? (props.resolved ?? null)
+    : null,
 );
+
+/** The value on screen, and what Copy copies. */
+const shown = computed(() => filledIn.value?.value ?? props.revealedValue);
 
 const tipId = useId();
 
@@ -87,6 +94,7 @@ const binaryTip = ref(false);
     :self-key="secret.key"
     :hide-label="`Hide ${secret.key}`"
     :show-references="canFill ? (showReferences ?? false) : undefined"
+    :unfilled="filledIn?.unfilled"
     :references-loading="resolvingReferences"
     @hide="emit('hide')"
     @update:show-references="emit('update:showReferences', $event)">

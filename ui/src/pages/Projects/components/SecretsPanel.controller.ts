@@ -104,7 +104,7 @@ export function useSecretsPanelController(environmentId: Ref<string>) {
    */
   const showReferences = ref(false);
   /** The revealed value with its references filled in, once asked for. */
-  const revealedResolved = ref<string | null>(null);
+  const revealedResolved = ref<secretsApi.FilledInValue | null>(null);
   /**
    * Counts reveals, so a filled-in answer that arrives after its value was
    * hidden, or revealed again, is dropped.
@@ -275,7 +275,10 @@ export function useSecretsPanelController(environmentId: Ref<string>) {
           if (!signal.aborted) resolvingReferences.value = false;
         }
         if (signal.aborted || revealCount !== count) return;
-        revealedResolved.value = revealed.value;
+        revealedResolved.value = {
+          value: revealed.value,
+          unfilled: revealed.unfilled ?? [],
+        };
         showReferences.value = true;
       }, signal);
     } catch (cause) {

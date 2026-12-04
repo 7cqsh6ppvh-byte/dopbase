@@ -1,6 +1,7 @@
 import { createApp, h, nextTick, ref } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Level } from "~/services/access.api";
+import type { FilledInValue } from "~/services/secrets.api";
 import { useAuthStore } from "~/stores/auth.store";
 
 const { controller } = await vi.hoisted(async () => {
@@ -27,7 +28,7 @@ const { controller } = await vi.hoisted(async () => {
       revealedFile: none<{ name: string; encoding: string; size: number }>(),
       revealCountdown: ref("28s"),
       showReferences: ref(false),
-      revealedResolved: none<string>(),
+      revealedResolved: none<FilledInValue>(),
       setShowReferences: vi.fn(),
       editorHiddenFiles: ref<string[]>([]),
       editorContent: ref(""),
@@ -1220,7 +1221,10 @@ describe("SecretsPanel with secret references", () => {
 
   it("shows the filled-in value while the switch is on", async () => {
     controller.showReferences.value = true;
-    controller.revealedResolved.value = "u=app p=${DB_PASS}";
+    controller.revealedResolved.value = {
+      value: "u=app p=${DB_PASS}",
+      unfilled: [{ reference: "${DB_PASS}", reason: "missing" }],
+    };
     const cell = await revealWithReferences();
 
     expect(

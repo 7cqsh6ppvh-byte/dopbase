@@ -6,9 +6,12 @@ use std::collections::{BTreeMap, HashSet};
 
 use app::{
   models::SecretInput,
-  modules::secrets::references::{
-    MAX_RESOLVED_COLLECTION_BYTES as MAX_SECRET_COLLECTION_BYTES, MAX_RESOLVED_VALUE_BYTES, Part,
-    resolve, scan,
+  modules::secrets::{
+    model::{UnfilledReason, UnfilledReference},
+    references::{
+      MAX_RESOLVED_COLLECTION_BYTES as MAX_SECRET_COLLECTION_BYTES, MAX_RESOLVED_VALUE_BYTES, Part,
+      resolve, resolve_explained, scan,
+    },
   },
 };
 
@@ -30,6 +33,34 @@ fn run(
     .into_iter()
     .map(|entry| (entry.key, entry.value))
     .collect()
+}
+
+/// What reveal reports for `key`: each reference left in its final value
+/// and why, as (reference, reason) pairs.
+fn unfilled(
+  entries: &[(&str, &str)],
+  files: &[&str],
+  key: &str,
+) -> Vec<(String, UnfilledReason)> {
+  let mut inputs: Vec<SecretInput> = entries
+    .iter()
+    .map(|(key, value)| SecretInput {
+      key: (*key).into(),
+      value: (*value).into(),
+    })
+    .collect();
+  let files: HashSet<&str> = files.iter().copied().collect();
+  let position = entries.iter().position(|(name, _)| *name == key).unwrap();
+  resolve_explained(&mut inputs, &files, position)
+    .into_iter()
+    .map(|UnfilledReference { reference, reason }| (reference, reason))
+    .collect()
+}
+
+fn looped(keys: &[&str]) -> UnfilledReason {
+  UnfilledReason::Loop {
+    keys: keys.iter().map(|key| (*key).to_owned()).collect(),
+  }
 }
 
 /// The value `key` goes out with.
@@ -295,4 +326,140 @@ fn a_long_chain_resolves_without_overflowing_the_stack() {
     .map(|(key, value)| (key.as_str(), value.as_str()))
     .collect();
   assert_eq!(run(&borrowed, &[])["K999"], "end");
+}
+
+#[test]
+fn a_reference_inside_a_loop_is_explained_with_every_key_in_the_loop_sorted() {
+  let forward = [
+    ("DB_USER", "admin"),
+    ("DB_DSN", "pgsql://${DB_HOST}:${DB_USER}"),
+    ("DB_HOST", "get:${DB_DSN}"),
+  ];
+  let backward = [forward[2], forward[1], forward[0]];
+  for entries in [forward, backward] {
+    assert_eq!(
+      unfilled(&entries, &[], "DB_DSN"),
+      [("${DB_HOST}".to_owned(), looped(&["DB_DSN", "DB_HOST"]))]
+    );
+  }
+}
+
+#[test]
+fn a_reference_into_a_loop_from_outside_names_the_loop() {
+  let entries = [
+    ("DB_DSN", "pgsql://${DB_HOST}"),
+    ("DB_HOST", "get:${DB_DSN}"),
+    ("APP_DB", "${DB_HOST}"),
+  ];
+  assert_eq!(
+    unfilled(&entries, &[], "APP_DB"),
+    [("${DB_HOST}".to_owned(), looped(&["DB_DSN", "DB_HOST"]))]
+  );
+}
+
+#[test]
+fn a_secret_that_names_itself_is_a_loop_of_one() {
+  assert_eq!(
+    unfilled(&[("SELF", "x${SELF}")], &[], "SELF"),
+    [("${SELF}".to_owned(), looped(&["SELF"]))]
+  );
+}
+
+#[test]
+fn a_missing_name_and_a_file_name_get_different_reasons() {
+  let entries = [
+    ("TLS_CERT", "-----BEGIN-----"),
+    ("URL", "${NOPE}|${TLS_CERT}"),
+  ];
+  assert_eq!(
+    unfilled(&entries, &["TLS_CERT"], "URL"),
+    [
+      ("${NOPE}".to_owned(), UnfilledReason::Missing),
+      ("${TLS_CERT}".to_owned(), UnfilledReason::File),
+    ]
+  );
+}
+
+#[test]
+fn a_reference_left_in_a_filled_target_is_reported_where_it_lands() {
+  let entries = [("INNER", "${MISSING}"), ("OUTER", "<${INNER}>")];
+  assert_eq!(
+    unfilled(&entries, &[], "OUTER"),
+    [("${MISSING}".to_owned(), UnfilledReason::Missing)]
+  );
+}
+
+#[test]
+fn a_reference_is_reported_once_however_often_it_appears() {
+  let entries = [("URL", "${NOPE}-${NOPE}")];
+  assert_eq!(
+    unfilled(&entries, &[], "URL"),
+    [("${NOPE}".to_owned(), UnfilledReason::Missing)]
+  );
+}
+
+#[test]
+fn text_a_fallback_builds_is_not_reported() {
+  // The fallback builds the text `${DB_USER}`; nothing was left unfilled.
+  let entries = with(&[("BUILT", "${NOPE:-${DB_USER}}")]);
+  assert_eq!(unfilled(&entries, &[], "BUILT"), []);
+}
+
+#[test]
+fn a_reference_to_a_value_too_large_to_fill_says_so() {
+  let big = "x".repeat(MAX_RESOLVED_VALUE_BYTES / 2 + 1);
+  let entries = [
+    ("BIG", big.as_str()),
+    ("TWICE", "${BIG}${BIG}"),
+    ("USES_TWICE", "[${TWICE}]"),
+  ];
+  assert_eq!(
+    unfilled(&entries, &[], "USES_TWICE"),
+    [("${TWICE}".to_owned(), UnfilledReason::TooLarge)]
+  );
+}
+
+#[test]
+fn a_value_too_large_to_fill_says_so_for_its_own_references() {
+  let big = "x".repeat(MAX_RESOLVED_VALUE_BYTES / 2 + 1);
+  let entries = [("BIG", big.as_str()), ("TWICE", "${BIG}${BIG}")];
+  assert_eq!(
+    unfilled(&entries, &[], "TWICE"),
+    [("${BIG}".to_owned(), UnfilledReason::ValueTooLarge)]
+  );
+}
+
+#[test]
+fn an_environment_over_the_collection_limit_says_so() {
+  let chunk = "y".repeat(MAX_RESOLVED_VALUE_BYTES - 1);
+  let copies = MAX_SECRET_COLLECTION_BYTES / chunk.len() + 1;
+  let keys: Vec<String> = (0..copies).map(|copy| format!("COPY_{copy:03}")).collect();
+  let mut entries = vec![("CHUNK", chunk.as_str())];
+  entries.extend(keys.iter().map(|key| (key.as_str(), "${CHUNK}")));
+  assert_eq!(
+    unfilled(&entries, &[], "COPY_000"),
+    [("${CHUNK}".to_owned(), UnfilledReason::EnvironmentTooLarge)]
+  );
+}
+
+#[test]
+fn explaining_fills_in_the_same_values_as_resolving() {
+  let entries = with(&[
+    ("URL", "pgsql://${DB_USER}:${DB_PASS}@${HOST:-db}"),
+    ("A", "${B}"),
+    ("B", "${A}"),
+  ]);
+  let mut inputs: Vec<SecretInput> = entries
+    .iter()
+    .map(|(key, value)| SecretInput {
+      key: (*key).into(),
+      value: (*value).into(),
+    })
+    .collect();
+  resolve_explained(&mut inputs, &HashSet::new(), 0);
+  let explained: BTreeMap<String, String> = inputs
+    .into_iter()
+    .map(|entry| (entry.key, entry.value))
+    .collect();
+  assert_eq!(explained, run(&entries, &[]));
 }
