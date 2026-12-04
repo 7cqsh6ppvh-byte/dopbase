@@ -2,7 +2,7 @@
 
 All notable changes to Dopbase are documented in this file.
 
-## 0.2.3 - 2026-12-04
+## 0.2.3 - 2026-12-05
 
 [Dopbase](https://dopbase.com) 0.2.3 lets you set how often sensitive actions
 ask for your password, with `DOPBASE_REAUTH_INTERVAL_MINUTES`. The prompt is
@@ -24,6 +24,7 @@ longer see them. 0.2.3 doesn't migrate the database.
   environments keep their names.
 - **Revert** and **Save** sit beside the **Table** and **Editor** switch, and
   the secrets toolbar no longer wraps unevenly on phones.
+- Update test app rust test coverage up to 95% plus.
 
 ### Note
 
