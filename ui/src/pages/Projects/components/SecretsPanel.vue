@@ -640,16 +640,26 @@ async function confirmDelete(): Promise<void> {
 
 <template>
   <div class="flex flex-col gap-4">
-    <div
-      v-if="!showChecklist"
-      class="flex flex-wrap items-center gap-2"
-      data-testid="secrets-toolbar">
-      <DbSearchField
-        v-if="view === 'table'"
-        v-model="filter"
-        class="w-full sm:w-[220px]"
-        placeholder="Filter keys" />
-      <div class="ml-auto flex flex-wrap items-center gap-2">
+    <!-- Sized by its own width, not the window's: the sidebar takes part of
+         the window on desktop. Too narrow for one row, the filter or status
+         keeps the switch beside it and the actions take the second row. -->
+    <div v-if="!showChecklist" class="@container" data-testid="secrets-toolbar">
+      <div class="flex flex-wrap items-center gap-2">
+        <div
+          class="flex min-w-0 flex-1 items-center"
+          :class="view === 'table' ? '@3xl:mr-auto @3xl:flex-none' : ''">
+          <DbSearchField
+            v-if="view === 'table'"
+            v-model="filter"
+            class="w-full @3xl:w-55"
+            placeholder="Filter keys" />
+          <template v-else>
+            <DbBadge v-if="editorDirty" tone="warn">unsaved changes</DbBadge>
+            <DbBadge v-else-if="editorContent !== null" tone="ok">
+              saved
+            </DbBadge>
+          </template>
+        </div>
         <!-- With only the table to show, there is nothing to switch. -->
         <DbSegment
           v-if="viewOptions.length > 1"
@@ -657,29 +667,56 @@ async function confirmDelete(): Promise<void> {
           :options="viewOptions"
           label="Show secrets as"
           @update:model-value="switchView($event as PanelView)" />
-        <template v-if="view === 'table'">
+        <div
+          v-if="view === 'table'"
+          v-show="canRead || canWrite"
+          class="flex w-full justify-end gap-2 @3xl:w-auto">
           <DbButton
             v-if="canRead"
             variant="ghost"
+            class="whitespace-nowrap @max-md:flex-auto @max-md:px-3"
             data-testid="secrets-export"
             @click="showExport = true">
             <DownloadIcon class="h-4 w-4" />
             Export
           </DbButton>
           <template v-if="canWrite">
-            <DbButton data-testid="secrets-import" @click="showImport = true">
+            <DbButton
+              class="whitespace-nowrap @max-md:flex-auto @max-md:px-3"
+              data-testid="secrets-import"
+              @click="showImport = true">
               <UploadIcon class="h-4 w-4" />
               Import
             </DbButton>
             <DbButton
               variant="primary"
+              class="whitespace-nowrap @max-md:flex-auto @max-md:px-3"
               data-testid="secrets-add"
               @click="openCreate">
               <PlusIcon class="h-4 w-4" />
               Add secret
             </DbButton>
           </template>
-        </template>
+        </div>
+        <div v-else class="flex w-full justify-end gap-2 @md:w-auto">
+          <DbButton
+            variant="ghost"
+            class="@max-md:flex-1"
+            :disabled="editorSaving || !editorDirty"
+            data-testid="env-editor-revert"
+            @click="discardDraft">
+            Revert
+          </DbButton>
+          <DbButton
+            variant="primary"
+            class="@max-md:flex-1"
+            :disabled="!editorCanSave"
+            :loading="editorSaving"
+            data-testid="env-editor-save"
+            @click="saveDraft">
+            Save
+          </DbButton>
+        </div>
       </div>
     </div>
 
@@ -1082,32 +1119,6 @@ async function confirmDelete(): Promise<void> {
 
     <!-- Editor view -->
     <template v-else>
-      <!-- Slim toolbar: state badge + actions. Key/issue counts live in
-           the editor's own status bar now. -->
-      <div class="flex flex-wrap items-center gap-2">
-        <DbBadge v-if="editorDirty" tone="warn">unsaved changes</DbBadge>
-        <DbBadge v-else-if="editorContent !== null" tone="ok"> saved </DbBadge>
-        <div class="ml-auto flex items-center gap-2">
-          <DbButton
-            size="sm"
-            variant="ghost"
-            :disabled="editorSaving || !editorDirty"
-            data-testid="env-editor-revert"
-            @click="discardDraft">
-            Revert
-          </DbButton>
-          <DbButton
-            size="sm"
-            variant="primary"
-            :disabled="!editorCanSave"
-            :loading="editorSaving"
-            data-testid="env-editor-save"
-            @click="saveDraft">
-            Save
-          </DbButton>
-        </div>
-      </div>
-
       <div
         v-if="editorLoading"
         class="space-y-3"
