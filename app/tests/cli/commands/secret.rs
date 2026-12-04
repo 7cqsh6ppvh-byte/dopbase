@@ -607,3 +607,336 @@ async fn file_secrets_round_trip_through_set_and_get() {
     "nothing refused was stored"
   );
 }
+
+use super::support::field;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn secret_get_with_a_version_prints_that_version_s_metadata() {
+  let fixture = Fixture::new().await;
+  let id = fixture.environment().await;
+  let directory = fixture.directory.path();
+  for (name, content) in [("first.pem", "one"), ("second.pem", "two")] {
+    let path = directory.join(name);
+    std::fs::write(&path, content).unwrap();
+    fixture
+      .json(&[
+        "secret",
+        "set",
+        &id,
+        "TLS_CERT",
+        "--file",
+        path.to_str().unwrap(),
+      ])
+      .await;
+  }
+  let result = fixture
+    .run(&["secret", "get", &id, "TLS_CERT", "--version", "1"])
+    .await;
+  assert!(result.status.success(), "{result:?}");
+  let stdout = String::from_utf8(result.stdout).unwrap();
+  assert_eq!(field(&stdout, "Version:"), "1");
+  assert_eq!(field(&stdout, "Change:"), "created");
+  assert_eq!(field(&stdout, "By:"), super::support::EMAIL);
+  assert_eq!(field(&stdout, "Status:"), "available");
+  assert!(field(&stdout, "File:").starts_with("first.pem"), "{stdout}");
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn secret_get_reveals_the_value_of_the_version_asked_for() {
+  use super::support::{PASSWORD, terminal::Terminal};
+  let fixture = Fixture::new().await;
+  let id = fixture.environment().await;
+  put_versions(&fixture, &id, &["marker-one", "marker-two"]).await;
+  let mut command = fixture.command();
+  command.args([
+    "secret",
+    "get",
+    &id,
+    "API_KEY",
+    "--version",
+    "1",
+    "--reveal",
+  ]);
+  let mut terminal = Terminal::new(command);
+  terminal.reply("Password:", &format!("{PASSWORD}\n"));
+  assert!(terminal.finish().success(), "{}", terminal.transcript);
+  assert!(terminal.transcript.contains("marker-one"));
+  assert!(!terminal.transcript.contains("marker-two"));
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn secret_get_reveal_with_json_prints_the_value_as_json() {
+  use super::support::{PASSWORD, terminal::Terminal};
+  let fixture = Fixture::new().await;
+  let id = fixture.environment().await;
+  put_versions(&fixture, &id, &["marker-one"]).await;
+  let mut command = fixture.command();
+  command.args(["--json", "secret", "get", &id, "API_KEY", "--reveal"]);
+  let mut terminal = Terminal::new(command);
+  terminal.reply("Password:", &format!("{PASSWORD}\n"));
+  assert!(terminal.finish().success(), "{}", terminal.transcript);
+  assert!(
+    terminal.transcript.contains(r#""value": "marker-one""#),
+    "{}",
+    terminal.transcript
+  );
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn secret_get_refuses_output_with_json_for_any_version() {
+  use super::support::{PASSWORD, terminal::Terminal};
+  let fixture = Fixture::new().await;
+  let id = fixture.environment().await;
+  put_versions(&fixture, &id, &["marker-one"]).await;
+  let path = fixture.directory.path().join("value.txt");
+  for version in [None, Some("1")] {
+    let mut command = fixture.command();
+    command
+      .args(["--json", "secret", "get", &id, "API_KEY", "--reveal"])
+      .arg("--output")
+      .arg(&path);
+    if let Some(version) = version {
+      command.args(["--version", version]);
+    }
+    let mut terminal = Terminal::new(command);
+    terminal.reply("Password:", &format!("{PASSWORD}\n"));
+    assert!(!terminal.finish().success());
+    assert!(
+      terminal.transcript.contains("--output and --json"),
+      "{}",
+      terminal.transcript
+    );
+    assert!(!path.exists(), "{version:?} wrote the value");
+  }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn secret_list_without_file_secrets_leaves_out_the_file_column() {
+  let fixture = Fixture::new().await;
+  let id = fixture.environment().await;
+  put_versions(&fixture, &id, &["marker-one", "marker-two"]).await;
+  let result = fixture.run(&["secret", "list", &id]).await;
+  assert!(result.status.success(), "{result:?}");
+  let stdout = String::from_utf8(result.stdout).unwrap();
+  let mut lines = stdout.lines();
+  assert_eq!(
+    lines.next().unwrap().split_whitespace().collect::<Vec<_>>(),
+    ["KEY", "VERSION", "UPDATED"]
+  );
+  assert_eq!(
+    lines
+      .next()
+      .unwrap()
+      .split_whitespace()
+      .take(2)
+      .collect::<Vec<_>>(),
+    ["API_KEY", "2"]
+  );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn secret_delete_names_the_key_and_environment_it_removed() {
+  let fixture = Fixture::new().await;
+  let id = fixture.environment().await;
+  put_versions(&fixture, &id, &["marker-one"]).await;
+  let result = fixture
+    .run(&["secret", "delete", "fixture/local", "API_KEY", "--yes"])
+    .await;
+  assert!(result.status.success(), "{result:?}");
+  let stdout = String::from_utf8(result.stdout).unwrap();
+  assert!(stdout.contains("API_KEY from fixture/local"), "{stdout}");
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn secret_rollback_in_a_terminal_stops_when_there_is_no_earlier_version() {
+  use super::support::terminal::Terminal;
+  let fixture = Fixture::new().await;
+  let id = fixture.environment().await;
+  put_versions(&fixture, &id, &["marker-one"]).await;
+  let mut command = fixture.command();
+  command.args(["secret", "rollback", &id, "API_KEY"]);
+  let mut terminal = Terminal::new(command);
+  assert!(!terminal.finish().success());
+  assert!(
+    terminal.transcript.contains("no earlier version"),
+    "{}",
+    terminal.transcript
+  );
+  assert_eq!(current_value(&fixture, &id).await, "marker-one");
+}
+
+/// A server that answers the secret routes with canned data, for answers the
+/// real server no longer gives.
+mod canned {
+  use axum::{
+    Json, Router,
+    extract::Path,
+    routing::{get, put},
+  };
+  use serde_json::{Value, json};
+
+  fn data(value: Value) -> Json<Value> {
+    Json(json!({ "data": value }))
+  }
+
+  /// `versions` is the history page. A PUT answers like a server that
+  /// predates file secrets.
+  pub async fn start(versions: Value) -> (String, tokio::task::JoinHandle<()>) {
+    let router = Router::new()
+      .route(
+        "/api/v1/auth/session",
+        get(|| async { data(json!({"email":"admin@dopbase.com"})) }),
+      )
+      .route(
+        "/api/v1/environments/resolve",
+        get(|| async {
+          data(json!({
+            "id": "env_canned",
+            "projectId": "prj_canned",
+            "projectName": "canned",
+            "name": "local"
+          }))
+        }),
+      )
+      .route(
+        "/api/v1/environments/{id}/secrets/{key}",
+        put(|Path((_, key)): Path<(String, String)>| async move {
+          data(json!({"key": key, "version": 1}))
+        }),
+      )
+      .route(
+        "/api/v1/environments/{id}/secrets/{key}/versions",
+        get(move || {
+          let versions = versions.clone();
+          async move { data(json!({"items": versions})) }
+        }),
+      );
+    super::super::support::serve(router).await
+  }
+
+  /// A client directory signed in to `url`.
+  pub fn signed_in(url: &str) -> tempfile::TempDir {
+    use app::cli::{
+      local_config::{ClientConfig, ResolvedServer, ServerSource},
+      session,
+    };
+    let directory = tempfile::TempDir::new().unwrap();
+    let server = ResolvedServer {
+      url: url.into(),
+      source: ServerSource::Argument,
+      config_path: directory.path().join("config.toml"),
+      config: ClientConfig::default(),
+    };
+    session::save(&server, "dbc_canned-session", Some("admin@dopbase.com")).unwrap();
+    directory
+  }
+
+  pub fn command(
+    url: &str,
+    directory: &tempfile::TempDir,
+  ) -> std::process::Command {
+    let mut command = super::super::support::command(directory.path());
+    command.arg("--server").arg(url);
+    command
+  }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn secret_set_warns_when_the_server_stored_a_file_as_a_plain_secret() {
+  let (url, _server) = canned::start(serde_json::json!([])).await;
+  let directory = canned::signed_in(&url);
+  let path = directory.path().join("server.pem");
+  std::fs::write(&path, "certificate").unwrap();
+  let mut command = canned::command(&url, &directory);
+  command.args([
+    "secret",
+    "set",
+    "canned/local",
+    "TLS_CERT",
+    "--file",
+    path.to_str().unwrap(),
+  ]);
+  let result = output(command, None).await;
+  assert!(result.status.success(), "{result:?}");
+  let stderr = String::from_utf8_lossy(&result.stderr);
+  assert!(stderr.contains("too old to remember files"), "{stderr}");
+}
+
+/// The rows `secret history` prints for canned versions, newest first.
+async fn history_rows(versions: serde_json::Value) -> Vec<String> {
+  let (url, _server) = canned::start(versions).await;
+  let directory = canned::signed_in(&url);
+  let mut command = canned::command(&url, &directory);
+  command.args(["secret", "history", "canned/local", "API_KEY"]);
+  let result = output(command, None).await;
+  assert!(result.status.success(), "{result:?}");
+  String::from_utf8(result.stdout)
+    .unwrap()
+    .lines()
+    .filter(|line| line.starts_with('v'))
+    .map(str::to_owned)
+    .collect()
+}
+
+/// One column of a history row. Columns are three or more spaces apart.
+fn column(
+  row: &str,
+  index: usize,
+) -> String {
+  row
+    .split("   ")
+    .map(str::trim)
+    .filter(|cell| !cell.is_empty())
+    .nth(index)
+    .unwrap()
+    .to_owned()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn secret_history_labels_changes_the_server_left_unnamed() {
+  let rows = history_rows(serde_json::json!([
+    {"version": 2, "changeType": "rolled_back", "actorLabel": "a@dopbase.com", "current": true},
+    {"version": 1, "actorLabel": "a@dopbase.com", "restorable": true}
+  ]))
+  .await;
+  assert_eq!(column(&rows[0], 1), "rolled back");
+  assert_eq!(column(&rows[1], 1), "-");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn secret_history_names_an_actor_without_a_label_by_its_type() {
+  let rows = history_rows(serde_json::json!([
+    {"version": 2, "changeType": "updated", "actorType": "system", "current": true},
+    {"version": 1, "changeType": "created", "actorType": "user", "restorable": true}
+  ]))
+  .await;
+  assert_eq!(column(&rows[0], 2), "-");
+  assert_eq!(column(&rows[1], 2), "user");
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn pasted_secret_input_drops_only_the_last_line_ending() {
+  use super::support::terminal::Terminal;
+  let fixture = Fixture::new().await;
+  let id = fixture.environment().await;
+  let mut command = fixture.command();
+  command.args(["secret", "set", &id, "PASTED", "--stdin"]);
+  let mut terminal = Terminal::new(command);
+  terminal.reply("Ctrl+D", "line one\nline two\n\n\x04");
+  assert!(terminal.finish().success(), "{}", terminal.transcript);
+
+  let result = fixture
+    .run(&["run", &id, "-c", "printf '%s|' \"$PASTED\""])
+    .await;
+  assert!(result.status.success(), "{result:?}");
+  assert_eq!(
+    String::from_utf8(result.stdout).unwrap(),
+    "line one\nline two\n|"
+  );
+  fixture.stop().await;
+}

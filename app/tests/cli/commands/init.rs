@@ -44,6 +44,10 @@ fn interactive_init_classifies_sensitive_names_without_reading_values() {
     render_detection_summary(1, 1, 0),
     "1 variable detected\n1 appears sensitive\n0 appear non-sensitive"
   );
+  assert_eq!(
+    render_detection_summary(2, 1, 1),
+    "2 variables detected\n1 appears sensitive\n1 appears non-sensitive"
+  );
 }
 
 #[test]
@@ -182,5 +186,131 @@ async fn guided_init_imports_and_deletes_the_source_only_after_confirmation() {
   assert_eq!(
     fixture.json(&["secret", "list", id]).await[0]["key"],
     "API_KEY"
+  );
+}
+
+#[test]
+fn interactive_init_refuses_json_output_before_connecting() {
+  let directory = TempDir::new().unwrap();
+  let output = Command::new(env!("CARGO_BIN_EXE_dopbase"))
+    .args([
+      "--data-dir",
+      directory.path().to_str().unwrap(),
+      "--server",
+      "http://127.0.0.1:1",
+      "--json",
+      "init",
+    ])
+    .output()
+    .unwrap();
+
+  assert!(!output.status.success(), "{output:?}");
+  let stderr = String::from_utf8_lossy(&output.stderr);
+  assert!(
+    stderr.contains("interactive init does not support --json"),
+    "{stderr}"
+  );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn init_prints_the_ids_it_created_and_how_many_secrets_it_stored() {
+  use super::support::{Fixture, field};
+  let fixture = Fixture::new().await;
+  let source = fixture.directory.path().join("app.env");
+  std::fs::write(&source, "API_KEY=first\nAPP_PORT=8080\n").unwrap();
+  let created = fixture
+    .run(&[
+      "init",
+      "storefront/development",
+      "--from",
+      source.to_str().unwrap(),
+    ])
+    .await;
+  assert!(created.status.success());
+  let project = fixture.json(&["project", "show", "storefront"]).await;
+  let environment = fixture
+    .json(&["env", "show", "storefront/development"])
+    .await;
+  assert_eq!(field(&created.stdout, "Project ID:"), project["id"]);
+  assert_eq!(field(&created.stdout, "Environment ID:"), environment["id"]);
+  assert_eq!(field(&created.stdout, "Secrets:"), "2");
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn guided_init_asks_again_after_a_target_it_cannot_use() {
+  use super::support::{Fixture, terminal::Terminal};
+  let fixture = Fixture::new().await;
+  fixture.json(&["project", "create", "taken"]).await;
+  let working = TempDir::new().unwrap();
+  std::fs::write(working.path().join(".env"), b"API_KEY=guided\n").unwrap();
+  let mut command = fixture.command();
+  command.current_dir(working.path()).arg("init");
+  let mut terminal = Terminal::new(command);
+  terminal.reply("Import into Dopbase?", "y\r");
+  terminal.reply("Project/environment", "no-environment\r");
+  terminal.reply("Project/environment", "taken/local\r");
+  terminal.reply("Project/environment", "fresh/local\r");
+  terminal.reply("Delete .env now?", "y\r");
+  assert!(terminal.finish().success());
+  assert_eq!(
+    fixture.json(&["env", "show", "fresh/local"]).await["name"],
+    "local"
+  );
+  assert!(
+    fixture
+      .json(&["env", "list", "taken"])
+      .await
+      .as_array()
+      .unwrap()
+      .is_empty()
+  );
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn guided_init_keeps_the_env_file_when_told_to() {
+  use super::support::{Fixture, terminal::Terminal};
+  let fixture = Fixture::new().await;
+  let working = TempDir::new().unwrap();
+  let source = working.path().join(".env");
+  std::fs::write(&source, b"API_KEY=guided\nAPP_PORT=8080\n").unwrap();
+  let mut command = fixture.command();
+  command.current_dir(working.path()).arg("init");
+  let mut terminal = Terminal::new(command);
+  terminal.reply("Import into Dopbase?", "y\r");
+  terminal.reply("Project/environment", "kept/local\r");
+  terminal.reply("Delete .env now?", "n\r");
+  assert!(terminal.finish().success());
+  assert!(
+    terminal.transcript.contains("Imported 2 variables"),
+    "{}",
+    terminal.transcript
+  );
+  assert_eq!(
+    std::fs::read(&source).unwrap(),
+    b"API_KEY=guided\nAPP_PORT=8080\n"
+  );
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn guided_init_leaves_an_env_file_that_changed_after_it_was_read() {
+  use super::support::{Fixture, terminal::Terminal};
+  let fixture = Fixture::new().await;
+  let working = TempDir::new().unwrap();
+  let source = working.path().join(".env");
+  std::fs::write(&source, b"API_KEY=guided\n").unwrap();
+  let mut command = fixture.command();
+  command.current_dir(working.path()).arg("init");
+  let mut terminal = Terminal::new(command);
+  terminal.reply("Import into Dopbase?", "y\r");
+  terminal.reply("Project/environment", "edited/local\r");
+  std::fs::write(&source, b"API_KEY=edited-meanwhile\n").unwrap();
+  terminal.reply("Delete .env now?", "y\r");
+  assert!(terminal.finish().success());
+  assert_eq!(
+    std::fs::read(&source).unwrap(),
+    b"API_KEY=edited-meanwhile\n"
   );
 }

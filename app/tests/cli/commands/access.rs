@@ -123,3 +123,153 @@ async fn access_shows_an_account_its_grants_and_a_token_its_limit() {
   assert!(text.contains("Owner:"), "{text}");
   assert!(text.contains("names only"), "{text}");
 }
+
+/// A member account made by root, left signed out. Returns its id.
+async fn member(fixture: &Fixture) -> String {
+  browser(
+    fixture,
+    reqwest::Method::POST,
+    "/api/v1/users",
+    serde_json::json!({"email":"member@dopbase.com","password":PASSWORD,"role":"member"}),
+  )
+  .await["id"]
+    .as_str()
+    .unwrap()
+    .to_owned()
+}
+
+/// Sends a request as root through a browser session, which account
+/// changes need.
+async fn browser(
+  fixture: &Fixture,
+  method: reqwest::Method,
+  path: &str,
+  body: serde_json::Value,
+) -> serde_json::Value {
+  let (cookie, csrf) = browser_credentials(fixture).await;
+  let response: serde_json::Value = http()
+    .request(method, format!("{}{path}", fixture.url))
+    .header("cookie", cookie)
+    .header("x-dopbase-csrf", csrf)
+    .json(&body)
+    .send()
+    .await
+    .unwrap()
+    .error_for_status()
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+  response["data"].clone()
+}
+
+async fn grant(
+  fixture: &Fixture,
+  principal_type: &str,
+  principal_id: &str,
+  level: &str,
+) {
+  browser(
+    fixture,
+    reqwest::Method::PUT,
+    "/api/v1/grants",
+    serde_json::json!({"principalType":principal_type,"principalId":principal_id,"scopeType":"project","scope":"fixture","level":level}),
+  )
+  .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn project_access_lists_its_environments_protection_and_grants() {
+  use super::support::row;
+  let fixture = Fixture::new().await;
+  let local = fixture.environment().await;
+  fixture.json(&["env", "create", "fixture/staging"]).await;
+  fixture
+    .request(
+      reqwest::Method::PATCH,
+      &format!("/api/v1/environments/{local}"),
+      Some(serde_json::json!({"protected":true})),
+    )
+    .await;
+  fixture.agent_token().await;
+
+  let report = fixture.run(&["access", "--project", "fixture"]).await;
+  assert!(report.status.success());
+  assert_eq!(row(&report.stdout, "local")[2], "protected");
+  assert_eq!(row(&report.stdout, "staging")[2], "-");
+  let agent = row(&report.stdout, "metadata-agent");
+  assert_eq!(agent[2], "fixture");
+  assert_eq!(agent[3], "names only");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn user_access_names_the_groups_that_give_a_grant() {
+  use super::support::{field, row};
+  let fixture = Fixture::new().await;
+  fixture.environment().await;
+  let id = member(&fixture).await;
+  let group = browser(
+    &fixture,
+    reqwest::Method::POST,
+    "/api/v1/groups",
+    serde_json::json!({"name":"Backend"}),
+  )
+  .await["group"]["id"]
+    .as_str()
+    .unwrap()
+    .to_owned();
+  browser(
+    &fixture,
+    reqwest::Method::PUT,
+    &format!("/api/v1/groups/{group}/members/{id}"),
+    serde_json::json!({}),
+  )
+  .await;
+  grant(&fixture, "group", &group, "read").await;
+
+  let report = fixture.run(&["access", "--user", &id]).await;
+  assert!(report.status.success());
+  assert_eq!(field(&report.stdout, "Groups:"), "Backend");
+  assert_eq!(row(&report.stdout, "fixture")[2], "group Backend");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn agent_access_shows_the_level_its_owner_caps_it_to() {
+  use super::support::row;
+  let fixture = Fixture::new().await;
+  fixture.environment().await;
+  let owner = member(&fixture).await;
+  grant(&fixture, "user", &owner, "metadata").await;
+  let agent = fixture.agent_token().await;
+  let agent_id = agent["token"]["userId"].as_str().unwrap().to_owned();
+  sqlx::query("UPDATE agents SET owner_id=? WHERE id=?")
+    .bind(&owner)
+    .bind(&agent_id)
+    .execute(fixture.state.db.pool())
+    .await
+    .unwrap();
+  grant(&fixture, "agent", &agent_id, "read").await;
+
+  let report = fixture.run(&["access", "--user", &agent_id]).await;
+  assert!(report.status.success());
+  assert_eq!(
+    row(&report.stdout, "fixture")[1],
+    "names only (granted read)"
+  );
+  let text = String::from_utf8_lossy(&report.stdout);
+  assert!(text.contains("less access on 1 of them"), "{text}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_member_asking_about_another_account_is_refused_not_told_it_is_missing() {
+  let fixture = Fixture::new().await;
+  fixture.environment().await;
+  let root = fixture.json(&["access"]).await;
+  let root_id = root["userId"].as_str().unwrap().to_owned();
+  fixture.sign_in_member().await;
+
+  let refused = fixture.run(&["access", "--user", &root_id]).await;
+  assert!(!refused.status.success());
+  let text = String::from_utf8_lossy(&refused.stderr);
+  assert!(text.contains("AUTHORIZATION_DENIED"), "{text}");
+}

@@ -87,6 +87,41 @@ pub fn failure(
   );
 }
 
+/// The cells of the table row in `stdout` that has a cell equal to `key`.
+/// The CLI pads columns with at least three spaces, and no cell holds
+/// three in a row.
+pub fn row(
+  stdout: &[u8],
+  key: &str,
+) -> Vec<String> {
+  let text = String::from_utf8_lossy(stdout);
+  text
+    .lines()
+    .map(|line| {
+      line
+        .split("   ")
+        .map(str::trim)
+        .filter(|cell| !cell.is_empty())
+        .map(str::to_owned)
+        .collect::<Vec<_>>()
+    })
+    .find(|cells| cells.iter().any(|cell| cell == key))
+    .unwrap_or_else(|| panic!("no row with {key}: {text}"))
+}
+
+/// The value printed after `label` in `Label:  value` field output.
+pub fn field(
+  stdout: impl AsRef<[u8]>,
+  label: &str,
+) -> String {
+  let text = String::from_utf8_lossy(stdout.as_ref());
+  text
+    .lines()
+    .find_map(|line| line.trim_start().strip_prefix(label))
+    .map(|value| value.trim().to_owned())
+    .unwrap_or_else(|| panic!("no field {label}: {text}"))
+}
+
 pub struct Fixture {
   pub state: AppState,
   pub url: String,
