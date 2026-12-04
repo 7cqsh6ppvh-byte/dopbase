@@ -323,7 +323,8 @@ pub mod sso {
   pub const HANDOFF_PAGE: &str = "/login/sso";
   pub const SETTINGS_PAGE: &str = "/sso";
   pub const ACCOUNT_PAGE: &str = "/account";
-  /// Popup page that closes itself after a reauthentication.
+  /// Where the confirmation tab lands after a reauthentication. It tells
+  /// the original tab over a BroadcastChannel and closes itself if it can.
   pub const CONFIRMED_PAGE: &str = "/sso/confirmed";
 }
 

@@ -662,7 +662,7 @@ pub async fn start_link(
 
 /// Confirm the current user again at the provider, for accounts that have
 /// no password to confirm with. The browser opens the returned URL in a
-/// popup; the session counts as recently authenticated once it returns.
+/// new tab; the session counts as recently authenticated once it returns.
 pub async fn start_reauth(
   state: &AppState,
   identity: &AuthIdentity,
