@@ -183,27 +183,44 @@ async fn require_issuer(
   Ok(())
 }
 
-/// Checks the scope against what the caller can see and returns its type and
-/// id.
+/// What a new token's scope points at.
+struct ResolvedScope {
+  /// Empty for all projects and for the audit log.
+  id: String,
+  /// The project the scope belongs to, for a project or an environment. The
+  /// audit event is filed under it, which is what decides who may read it.
+  project_id: Option<String>,
+}
+
+/// Checks the scope against what the caller can see.
 async fn resolve_scope(
   state: &AppState,
   identity: &AuthIdentity,
   scope_type: ScopeType,
   scope: Option<&str>,
-) -> Result<String, HttpError> {
+) -> Result<ResolvedScope, HttpError> {
   let scope = scope.filter(|value| !value.is_empty());
   match (scope_type, scope) {
-    (ScopeType::All | ScopeType::Audit, None) => Ok(String::new()),
-    (ScopeType::Project, Some(reference)) => Ok(
-      projects::service::authorize(state, identity, reference, Level::Metadata)
-        .await?
-        .id,
-    ),
-    (ScopeType::Environment, Some(id)) => Ok(
-      environments::service::authorize(state, identity, id, Level::Metadata)
-        .await?
-        .id,
-    ),
+    (ScopeType::All | ScopeType::Audit, None) => Ok(ResolvedScope {
+      id: String::new(),
+      project_id: None,
+    }),
+    (ScopeType::Project, Some(reference)) => {
+      let project =
+        projects::service::authorize(state, identity, reference, Level::Metadata).await?;
+      Ok(ResolvedScope {
+        project_id: Some(project.id.clone()),
+        id: project.id,
+      })
+    }
+    (ScopeType::Environment, Some(id)) => {
+      let environment =
+        environments::service::authorize(state, identity, id, Level::Metadata).await?;
+      Ok(ResolvedScope {
+        id: environment.id,
+        project_id: Some(environment.project_id),
+      })
+    }
     _ => Err(invalid(
       "TOKEN_SCOPE_INVALID",
       "Name a project or an environment, or leave the scope out for all projects.",
@@ -322,7 +339,7 @@ pub async fn create(
       }
     }
   };
-  let scope_id = resolve_scope(state, identity, scope_type, request.scope.as_deref()).await?;
+  let scope = resolve_scope(state, identity, scope_type, request.scope.as_deref()).await?;
   let expires_at = expiry(&target.holder, request.expires_in.as_deref())?;
   let token_id = token::public_id(PERSONAL_TOKEN_ID_PREFIX);
   let raw = token::generate(PERSONAL_TOKEN_PREFIX).map_err(|_| HttpError::internal())?;
@@ -358,7 +375,7 @@ pub async fn create(
       name: &name,
       token_hash: token::hash(&raw),
       scope_type,
-      scope_id: &scope_id,
+      scope_id: &scope.id,
       level,
       created_by: target.actor_id,
       created_at: &now,
@@ -372,8 +389,8 @@ pub async fn create(
     Some(target.actor_id),
     Some(target.actor_email),
     crate::services::events::Action::PersonalTokenCreated,
-    (scope_type == ScopeType::Project).then_some(scope_id.as_str()),
-    (scope_type == ScopeType::Environment).then_some(scope_id.as_str()),
+    scope.project_id.as_deref(),
+    (scope_type == ScopeType::Environment).then_some(scope.id.as_str()),
     Some("personal_token"),
     Some(&token_id),
     serde_json::json!({
@@ -381,7 +398,7 @@ pub async fn create(
       "user": target.holder.email,
       "name": name,
       "scopeType": scope_type.as_str(),
-      "scopeId": scope_id,
+      "scopeId": scope.id,
       "level": level.as_str(),
       "expiresAt": expires_at,
     }),
