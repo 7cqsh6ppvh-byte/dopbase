@@ -1,5 +1,9 @@
 use super::grants_access::{As, Person, grant, instance, person, send, sign_in};
 use super::*;
+use app::services::{
+  change::{Change, Event},
+  events::Action,
+};
 
 /// Creates an account with a role picked by id and signs it in.
 pub(super) async fn with_role(
@@ -254,4 +258,137 @@ async fn audit_readers_never_see_events_of_environments_they_cannot_reach() {
   )
   .await;
   assert_eq!(body["data"]["items"].as_array().unwrap().len(), 0, "{body}");
+}
+
+/// A reader with `audit.read` on `payments` only.
+async fn payments_reviewer(
+  router: &Router,
+  root: &Person,
+) -> Person {
+  let (status, role) = send(
+    router,
+    "POST",
+    "/api/v1/roles",
+    root.browser(),
+    Some(json!({"name":"Reviewer","capabilities":["audit.read"],"maxLevel":"read"})),
+  )
+  .await;
+  assert_eq!(status, 201, "{role}");
+  let reviewer = with_role(
+    router,
+    root,
+    "reviewer@dopbase.com",
+    role["data"]["id"].as_str().unwrap(),
+  )
+  .await;
+  let (status, body) = grant(
+    router,
+    root,
+    ("user", &reviewer.id),
+    ("project", Some("payments")),
+    "read",
+  )
+  .await;
+  assert_eq!(status, 200, "{body}");
+  reviewer
+}
+
+#[tokio::test]
+async fn a_token_made_for_an_environment_is_filed_under_its_project() {
+  let (_dir, state, router) = test_app().await;
+  let (root, environments) = instance(&state, &router).await;
+  let dev = environments["payments/dev"].clone();
+  let member = person(&router, &root, "member@dopbase.com", "member").await;
+  let (status, body) = grant(
+    &router,
+    &root,
+    ("user", &member.id),
+    ("project", Some("payments")),
+    "read",
+  )
+  .await;
+  assert_eq!(status, 200, "{body}");
+  let (status, body) = send(
+    &router,
+    "POST",
+    "/api/v1/users/me/tokens",
+    member.browser(),
+    Some(json!({"name":"laptop","scopeType":"environment","scope":dev,"level":"read","expiresIn":"7d"})),
+  )
+  .await;
+  assert_eq!(status, 201, "{body}");
+  let token_id = body["data"]["token"]["id"].as_str().unwrap().to_owned();
+  let (status, project) = send(
+    &router,
+    "GET",
+    "/api/v1/projects/payments",
+    root.cli(),
+    None,
+  )
+  .await;
+  assert_eq!(status, 200, "{project}");
+
+  // Root reads the whole log, so this is the record as stored.
+  let (status, body) = send(
+    &router,
+    "GET",
+    "/api/v1/audit-events?action=personal_token.created",
+    root.cli(),
+    None,
+  )
+  .await;
+  assert_eq!(status, 200, "{body}");
+  let event = body["data"]["items"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .find(|event| event["resourceId"] == token_id.as_str())
+    .unwrap_or_else(|| panic!("no event for {token_id}: {body}"));
+  assert_eq!(event["environmentId"], dev.as_str(), "{event}");
+  assert_eq!(event["projectId"], project["data"]["id"], "{event}");
+}
+
+#[tokio::test]
+async fn events_stored_without_their_project_stay_hidden_from_scoped_readers() {
+  let (_dir, state, router) = test_app().await;
+  let (root, environments) = instance(&state, &router).await;
+  let reviewer = payments_reviewer(&router, &root).await;
+  // Up to 0.2.2, a token made for an environment was recorded with the
+  // environment and no project. Those records stay in the chain as written.
+  let mut change = Change::begin(state.db.pool()).await.unwrap();
+  change
+    .record(Event {
+      actor_type: "admin",
+      actor_id: Some(&root.id),
+      actor_label: Some("admin@dopbase.com"),
+      action: Action::PersonalTokenCreated,
+      project_id: None,
+      environment_id: Some(&environments["search/dev"]),
+      resource_type: Some("personal_token"),
+      resource_id: Some("ptk_written_by_0_2_2"),
+      metadata: json!({"name":"search-laptop"}),
+    })
+    .await
+    .unwrap();
+  change.commit().await.unwrap();
+
+  let (status, body) = send(
+    &router,
+    "GET",
+    "/api/v1/audit-events?limit=200",
+    reviewer.cli(),
+    None,
+  )
+  .await;
+  assert_eq!(status, 200, "{body}");
+  let seen: Vec<&str> = body["data"]["items"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .filter_map(|event| event["resourceId"].as_str())
+    .collect();
+  assert!(
+    !seen.contains(&"ptk_written_by_0_2_2"),
+    "a search event leaked to a payments reader: {seen:?}"
+  );
 }
