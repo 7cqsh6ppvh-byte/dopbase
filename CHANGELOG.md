@@ -22,6 +22,8 @@ longer see them. 0.2.3 doesn't migrate the database.
 - A new project's setup list offers `local`, `stag` and `prod` instead of
   `development`, `staging` and `production`, with `prod` protected. Existing
   environments keep their names.
+- **Revert** and **Save** sit beside the **Table** and **Editor** switch, and
+  the secrets toolbar no longer wraps unevenly on phones.
 
 ### Note
 
