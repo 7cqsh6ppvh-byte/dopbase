@@ -350,6 +350,7 @@ test(
       );
       expect(details.hostname).toBe("e2e-box");
       expect(details.client).toBe("dopbase e2e");
+      expect(details.reauthIntervalMinutes).toBe(0);
     });
     await step(
       "POST /auth/cli/inspect with an unknown code is 404",

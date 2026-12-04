@@ -45,6 +45,13 @@
 # Environment: DOPBASE_SECRET_HISTORY_VERSIONS
 # secret_history_versions = 20
 
+# Minutes a password or single sign-on confirmation stays valid before
+# sensitive actions (revealing or exporting secrets, managing access,
+# minting tokens, backups) ask to confirm again. Off until you set it.
+# Accepts: 0 to 1440; 0 turns the check off. Default: 0. Example: 15.
+# Environment: DOPBASE_REAUTH_INTERVAL_MINUTES
+# reauth_interval_minutes = 0
+
 # Reverse proxies allowed to report the client address. Audit records
 # store the connection's address unless it comes from one of these, in
 # which case the X-Forwarded-For header is read instead. List only

@@ -73,7 +73,7 @@ pub async fn create(
       .await?;
   // A runner token reads every secret in the environment, so a stolen CLI
   // session alone can't mint one.
-  require_recent_auth(identity)?;
+  require_recent_auth(state, identity)?;
   let now = Utc::now();
   let expires_at = Some((now + lifetime(request.expires_in.as_deref())?).stamp());
   let token_id = token::public_id(RUNNER_TOKEN_ID_PREFIX);

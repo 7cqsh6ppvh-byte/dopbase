@@ -211,7 +211,7 @@ pub async fn set(
   request: SetGrantRequest,
 ) -> Result<GrantResponse, HttpError> {
   require_mutation(identity, headers)?;
-  require_recent_browser_auth(identity)?;
+  require_recent_browser_auth(state, identity)?;
   let (actor_id, actor_email) = require_browser(identity)?;
   validate_level(request.scope_type, request.level)?;
   let agent = principal_agent(state, request.principal_type, &request.principal_id).await?;
@@ -284,7 +284,7 @@ pub async fn delete(
   id: &str,
 ) -> Result<(), HttpError> {
   require_mutation(identity, headers)?;
-  require_recent_browser_auth(identity)?;
+  require_recent_browser_auth(state, identity)?;
   let (actor_id, actor_email) = require_browser(identity)?;
   let mut conn = state.db.pool().acquire().await?;
   let grant = repository::find(&mut conn, id)

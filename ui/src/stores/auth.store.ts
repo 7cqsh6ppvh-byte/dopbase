@@ -15,7 +15,7 @@ export interface AdminSession {
   adminId: string;
   email: string;
   sessionKind: SessionKind;
-  /** True when the password was confirmed within the last ten minutes. */
+  /** True while the last password or SSO confirmation is still within the server's window. */
   recentAuthentication: boolean;
   role: AccountRole;
   roleName?: string;
@@ -297,7 +297,7 @@ export const useAuthStore = defineStore("auth", () => {
     sessionExpired.value = false;
   }
 
-  /** Confirms the password, enabling reveal/export for ten minutes. */
+  /** Confirms the password, restarting the re-authentication interval. */
   async function reauthenticate(password: string): Promise<void> {
     await authApi.reauthenticate(password);
     if (session.value) {

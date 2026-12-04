@@ -111,9 +111,10 @@ view uses also serve the CLI, so they answer the same with it on or off.
 ## Import authentication
 
 `POST /api/v1/environments/{id}/secrets/import` requires a human project
-account. Browser sessions must include `X-Dopbase-CSRF` and have confirmed
-their password within the last ten minutes. This applies to merge and replace,
-for both previews (`dryRun: true`) and actual imports.
+account. Browser sessions must include `X-Dopbase-CSRF`. When the server sets
+`reauth_interval_minutes`, they must also have confirmed their password within
+that many minutes. This applies to merge and replace, for both previews
+(`dryRun: true`) and actual imports.
 
 An expired password confirmation returns `403` with
 `RECENT_AUTHENTICATION_REQUIRED` before any stored values are compared. Confirm
@@ -460,7 +461,8 @@ passwords, shows the password form, and offers single sign-on.
 `dopbase 0.2.0 on macOS`, next to `hostname`. The server keeps printable text
 only, up to 80 characters. `POST /api/v1/auth/cli/inspect` returns it as
 `client` (or `null`), with `sessionDays`, the most days the approved CLI
-session lasts.
+session lasts, and `reauthIntervalMinutes`, how long a confirmation lasts
+(`0` when the server doesn't ask for one).
 
 ## Single sign-on
 

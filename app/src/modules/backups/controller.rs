@@ -130,7 +130,7 @@ pub async fn download_master_key(
     &identity,
     crate::services::authx::Capability::InstanceBackup,
   )?;
-  require_recent_auth(&identity)?;
+  require_recent_auth(&state, &identity)?;
   // The master key is handed out only when the download is recorded.
   common::audit_standalone(
     state.db.pool(),
