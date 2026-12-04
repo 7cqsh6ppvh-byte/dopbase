@@ -5,6 +5,7 @@ import { useSecretsPanelController } from "./SecretsPanel.controller";
 import { COPY_BLOCKED } from "./SecretKeySelection.controller";
 import { useImportSecretsDialogController } from "./ImportSecretsDialog.controller";
 import EnvFileEditor from "./EnvFileEditor.vue";
+import EnvFileEditorSkeleton from "./EnvFileEditorSkeleton.vue";
 import FirstRunChecklist from "./FirstRunChecklist.vue";
 import EmptyEnvironmentStart from "./EmptyEnvironmentStart.vue";
 import CopySecretsDialog from "./CopySecretsDialog.vue";
@@ -522,12 +523,9 @@ async function confirmDelete(): Promise<void> {
 
     <!-- Editor view -->
     <template v-else>
-      <div
+      <EnvFileEditorSkeleton
         v-if="editorLoading"
-        class="space-y-3"
-        data-testid="env-editor-skeleton">
-        <DbSkeleton class="h-64 w-full rounded-card" />
-      </div>
+        :subtitle="environmentName" />
 
       <div v-else-if="editorLoadError" class="flex flex-col items-start gap-3">
         <DbAlert>{{ editorLoadError }}</DbAlert>
