@@ -109,7 +109,7 @@ describe("ReauthModal", () => {
     expect(document.querySelector('[data-testid="reauth-sso"]')).not.toBeNull();
   });
 
-  it("says when the single sign-on pop-up was blocked", async () => {
+  it("says when the single sign-on tab was blocked", async () => {
     vi.spyOn(window, "open").mockReturnValue(null);
     mountSignedIn({ passwordConfirmation: false, ssoConfirmation: "Okta" });
     requestConfirmation();
@@ -121,7 +121,7 @@ describe("ReauthModal", () => {
     await nextTick();
     await nextTick();
     expect(document.querySelector('[role="alert"]')?.textContent).toContain(
-      "Allow pop-ups",
+      "Allow new tabs",
     );
   });
 
@@ -167,9 +167,9 @@ describe("ReauthModal", () => {
     expect(alert).toContain("Cannot reach the Dopbase server.");
     expect(alert).not.toContain("incorrect");
   });
-  it("says to finish in the window that opened while single sign-on runs", async () => {
-    const popup = { closed: false, close: vi.fn(), location: { href: "" } };
-    vi.spyOn(window, "open").mockReturnValue(popup as unknown as Window);
+  it("keeps Cancel enabled while single sign-on runs in the new tab", async () => {
+    const tab = { closed: false, close: vi.fn(), location: { href: "" } };
+    vi.spyOn(window, "open").mockReturnValue(tab as unknown as Window);
     let fail!: (error: unknown) => void;
     vi.mocked(authApi.startSsoReauth).mockReturnValueOnce(
       new Promise((_, reject) => (fail = reject)),
@@ -182,8 +182,9 @@ describe("ReauthModal", () => {
       .click();
     await nextTick();
     expect(document.body.textContent).toContain(
-      "Finish signing in in the window that opened.",
+      "Finish signing in in the tab that opened.",
     );
+    expect(button("Cancel")?.disabled).toBe(false);
     fail(new Error("down"));
     await new Promise((resolve) => setTimeout(resolve));
   });
