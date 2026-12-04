@@ -32,6 +32,10 @@ All notable changes to Dopbase are documented in this file.
   providers, a live provider session can confirm without a new sign-in.
 - The older-version banner on the 0.1 docs is solid now, so the page no longer
   shows through it as you scroll.
+- `dopbase backup` and `dopbase restore` wait up to 15 minutes for a backup to
+  download, upload or restore, as the server already does. Before, the CLI gave
+  up after 30 seconds and said to check the server's health. A server that
+  can't be reached still fails within 10 seconds.
 
 ### Security
 
