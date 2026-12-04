@@ -2,7 +2,14 @@
 
 All notable changes to Dopbase are documented in this file.
 
-## Unreleased
+## 0.2.3 - 2026-12-04
+
+[Dopbase](https://dopbase.com) 0.2.3 lets you set how often sensitive actions
+ask for your password, with `DOPBASE_REAUTH_INTERVAL_MINUTES`. The prompt is
+off by default now, so set it to `10` to keep 0.2.2's behavior. It also fixes
+single sign-on re-authentication and long CLI backups, and files personal
+token records in the audit log under their project, so readers outside it no
+longer see them. 0.2.3 doesn't migrate the database.
 
 ### Added
 
@@ -38,6 +45,8 @@ All notable changes to Dopbase are documented in this file.
   download, upload or restore, as the server already does. Before, the CLI gave
   up after 30 seconds and said to check the server's health. A server that
   can't be reached still fails within 10 seconds.
+- When the CLI can't reach the server within 10 seconds, it says it could not
+  connect, not that the server did not respond within 30 seconds.
 
 ### Security
 

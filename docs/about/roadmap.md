@@ -21,9 +21,9 @@ independent review is published before 1.0.
   made public
 - Written project governance and credit for outside contributors
 
-## Current release: v0.1.x
+## v0.1.x: Core secrets manager
 
-Version 0.1 builds the core of a self-hosted secrets manager. One executable
+Version 0.1 built the core of a self-hosted secrets manager. One executable
 stores encrypted secrets, injects them into applications, and gives operators
 what they need to run, audit, and recover an instance.
 
@@ -46,7 +46,7 @@ what they need to run, audit, and recover an instance.
 - Self-hosted binaries for macOS and Linux on AMD64 and ARM64
 - SSO and OpenID Connect (moved here due to demand)
 
-## v0.2.0: Team features
+## Current release: v0.2.x
 
 Version 0.2 is for teams. It makes bringing people in easier and lets admins
 decide what each person can see and change, down to a single environment.
@@ -59,7 +59,11 @@ Done so far:
 - Access granted per project and per environment, with protected environments
 - Personal tokens, and AI agent accounts with an accountable owner in place of
   service accounts
+- File secrets, such as a `.pem` key, that `dopbase run --mount` hands to a
+  command as a temporary file
+- `dopbase run --command` for shell strings with pipes and `&&`
 - Secret references such as `${DB_PASS}`, off by default
+- A password check before sensitive actions, at an interval you set
 
 Still to come:
 
