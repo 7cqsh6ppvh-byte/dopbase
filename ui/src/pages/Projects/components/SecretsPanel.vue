@@ -527,9 +527,7 @@ async function confirmDelete(): Promise<void> {
 
     <!-- Editor view -->
     <template v-else>
-      <EnvFileEditorSkeleton
-        v-if="editorLoading"
-        :subtitle="environmentName" />
+      <EnvFileEditorSkeleton v-if="editorLoading" :subtitle="environmentName" />
 
       <div v-else-if="editorLoadError" class="flex flex-col items-start gap-3">
         <DbAlert>{{ editorLoadError }}</DbAlert>
