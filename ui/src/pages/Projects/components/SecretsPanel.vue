@@ -714,14 +714,14 @@ async function confirmDelete(): Promise<void> {
         <DbExpand gap="1rem">
           <DbAlert
             v-if="dropImport.fileError.value"
-            class="max-w-[720px]"
+            class="max-w-180"
             data-testid="drop-file-error">
             {{ dropImport.fileError.value }}
           </DbAlert>
         </DbExpand>
         <DbSkeleton
           v-if="emptyView === 'loading'"
-          class="h-48 w-full max-w-[720px] rounded-card"
+          class="h-48 w-full max-w-180 rounded-card"
           data-testid="empty-skeleton" />
         <FirstRunChecklist
           v-else-if="emptyView === 'first-run'"
