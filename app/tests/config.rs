@@ -330,16 +330,18 @@ fn remote_http_public_urls_have_a_security_warning() {
   .unwrap();
   assert!(https.public_url_warning().is_none());
 
-  let loopback = ServerConfig::load_with_environment(
-    &ServerOverrides {
-      data_dir: Some(tempfile::TempDir::new().unwrap().path().join("data")),
-      public_url: Some("http://localhost:8840".into()),
-      ..Default::default()
-    },
-    EnvironmentOverrides::default(),
-  )
-  .unwrap();
-  assert!(loopback.public_url_warning().is_none());
+  for public_url in ["http://localhost:8840", "http://[::1]:8840"] {
+    let loopback = ServerConfig::load_with_environment(
+      &ServerOverrides {
+        data_dir: Some(tempfile::TempDir::new().unwrap().path().join("data")),
+        public_url: Some(public_url.into()),
+        ..Default::default()
+      },
+      EnvironmentOverrides::default(),
+    )
+    .unwrap();
+    assert!(loopback.public_url_warning().is_none(), "{public_url}");
+  }
 }
 
 #[test]
@@ -427,6 +429,25 @@ fn invalid_environment_port_is_rejected() {
       .unwrap_err()
       .to_string()
       .contains("invalid DOPBASE_PORT")
+  );
+}
+
+#[test]
+fn a_host_that_is_not_an_ip_address_is_rejected() {
+  let directory = tempfile::TempDir::new().unwrap();
+  let result = ServerConfig::load_with_environment(
+    &ServerOverrides {
+      data_dir: Some(directory.path().join("data")),
+      host: Some("dopbase.internal".into()),
+      ..Default::default()
+    },
+    EnvironmentOverrides::default(),
+  );
+
+  let error = result.unwrap_err().to_string();
+  assert!(
+    error.contains("invalid host \"dopbase.internal\""),
+    "{error}"
   );
 }
 
@@ -1231,4 +1252,149 @@ fn disabled_features_block_their_capabilities() {
     .filter(|capability| roles_off.blocks(*capability))
     .collect();
   assert_eq!(blocked, [Capability::RolesManage]);
+}
+
+#[test]
+fn validation_names_the_setting_that_breaks_its_rule() {
+  for (config, setting) in [
+    (
+      ServerConfig {
+        version: 2,
+        ..Default::default()
+      },
+      "configuration version",
+    ),
+    (
+      ServerConfig {
+        public_url: "ftp://secrets.example.com".into(),
+        public_url_source: PublicUrlSource::Explicit,
+        ..Default::default()
+      },
+      "public_url must be an absolute HTTP or HTTPS URL",
+    ),
+    (
+      ServerConfig {
+        public_url: "https://localhost:8840".into(),
+        public_url_source: PublicUrlSource::LoopbackDefault,
+        ..Default::default()
+      },
+      "derived public_url",
+    ),
+    (
+      ServerConfig {
+        bind_address: "0.0.0.0:8840".into(),
+        public_url_source: PublicUrlSource::LoopbackDefault,
+        ..Default::default()
+      },
+      "non-loopback bind address",
+    ),
+    (
+      ServerConfig {
+        bind_address: "0.0.0.0:8840".into(),
+        public_url: "http://SERVER_HOST:9000".into(),
+        public_url_source: PublicUrlSource::NetworkPlaceholder,
+        ..Default::default()
+      },
+      "must use the SERVER_HOST placeholder",
+    ),
+    (
+      ServerConfig {
+        database_url: "postgres://localhost/dopbase".into(),
+        ..Default::default()
+      },
+      "database_url",
+    ),
+    (
+      ServerConfig {
+        shutdown_grace_seconds: 0,
+        ..Default::default()
+      },
+      "shutdown_grace_seconds",
+    ),
+    (
+      ServerConfig {
+        master_key: app::config::MasterKeyConfig {
+          provider: "vault".into(),
+          path: "master.key".into(),
+        },
+        ..Default::default()
+      },
+      "master-key provider",
+    ),
+    (
+      ServerConfig {
+        master_key: app::config::MasterKeyConfig {
+          provider: "file".into(),
+          path: "".into(),
+        },
+        ..Default::default()
+      },
+      "master_key.path",
+    ),
+  ] {
+    let error = config.validate().unwrap_err().to_string();
+    assert!(error.contains(setting), "{setting}: {error}");
+  }
+}
+
+#[test]
+fn a_cli_shutdown_grace_period_wins_over_the_config_file() {
+  let directory = tempfile::TempDir::new().unwrap();
+  fs::write(
+    directory.path().join(SERVER_CONFIG_FILENAME),
+    "shutdown_grace_seconds = 10\n",
+  )
+  .unwrap();
+  let overrides = ServerOverrides {
+    data_dir: Some(directory.path().to_path_buf()),
+    shutdown_grace_seconds: Some(45),
+    ..Default::default()
+  };
+
+  let config =
+    ServerConfig::load_with_environment(&overrides, EnvironmentOverrides::default()).unwrap();
+
+  assert_eq!(config.shutdown_grace_seconds, 45);
+}
+
+#[test]
+fn a_master_key_path_under_home_expands_the_tilde() {
+  let directory = tempfile::TempDir::new().unwrap();
+  let home = std::env::home_dir().unwrap();
+  for (given, expected) in [
+    ("~", home.clone()),
+    (
+      "~/dopbase-keys/master.key",
+      home.join("dopbase-keys/master.key"),
+    ),
+  ] {
+    let overrides = ServerOverrides {
+      data_dir: Some(directory.path().to_path_buf()),
+      master_key_path: Some(given.into()),
+      ..Default::default()
+    };
+
+    let config =
+      ServerConfig::load_with_environment(&overrides, EnvironmentOverrides::default()).unwrap();
+
+    assert_eq!(config.master_key.path, expected, "{given}");
+  }
+}
+
+#[test]
+fn a_relative_master_key_path_resolves_against_the_working_directory() {
+  let directory = tempfile::TempDir::new().unwrap();
+  let overrides = ServerOverrides {
+    data_dir: Some(directory.path().to_path_buf()),
+    master_key_path: Some("keys/master.key".into()),
+    ..Default::default()
+  };
+
+  let config =
+    ServerConfig::load_with_environment(&overrides, EnvironmentOverrides::default()).unwrap();
+
+  assert_eq!(
+    config.master_key.path,
+    std::env::current_dir().unwrap().join("keys/master.key")
+  );
 }

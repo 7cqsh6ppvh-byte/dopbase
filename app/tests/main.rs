@@ -1703,6 +1703,8 @@ mod audit_scope;
 mod auth_cli_device;
 #[path = "modules/auth/launch.rs"]
 mod auth_launch;
+#[path = "modules/auth/passwords.rs"]
+mod auth_passwords;
 #[path = "modules/auth/sessions.rs"]
 mod auth_sessions;
 #[path = "modules/bootstrap/setup_token.rs"]
@@ -1711,14 +1713,22 @@ mod bootstrap_setup_token;
 mod grants_access;
 #[path = "modules/groups/members.rs"]
 mod groups_members;
+#[path = "modules/groups/update.rs"]
+mod groups_update;
+#[path = "modules/instance/factory_reset.rs"]
+mod instance_factory_reset;
 #[path = "modules/instance/status.rs"]
 mod instance_status;
 #[path = "middlewares/cli_version.rs"]
 mod middlewares_cli_version;
 #[path = "modules/roles/custom.rs"]
 mod roles_custom;
+#[path = "modules/roles/settings.rs"]
+mod roles_settings;
 #[path = "modules/runtime/secrets.rs"]
 mod runtime_secrets;
+#[path = "modules/secrets/checks.rs"]
+mod secrets_checks;
 #[path = "modules/secrets/compare.rs"]
 mod secrets_compare;
 #[path = "modules/secrets/copy.rs"]
@@ -1741,10 +1751,18 @@ mod sso_login;
 mod sso_passwords;
 #[path = "modules/sso/presets.rs"]
 mod sso_presets;
+#[path = "modules/sso/refusals.rs"]
+mod sso_refusals;
 #[path = "modules/tokens/names.rs"]
 mod tokens_names;
+#[path = "modules/tokens/personal/refusals.rs"]
+mod tokens_personal_refusals;
 #[path = "modules/tokens/personal/tokens.rs"]
 mod tokens_personal_tokens;
+#[path = "modules/tokens/runner.rs"]
+mod tokens_runner;
+#[path = "modules/users/changes.rs"]
+mod users_changes;
 #[path = "modules/users/lifecycle.rs"]
 mod users_lifecycle;
 #[path = "modules/users/limit.rs"]
