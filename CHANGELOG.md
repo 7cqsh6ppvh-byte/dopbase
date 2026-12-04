@@ -44,6 +44,10 @@ All notable changes to Dopbase are documented in this file.
   so anyone with `audit.read` saw its name and owner whatever projects they
   could reach. Records written before this release show only to readers of
   the whole log and to the person who made the token.
+- Revoking a personal token for a project or an environment is recorded under
+  that project too, whether someone revoked it, a new token replaced it, or a
+  password change or reset revoked it. Revoke records written before this
+  release name no project, so everyone with `audit.read` still sees them.
 
 ## 0.2.2 - 2026-11-29
 
