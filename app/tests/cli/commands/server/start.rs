@@ -208,6 +208,42 @@ async fn failed_automatic_credential_delivery_preserves_initialization_and_stops
   );
 }
 
+// A stop signal sent as soon as the port accepts connections, before the
+// server has finished starting, still ends in a clean shutdown and not in
+// the default action that kills the process.
+#[tokio::test]
+async fn stop_signal_as_soon_as_the_port_opens_shuts_down_cleanly() {
+  let directory = TempDir::new().unwrap();
+  let data = directory.path().join("data");
+  let port = port().to_string();
+  let mut running = Running(
+    command(&data)
+      .env("DOPBASE_ROOT_EMAIL", "root@dopbase.com")
+      .args(["server", "start", "--port", &port])
+      .stdout(Stdio::null())
+      .stderr(Stdio::null())
+      .spawn()
+      .unwrap(),
+  );
+  let deadline = Instant::now() + Duration::from_secs(10);
+  while std::net::TcpStream::connect(format!("127.0.0.1:{port}")).is_err() {
+    assert!(
+      running.0.try_wait().unwrap().is_none(),
+      "server exited before it opened the port"
+    );
+    assert!(Instant::now() < deadline, "server did not open the port");
+    std::thread::sleep(Duration::from_millis(1));
+  }
+
+  nix::sys::signal::kill(
+    nix::unistd::Pid::from_raw(running.0.id() as i32),
+    nix::sys::signal::Signal::SIGTERM,
+  )
+  .unwrap();
+  let status = running.0.wait().unwrap();
+  assert!(status.success(), "{status}");
+}
+
 // `shutdown_grace_seconds` bounds the wait for open requests. A client that
 // sends half a request and stalls must not hold the server past it.
 #[tokio::test]
