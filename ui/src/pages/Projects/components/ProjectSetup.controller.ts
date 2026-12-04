@@ -41,14 +41,14 @@ function presets(): SetupRow[] {
     environmentId: null,
   });
   return [
-    row("local", "Development, for local development"),
+    row("local", "Development, on laptops and feature branches."),
     row(
       "stag",
       "Staging, a last check before release, set up like production.",
     ),
     row(
       "prod",
-      "Production, live traffic. Protected env, only people granted on it and project managers can open it.",
+      "Production, live traffic. While protected, only people granted on it and project managers can open it.",
       true,
     ),
   ];
