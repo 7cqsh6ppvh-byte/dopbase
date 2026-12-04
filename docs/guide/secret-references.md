@@ -64,7 +64,8 @@ There is no escape syntax. If you want an app to get the literal text
 - A secret can name a secret that has references of its own. The chain is
   followed to the end.
 - Secrets that refer to each other in a loop, and any reference into such a
-  loop, stay as written. A secret that names itself is a loop too.
+  loop, stay as written. A secret that names itself is a loop too. With
+  **Show references** on, the web app names the secrets in the loop.
 - File secrets are never read for references and can't be named. `${TLS_CERT}`
   stays as text, and `${TLS_CERT:-none}` gives `none`.
 - Text that a reference brings in is not scanned again.

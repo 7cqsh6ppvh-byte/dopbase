@@ -208,8 +208,34 @@ describe("useSecretsPanelController", () => {
       { resolve: true },
     );
     expect(c.showReferences.value).toBe(true);
-    expect(c.revealedResolved.value).toBe("postgres://app@db");
+    expect(c.revealedResolved.value).toEqual({
+      value: "postgres://app@db",
+      unfilled: [],
+    });
     expect(c.revealedValue.value).toBe("postgres://${DB_USER}@db");
+  });
+
+  it("keeps why each reference stays as written", async () => {
+    const unfilled = [
+      {
+        reference: "${DB_HOST}",
+        reason: "loop" as const,
+        keys: ["DB_HOST", "DATABASE_URL"],
+      },
+    ];
+    vi.mocked(secretsApi.revealSecret)
+      .mockResolvedValueOnce(storedWithReference)
+      .mockResolvedValueOnce({
+        ...storedWithReference,
+        value: "postgres://${DB_HOST}",
+        unfilled,
+      });
+    const c = makeController();
+    await c.reveal("DATABASE_URL");
+
+    await c.setShowReferences(true);
+
+    expect(c.revealedResolved.value?.unfilled).toEqual(unfilled);
   });
 
   it("keeps the countdown running while references are filled in", async () => {
@@ -257,6 +283,90 @@ describe("useSecretsPanelController", () => {
     await c.setShowReferences(true);
 
     expect(secretsApi.revealSecret).toHaveBeenCalledTimes(2);
+  });
+
+  it("marks the key as revealing until its value arrives", async () => {
+    let answer!: (value: secretsApi.RevealedSecret) => void;
+    vi.mocked(secretsApi.revealSecret).mockReturnValueOnce(
+      new Promise((resolve) => (answer = resolve)),
+    );
+    const c = makeController();
+    const pending = c.reveal("DATABASE_URL");
+    expect(c.revealingKey.value).toBe("DATABASE_URL");
+
+    answer(storedWithReference);
+    await pending;
+
+    expect(c.revealingKey.value).toBeNull();
+  });
+
+  it.each(["copyValue", "downloadFile"] as const)(
+    "marks the key as loading while %s reads its value",
+    async (action) => {
+      vi.mocked(secretsApi.revealSecret).mockReturnValueOnce(
+        new Promise(() => {}),
+      );
+      const c = makeController();
+
+      void c[action]("TLS_CERT");
+
+      expect(c.revealingKey.value).toBe("TLS_CERT");
+    },
+  );
+
+  it("stops marking the key as revealing when the reveal fails", async () => {
+    vi.mocked(secretsApi.revealSecret).mockRejectedValueOnce(new Error("down"));
+    const c = makeController();
+
+    await c.reveal("DATABASE_URL");
+
+    expect(c.revealingKey.value).toBeNull();
+  });
+
+  it("marks nothing as revealing while the password is asked for", async () => {
+    vi.mocked(secretsApi.revealSecret).mockRejectedValueOnce(
+      new ApiError(403, { RECENT_AUTHENTICATION_REQUIRED: "confirm" }),
+    );
+    const c = makeController();
+
+    void c.reveal("DATABASE_URL");
+    await vi.waitFor(() =>
+      expect(useReauthentication().isOpen.value).toBe(true),
+    );
+
+    expect(c.revealingKey.value).toBeNull();
+  });
+
+  it("drops the revealing mark when the environment changes", async () => {
+    vi.mocked(secretsApi.revealSecret).mockReturnValueOnce(
+      new Promise(() => {}),
+    );
+    const environmentId = ref("env_1");
+    const c = mountController(() =>
+      useSecretsPanelController(environmentId),
+    ).controller;
+    void c.reveal("DATABASE_URL");
+
+    environmentId.value = "env_2";
+    await nextTick();
+
+    expect(c.revealingKey.value).toBeNull();
+  });
+
+  it("marks references as filling in until the filled-in value arrives", async () => {
+    let answer!: (value: secretsApi.RevealedSecret) => void;
+    vi.mocked(secretsApi.revealSecret)
+      .mockResolvedValueOnce(storedWithReference)
+      .mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    const c = makeController();
+    await c.reveal("DATABASE_URL");
+    const pending = c.setShowReferences(true);
+    expect(c.resolvingReferences.value).toBe(true);
+
+    answer(filledIn);
+    await pending;
+
+    expect(c.resolvingReferences.value).toBe(false);
   });
 
   it("drops a filled-in value that arrives after the reveal was hidden", async () => {

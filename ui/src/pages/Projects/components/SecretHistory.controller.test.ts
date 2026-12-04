@@ -182,6 +182,36 @@ describe("useSecretHistoryController", () => {
     }
   });
 
+  it("marks the version as revealing until its value arrives", async () => {
+    let answer!: (value: secretsApi.RevealedSecret) => void;
+    vi.mocked(secretsApi.revealSecretVersion).mockReturnValueOnce(
+      new Promise((resolve) => (answer = resolve)),
+    );
+    const { controller: c } = makeController();
+    await vi.waitFor(() => expect(c.versions.value).toHaveLength(2));
+    const pending = c.reveal(2);
+    expect(c.revealingVersion.value).toBe(2);
+
+    answer({ key: "API_KEY", value: "old-value", version: 2 });
+    await pending;
+
+    expect(c.revealingVersion.value).toBeNull();
+  });
+
+  it("drops the revealing mark when another secret is opened", async () => {
+    vi.mocked(secretsApi.revealSecretVersion).mockReturnValueOnce(
+      new Promise(() => {}),
+    );
+    const { controller: c, secretKey } = makeController();
+    await vi.waitFor(() => expect(c.versions.value).toHaveLength(2));
+    void c.reveal(2);
+
+    secretKey.value = "OTHER_KEY";
+    await nextTick();
+
+    expect(c.revealingVersion.value).toBeNull();
+  });
+
   it("rolls back against the current version it showed and reloads", async () => {
     const { controller: c } = makeController();
     await vi.waitFor(() => expect(c.versions.value).toHaveLength(2));

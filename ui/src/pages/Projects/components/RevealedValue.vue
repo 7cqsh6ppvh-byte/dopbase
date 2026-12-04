@@ -3,9 +3,13 @@ import { computed } from "vue";
 import SecretFileChip from "./SecretFileChip.vue";
 import { EyeIcon } from "~/assets/icons";
 import { DbBadge, DbSwitch } from "~/components/ui";
-import type { SecretFile } from "~/services/secrets.api";
+import type { SecretFile, UnfilledReference } from "~/services/secrets.api";
 import { lineCount } from "~/utils/file-secret";
-import { referenceSegments, scanReferences } from "~/utils/secret-references";
+import {
+  referenceSegments,
+  scanReferences,
+  unfilledReason,
+} from "~/utils/secret-references";
 
 /**
  * RevealedValue — a revealed secret, shown where its dots were.
@@ -19,34 +23,51 @@ import { referenceSegments, scanReferences } from "~/utils/secret-references";
  * stretches the page. A binary file has nothing readable to show, so it
  * says so. With `hideLabel`, the countdown is a button that hides the value
  * early. With `showReferences`, a "Show references" switch flips between
- * the value as stored (off) and the value filled in (on); filled in, any
- * reference left over is one that nothing fills in, and a line says so.
+ * the value as stored (off) and the value filled in (on); filled in, each
+ * reference the server reports in `unfilled` is marked, and a line says
+ * why it stays as written.
  * Presentation-only.
  */
-const props = defineProps<{
-  value: string;
-  /** Set when the value was stored from a file. */
-  file?: SecretFile | null;
-  /** Time left before the value hides, e.g. `28s`. */
-  countdown: string;
-  /**
-   * Names the countdown as a hide button, e.g. `Hide API_KEY`. Leave it out
-   * where something else already hides the value.
-   */
-  hideLabel?: string;
-  /**
-   * Keys a `${KEY}` reference can name, while the server fills them in.
-   * References to them are coloured. Null or left out: one colour.
-   */
-  referenceKeys?: ReadonlySet<string> | null;
-  /** This secret's own key, which a reference can't resolve to. */
-  selfKey?: string;
-  /**
-   * Whether `value` is shown filled in (true) or as stored (false). Set it
-   * to show the "Show references" switch; leave it out for no switch.
-   */
-  showReferences?: boolean;
-}>();
+// Vue turns a boolean prop that is left out into `false`. The undefined
+// default keeps "no switch" apart from "switch off".
+const props = withDefaults(
+  defineProps<{
+    value: string;
+    /** Set when the value was stored from a file. */
+    file?: SecretFile | null;
+    /** Time left before the value hides, e.g. `28s`. */
+    countdown: string;
+    /**
+     * Names the countdown as a hide button, e.g. `Hide API_KEY`. Leave it out
+     * where something else already hides the value.
+     */
+    hideLabel?: string;
+    /**
+     * Keys a `${KEY}` reference can name, while the server fills them in.
+     * References to them are coloured. Null or left out: one colour.
+     */
+    referenceKeys?: ReadonlySet<string> | null;
+    /** This secret's own key, which a reference can't resolve to. */
+    selfKey?: string;
+    /**
+     * Whether `value` is shown filled in (true) or as stored (false). Set it
+     * to show the "Show references" switch; leave it out for no switch.
+     */
+    showReferences?: boolean;
+    /** Whether the filled-in value is on its way. */
+    referencesLoading?: boolean;
+    /** The references the server left in the filled-in value, and why. */
+    unfilled?: readonly UnfilledReference[];
+  }>(),
+  {
+    file: null,
+    unfilled: () => [],
+    hideLabel: undefined,
+    referenceKeys: null,
+    selfKey: undefined,
+    showReferences: undefined,
+  },
+);
 
 const emit = defineEmits<{
   hide: [];
@@ -82,19 +103,19 @@ const segments = computed<Array<{
 });
 
 /**
- * References still in a filled-in value: nothing filled them in, so apps
- * get them as written. Each once, in order.
+ * References still in a filled-in value, and why. The server says which:
+ * `${...}` text a fallback put there was filled in and isn't listed.
  */
 const unfilled = computed(() =>
-  props.showReferences === true && !props.file
-    ? [...new Set(scanReferences(props.value).map((found) => found.raw))]
-    : [],
+  props.showReferences === true && !props.file ? props.unfilled : [],
 );
 
 function splitUnfilled(text: string) {
+  const left = new Set(unfilled.value.map((found) => found.reference));
   const parts: Array<{ text: string; kind: "text" | "unfilled" }> = [];
   let at = 0;
   for (const found of scanReferences(text)) {
+    if (!left.has(found.raw)) continue;
     if (found.start > at)
       parts.push({ text: text.slice(at, found.start), kind: "text" });
     parts.push({ text: found.raw, kind: "unfilled" });
@@ -152,6 +173,7 @@ const length = computed(() => {
           v-if="showReferences !== undefined"
           :model-value="showReferences"
           label="Show references"
+          :loading="referencesLoading"
           data-testid="secret-show-references"
           @update:model-value="emit('update:showReferences', $event)" />
         <slot name="actions" />
@@ -215,12 +237,12 @@ const length = computed(() => {
       </span>
     </div>
     <p
-      v-for="raw in unfilled"
-      :key="raw"
+      v-for="found in unfilled"
+      :key="found.reference"
       class="text-xs text-ink-muted"
       data-testid="secret-unfilled-note">
-      Nothing fills in <span class="font-mono">{{ raw }}</span
-      >, so apps get it as written.
+      <span class="font-mono">{{ found.reference }}</span> stays as written.
+      {{ unfilledReason(found) }}
     </p>
   </div>
 </template>

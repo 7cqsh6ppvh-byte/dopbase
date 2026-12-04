@@ -150,7 +150,7 @@ useSingleKeyShortcut("e", () => contextBar.value?.openEnvironmentMenu());
             environments.length === 0 &&
             (!projectLevel || (project !== null && !tabReady))
           "
-          class="mx-auto max-w-[520px]"
+          class="mx-auto max-w-130"
           title="No environments yet"
           :description="
             managesProject
@@ -170,7 +170,7 @@ useSingleKeyShortcut("e", () => contextBar.value?.openEnvironmentMenu());
 
         <DbEmptyState
           v-else-if="environmentMissing"
-          class="mx-auto max-w-[520px]"
+          class="mx-auto max-w-130"
           :title="`No environment called ${environmentName}`"
           description="It may have been renamed or deleted, or your access to it ended. Pick another environment from the switcher above."
           data-testid="environment-missing">

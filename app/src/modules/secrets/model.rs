@@ -79,6 +79,41 @@ pub struct RevealedSecret {
   /// Present when this version was stored from a file.
   #[serde(skip_serializing_if = "Option::is_none")]
   pub file: Option<SecretFile>,
+  /// With `references=resolve`, each reference still in `value` and why
+  /// nothing filled it in. Left out when there are none.
+  #[serde(skip_serializing_if = "Vec::is_empty")]
+  pub unfilled: Vec<UnfilledReference>,
+}
+/// A reference left as written in a filled-in value.
+#[derive(Clone, Debug, Serialize, ToSchema, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct UnfilledReference {
+  /// The reference as written, from `$` to `}`.
+  pub reference: String,
+  #[serde(flatten)]
+  pub reason: UnfilledReason,
+}
+/// Why a reference was left as written.
+#[derive(Clone, Debug, Serialize, ToSchema, PartialEq, Eq)]
+#[serde(tag = "reason", rename_all = "camelCase")]
+pub enum UnfilledReason {
+  /// No secret has that name.
+  Missing,
+  /// The name is a file secret, and references can't name files.
+  File,
+  /// The named secret is in a loop of secrets that refer to each other, or
+  /// names itself, so no final value exists.
+  Loop {
+    /// Every secret in the loop, sorted.
+    keys: Vec<String>,
+  },
+  /// The named secret would pass 64 KiB filled in.
+  TooLarge,
+  /// This value would pass 64 KiB filled in, so all of it stays as written.
+  ValueTooLarge,
+  /// The environment would pass its size limit filled in, so every value
+  /// stays as written.
+  EnvironmentTooLarge,
 }
 #[derive(Clone, Copy, Debug, Deserialize, ToSchema, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
