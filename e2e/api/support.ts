@@ -173,6 +173,24 @@ export type AuditEvent = {
   seq: number;
 };
 
+/** Removes the all-projects grant root gives every Admin it creates. */
+export async function dropStartingGrant(
+  app: App,
+  userId: string,
+): Promise<void> {
+  const access = await app.api.must(
+    "GET",
+    `/users/${userId}/access`,
+    undefined,
+    QUIET,
+  );
+  for (const g of access.grants) {
+    if (g.scopeType === "all") {
+      await app.api.must("DELETE", `/grants/${g.id}`, undefined, QUIET);
+    }
+  }
+}
+
 /** Root's view of the audit log, newest first, filtered by `query`. */
 export async function auditEvents(
   app: App,

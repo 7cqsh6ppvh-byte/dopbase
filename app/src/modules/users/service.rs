@@ -860,18 +860,18 @@ pub(crate) async fn update_account(
   };
   repository::revoke_sessions(&mut tx, id, &now).await?;
   let (_, actor_email) = actor(identity);
-  for (token_id, name) in &revoked {
+  for token in &revoked {
     common::audit(
       &mut tx,
       identity.audit_actor_type(),
       Some(actor_id),
       Some(actor_email),
       crate::services::events::Action::PersonalTokenRevoked,
-      None,
-      None,
+      token.project_id.as_deref(),
+      token.environment_id.as_deref(),
       Some("personal_token"),
-      Some(token_id),
-      serde_json::json!({"userId": id, "user": email, "name": name, "reason": reason}),
+      Some(&token.id),
+      serde_json::json!({"userId": id, "user": email, "name": token.name, "reason": reason}),
     )
     .await?;
   }

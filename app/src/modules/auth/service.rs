@@ -552,18 +552,18 @@ pub async fn change_password(
   // Personal tokens made under the old password go too.
   let revoked =
     crate::modules::tokens::personal::repository::revoke_all(&mut tx, admin_id, &now).await?;
-  for (token_id, name) in &revoked {
+  for token in &revoked {
     common::audit(
       &mut tx,
       identity.audit_actor_type(),
       Some(admin_id),
       Some(email),
       crate::services::events::Action::PersonalTokenRevoked,
-      None,
-      None,
+      token.project_id.as_deref(),
+      token.environment_id.as_deref(),
       Some("personal_token"),
-      Some(token_id),
-      serde_json::json!({"userId": admin_id, "user": email, "name": name, "reason": "password_changed"}),
+      Some(&token.id),
+      serde_json::json!({"userId": admin_id, "user": email, "name": token.name, "reason": "password_changed"}),
     )
     .await?;
   }

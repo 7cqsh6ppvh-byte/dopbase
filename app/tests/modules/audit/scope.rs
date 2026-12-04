@@ -392,3 +392,198 @@ async fn events_stored_without_their_project_stay_hidden_from_scoped_readers() {
     "a search event leaked to a payments reader: {seen:?}"
   );
 }
+
+/// `member@dopbase.com`, with read on `search` and a personal token for
+/// `search/dev`. Returns the member and the token id.
+async fn search_token_holder(
+  router: &Router,
+  root: &Person,
+  environments: &std::collections::HashMap<String, String>,
+) -> (Person, String) {
+  let member = person(router, root, "member@dopbase.com", "member").await;
+  let (status, body) = grant(
+    router,
+    root,
+    ("user", &member.id),
+    ("project", Some("search")),
+    "read",
+  )
+  .await;
+  assert_eq!(status, 200, "{body}");
+  let token_id = search_dev_token(
+    router,
+    &member,
+    "/api/v1/users/me/tokens",
+    environments,
+    json!({}),
+  )
+  .await;
+  (member, token_id)
+}
+
+/// Makes a `read` token for `search/dev` at `path`, a holder's token list.
+async fn search_dev_token(
+  router: &Router,
+  creator: &Person,
+  path: &str,
+  environments: &std::collections::HashMap<String, String>,
+  extra: serde_json::Value,
+) -> String {
+  let mut request = json!({
+    "name": "laptop",
+    "scopeType": "environment",
+    "scope": environments["search/dev"],
+    "level": "read",
+    "expiresIn": "7d",
+  });
+  request
+    .as_object_mut()
+    .unwrap()
+    .extend(extra.as_object().unwrap().clone());
+  let (status, body) = send(router, "POST", path, creator.browser(), Some(request)).await;
+  assert_eq!(status, 201, "{body}");
+  body["data"]["token"]["id"].as_str().unwrap().to_owned()
+}
+
+/// Checks that the revoke event for `token_id` is filed under `search` and
+/// its `dev` environment, and that a reader of `payments` alone can't see it.
+async fn assert_revoke_filed_under_search(
+  router: &Router,
+  root: &Person,
+  environments: &std::collections::HashMap<String, String>,
+  token_id: &str,
+) {
+  let (status, search) = send(router, "GET", "/api/v1/projects/search", root.cli(), None).await;
+  assert_eq!(status, 200, "{search}");
+  let (status, body) = send(
+    router,
+    "GET",
+    "/api/v1/audit-events?action=personal_token.revoked&limit=200",
+    root.cli(),
+    None,
+  )
+  .await;
+  assert_eq!(status, 200, "{body}");
+  let event = body["data"]["items"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .find(|event| event["resourceId"] == token_id)
+    .unwrap_or_else(|| panic!("no revoke event for {token_id}: {body}"))
+    .clone();
+  assert_eq!(event["projectId"], search["data"]["id"], "{event}");
+  assert_eq!(
+    event["environmentId"],
+    environments["search/dev"].as_str(),
+    "{event}"
+  );
+
+  let reviewer = payments_reviewer(router, root).await;
+  let (status, body) = send(
+    router,
+    "GET",
+    "/api/v1/audit-events?limit=200",
+    reviewer.cli(),
+    None,
+  )
+  .await;
+  assert_eq!(status, 200, "{body}");
+  let leaked = body["data"]["items"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .any(|event| event["resourceId"] == token_id);
+  assert!(
+    !leaked,
+    "a search token's revoke leaked to a payments reader: {body}"
+  );
+}
+
+#[tokio::test]
+async fn a_revoked_token_is_filed_under_its_project() {
+  let (_dir, state, router) = test_app().await;
+  let (root, environments) = instance(&state, &router).await;
+  let (member, token_id) = search_token_holder(&router, &root, &environments).await;
+
+  let (status, body) = send(
+    &router,
+    "POST",
+    &format!("/api/v1/users/me/tokens/{token_id}/revoke"),
+    member.browser(),
+    None,
+  )
+  .await;
+  assert_eq!(status, 200, "{body}");
+
+  assert_revoke_filed_under_search(&router, &root, &environments, &token_id).await;
+}
+
+#[tokio::test]
+async fn an_agent_token_replaced_by_a_new_one_is_filed_under_its_project() {
+  let (_dir, state, router) = test_app().await;
+  let (root, environments) = instance(&state, &router).await;
+  let owner = person(&router, &root, "lead@dopbase.com", "admin").await;
+  let (status, body) = send(
+    &router,
+    "POST",
+    "/api/v1/agents",
+    owner.browser(),
+    Some(json!({"name":"deploy-bot"})),
+  )
+  .await;
+  assert_eq!(status, 201, "{body}");
+  let tokens = format!(
+    "/api/v1/agents/{}/tokens",
+    body["data"]["id"].as_str().unwrap()
+  );
+  let token_id = search_dev_token(&router, &owner, &tokens, &environments, json!({})).await;
+
+  search_dev_token(
+    &router,
+    &owner,
+    &tokens,
+    &environments,
+    json!({"name":"laptop-2","replaceExisting":true}),
+  )
+  .await;
+
+  assert_revoke_filed_under_search(&router, &root, &environments, &token_id).await;
+}
+
+#[tokio::test]
+async fn tokens_revoked_by_a_password_change_are_filed_under_their_project() {
+  let (_dir, state, router) = test_app().await;
+  let (root, environments) = instance(&state, &router).await;
+  let (member, token_id) = search_token_holder(&router, &root, &environments).await;
+
+  let (status, body) = send(
+    &router,
+    "POST",
+    "/api/v1/auth/change-password",
+    member.browser(),
+    Some(json!({"currentPassword":"correct-horse-123","newPassword":"battery-staple-456"})),
+  )
+  .await;
+  assert_eq!(status, 200, "{body}");
+
+  assert_revoke_filed_under_search(&router, &root, &environments, &token_id).await;
+}
+
+#[tokio::test]
+async fn tokens_revoked_by_a_password_reset_are_filed_under_their_project() {
+  let (_dir, state, router) = test_app().await;
+  let (root, environments) = instance(&state, &router).await;
+  let (member, token_id) = search_token_holder(&router, &root, &environments).await;
+
+  let (status, body) = send(
+    &router,
+    "PATCH",
+    &format!("/api/v1/users/{}", member.id),
+    root.browser(),
+    Some(json!({"password":"battery-staple-456"})),
+  )
+  .await;
+  assert_eq!(status, 200, "{body}");
+
+  assert_revoke_filed_under_search(&router, &root, &environments, &token_id).await;
+}
