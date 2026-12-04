@@ -349,19 +349,19 @@ pub async fn create(
   // one of them had.
   if request.replace_existing {
     let replaced = repository::live_except(&mut tx, &target.id, &token_id, &now).await?;
-    for (old_id, old_name) in replaced {
-      repository::revoke(&mut tx, &target.id, &old_id, &now).await?;
+    for old in replaced {
+      repository::revoke(&mut tx, &target.id, &old.id, &now).await?;
       common::audit(
         &mut tx,
         identity.audit_actor_type(),
         Some(target.actor_id),
         Some(target.actor_email),
         crate::services::events::Action::PersonalTokenRevoked,
-        None,
-        None,
+        old.project_id.as_deref(),
+        old.environment_id.as_deref(),
         Some("personal_token"),
-        Some(&old_id),
-        serde_json::json!({"userId": target.id, "user": target.holder.email, "name": old_name}),
+        Some(&old.id),
+        serde_json::json!({"userId": target.id, "user": target.holder.email, "name": old.name}),
       )
       .await?;
     }
@@ -449,9 +449,13 @@ pub async fn revoke(
   }
   let now = Utc::now().stamp();
   let mut tx = crate::services::change::Change::begin(state.db.pool()).await?;
-  let token = repository::find(&mut tx, &target.id, token_id)
+  // `find` leaves out audit tokens, so they stay "not found" here.
+  repository::find(&mut tx, &target.id, token_id)
     .await?
     .ok_or_else(|| HttpError::not_found("TOKEN_NOT_FOUND", "The token was not found."))?;
+  let token = repository::revoked(&mut tx, &target.id, token_id)
+    .await?
+    .ok_or_else(HttpError::internal)?;
   if !repository::revoke(&mut tx, &target.id, token_id, &now).await? {
     return Err(HttpError::conflict(
       "TOKEN_REVOKED",
@@ -464,8 +468,8 @@ pub async fn revoke(
     Some(target.actor_id),
     Some(target.actor_email),
     crate::services::events::Action::PersonalTokenRevoked,
-    None,
-    None,
+    token.project_id.as_deref(),
+    token.environment_id.as_deref(),
     Some("personal_token"),
     Some(token_id),
     serde_json::json!({"userId": target.id, "user": target.holder.email, "name": token.name}),
