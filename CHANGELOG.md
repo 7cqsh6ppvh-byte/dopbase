@@ -25,6 +25,8 @@ All notable changes to Dopbase are documented in this file.
 
 ### Fixed
 
+- `dopbase server start` shuts down cleanly on SIGTERM or Ctrl+C that arrives
+  as soon as the port opens. Before, such a signal could kill the server.
 - Single sign-on re-authentication now opens in a normal browser tab instead of
   a popup window, reports provider errors back to the dialog immediately while
   keeping **Cancel** usable, and no longer fails on providers that omit
