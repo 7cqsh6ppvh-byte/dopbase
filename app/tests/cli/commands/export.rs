@@ -595,7 +595,12 @@ async fn browser_export_still_requires_csrf_and_recent_password_authentication()
     );
   }
   sqlx::query("UPDATE sessions SET recent_auth_at=? WHERE kind='browser'")
-    .bind((chrono::Utc::now() - chrono::Duration::hours(1)).to_rfc3339())
+    .bind(
+      (chrono::Utc::now()
+        - fixture.state.config.reauth_interval().unwrap()
+        - chrono::Duration::minutes(1))
+      .to_rfc3339(),
+    )
     .execute(fixture.state.db.pool())
     .await
     .unwrap();

@@ -61,6 +61,38 @@ async fn api_response(
   response_body: &str,
   content_type: &str,
 ) -> (anyhow::Result<serde_json::Value>, String) {
+  let (url, server_task) = one_response(status, response_body, content_type).await;
+  let (_directory, client) = client_for(&url);
+  let result = client
+    .request(
+      method,
+      "/api/v1/environments/env_fixture/secrets/export",
+      body,
+    )
+    .await;
+  (result, server_task.await.unwrap())
+}
+
+/// A client signed in with `test-token`, for the server at `url`.
+fn client_for(url: &str) -> (TempDir, ApiClient) {
+  let directory = TempDir::new().unwrap();
+  let server = ResolvedServer {
+    url: url.into(),
+    source: ServerSource::Argument,
+    config_path: directory.path().join("config.toml"),
+    config: ClientConfig::default(),
+  };
+  let client = ApiClient::new(&server, Some("test-token".into())).unwrap();
+  (directory, client)
+}
+
+/// A server that answers one request with `status` and `response_body`, and
+/// hands back the raw request it received.
+async fn one_response(
+  status: &str,
+  response_body: &str,
+  content_type: &str,
+) -> (String, tokio::task::JoinHandle<String>) {
   let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
   let address = listener.local_addr().unwrap();
   let status = status.to_owned();
@@ -105,22 +137,7 @@ async fn api_response(
       .unwrap();
     String::from_utf8(request).unwrap()
   });
-  let directory = TempDir::new().unwrap();
-  let server = ResolvedServer {
-    url: format!("http://{address}"),
-    source: ServerSource::Argument,
-    config_path: directory.path().join("config.toml"),
-    config: ClientConfig::default(),
-  };
-  let result = ApiClient::new(&server, Some("test-token".into()))
-    .unwrap()
-    .request(
-      method,
-      "/api/v1/environments/env_fixture/secrets/export",
-      body,
-    )
-    .await;
-  (result, server_task.await.unwrap())
+  (format!("http://{address}"), server_task)
 }
 
 async fn response_error(
@@ -428,6 +445,229 @@ async fn paths_the_url_parser_would_rewrite_are_refused_before_sending() {
   );
 }
 
+async fn download_error(
+  status: &str,
+  body: &str,
+  content_type: &str,
+) -> String {
+  let (url, server) = one_response(status, body, content_type).await;
+  let (_directory, client) = client_for(&url);
+  let error = client
+    .download_bytes("/api/v1/backups/bkp_fixture/download")
+    .await
+    .unwrap_err();
+  server.await.unwrap();
+  format!("{error:#}")
+}
+
+#[tokio::test]
+async fn a_failed_download_reports_each_error_the_server_names() {
+  let message = download_error(
+    "409 Conflict",
+    r#"{"error":{"A_FIRST":"First problem.","B_SECOND":7}}"#,
+    "application/json",
+  )
+  .await;
+  assert_eq!(
+    message,
+    "A_FIRST: First problem.\nB_SECOND: Download failed."
+  );
+}
+
+#[tokio::test]
+async fn a_failed_download_without_named_errors_reports_the_status() {
+  for (body, content_type) in [
+    ("<html>private-response-marker</html>", "text/html"),
+    (r#"{"error":"private-response-marker"}"#, "application/json"),
+  ] {
+    assert_eq!(
+      download_error("502 Bad Gateway", body, content_type).await,
+      "server returned 502 Bad Gateway"
+    );
+  }
+}
+
+async fn upload(
+  status: &str,
+  body: &str,
+) -> (anyhow::Result<serde_json::Value>, String) {
+  let (url, server) = one_response(status, body, "application/json").await;
+  let (_directory, client) = client_for(&url);
+  let result = client
+    .upload_multipart(
+      "/api/v1/environments/env_fixture/import",
+      "secrets.env",
+      b"FIXTURE_KEY=fixture-value\n".to_vec(),
+    )
+    .await;
+  (result, server.await.unwrap())
+}
+
+#[tokio::test]
+async fn an_upload_sends_the_file_alone_and_returns_the_data() {
+  let (result, request) = upload("200 OK", r#"{"data":{"imported":1}}"#).await;
+  assert_eq!(result.unwrap(), serde_json::json!({"imported": 1}));
+  assert!(
+    request.contains(r#"name="file"; filename="secrets.env""#),
+    "{request}"
+  );
+  assert!(request.contains("FIXTURE_KEY=fixture-value\n"), "{request}");
+  assert!(!request.contains("master_key"), "{request}");
+  assert!(!request.contains("setup_token"), "{request}");
+}
+
+#[tokio::test]
+async fn a_failed_upload_reports_each_error_the_server_names() {
+  let (result, _) = upload(
+    "400 Bad Request",
+    r#"{"error":{"A_FIRST":"First problem.","B_SECOND":null}}"#,
+  )
+  .await;
+  assert_eq!(
+    format!("{:#}", result.unwrap_err()),
+    "A_FIRST: First problem.\nB_SECOND: Upload failed."
+  );
+}
+
+#[tokio::test]
+async fn a_failed_upload_without_named_errors_reports_the_status() {
+  let (result, _) = upload("413 Payload Too Large", r#"{"message":"too big"}"#).await;
+  assert_eq!(
+    format!("{:#}", result.unwrap_err()),
+    "server returned 413 Payload Too Large"
+  );
+}
+
+/// A server that hands out one device code and answers the n-th poll with
+/// the n-th of `statuses`, repeating the last. Returns its URL and the times
+/// the polls arrived.
+async fn device_login_server(
+  device: serde_json::Value,
+  statuses: Vec<serde_json::Value>,
+) -> (
+  String,
+  std::sync::Arc<std::sync::Mutex<Vec<std::time::Instant>>>,
+) {
+  use axum::{Json, Router, routing::post};
+  use serde_json::json;
+  let polls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+  let seen = std::sync::Arc::clone(&polls);
+  let router = Router::new()
+    .route(
+      app::constants::api::auth::CLI_DEVICE,
+      post(move || {
+        let device = device.clone();
+        async move { Json(json!({ "data": device })) }
+      }),
+    )
+    .route(
+      app::constants::api::auth::CLI_TOKEN,
+      post(move || {
+        let mut polls = seen.lock().unwrap();
+        polls.push(std::time::Instant::now());
+        let status = statuses[(polls.len() - 1).min(statuses.len() - 1)].clone();
+        async move { Json(json!({ "data": status })) }
+      }),
+    );
+  let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+  let url = format!("http://{}", listener.local_addr().unwrap());
+  tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+  (url, polls)
+}
+
+/// A device code that may be polled right away for `expires_in` seconds.
+fn device_code(expires_in: u64) -> serde_json::Value {
+  serde_json::json!({
+    "deviceCode": "device-fixture",
+    "userCode": "ABCD-EFGH",
+    "verificationUriComplete": "http://127.0.0.1/cli?code=ABCD-EFGH",
+    "interval": 0,
+    "expiresIn": expires_in,
+  })
+}
+
+fn pending() -> serde_json::Value {
+  serde_json::json!({"status": "pending"})
+}
+
+fn approved() -> serde_json::Value {
+  serde_json::json!({
+    "status": "approved",
+    "session": {"token": "dbc_browser-session", "email": "admin@dopbase.com"},
+  })
+}
+
+async fn browser_login(
+  url: &str,
+  save: bool,
+) -> (TempDir, ResolvedServer, anyhow::Result<ApiClient>) {
+  let directory = TempDir::new().unwrap();
+  let server = ResolvedServer {
+    url: url.into(),
+    source: ServerSource::Argument,
+    config_path: directory.path().join("config.toml"),
+    config: ClientConfig::default(),
+  };
+  let result = timeout(
+    Duration::from_secs(15),
+    app::cli::client::browser_login(&server, false, save),
+  )
+  .await
+  .expect("browser login kept waiting");
+  (directory, server, result)
+}
+
+#[tokio::test]
+async fn browser_login_waits_through_pending_and_can_skip_saving() {
+  let (url, polls) = device_login_server(device_code(60), vec![pending(), approved()]).await;
+  let (_directory, server, result) = browser_login(&url, false).await;
+  result.unwrap();
+  assert_eq!(polls.lock().unwrap().len(), 2);
+  assert!(app::cli::session::load(&server).unwrap().is_none());
+}
+
+#[tokio::test]
+async fn browser_login_backs_off_when_the_server_asks_it_to_slow_down() {
+  let (url, polls) = device_login_server(
+    device_code(60),
+    vec![serde_json::json!({"status": "slowDown"}), approved()],
+  )
+  .await;
+  let (_directory, _server, result) = browser_login(&url, false).await;
+  result.unwrap();
+  let polls = polls.lock().unwrap();
+  assert_eq!(polls.len(), 2);
+  assert!(
+    polls[1] - polls[0] >= Duration::from_secs(5),
+    "{:?}",
+    polls[1] - polls[0]
+  );
+}
+
+#[tokio::test]
+async fn browser_login_stops_on_a_status_it_does_not_know() {
+  let (url, _) = device_login_server(
+    device_code(1),
+    vec![serde_json::json!({"status": "denied"})],
+  )
+  .await;
+  let (_directory, _server, result) = browser_login(&url, true).await;
+  let message = format!("{:#}", result.err().unwrap());
+  assert!(message.contains("unknown login status"), "{message}");
+}
+
+#[tokio::test]
+async fn browser_login_gives_up_once_the_request_expires() {
+  let (url, _) = device_login_server(device_code(0), vec![pending()]).await;
+  let (_directory, server, result) = browser_login(&url, true).await;
+  let message = format!("{:#}", result.err().unwrap());
+  assert!(
+    message.contains("expired before it was approved"),
+    "{message}"
+  );
+  assert!(app::cli::session::load(&server).unwrap().is_none());
+}
+
 use app::cli::client::{credential_from_sources, environment_token_set, validate_runner_token};
 #[test]
 fn environment_token_has_priority_over_the_saved_credential() {
@@ -481,4 +721,103 @@ fn environment_token_set_follows_the_credential_rules() {
     .unwrap_err()
     .to_string();
   assert!(invalid.contains("invalid Unicode"), "{invalid}");
+}
+
+/// A server that answers every request `delay` after reading its headers.
+async fn slow_server(delay: Duration) -> ResolvedServer {
+  let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+  let address = listener.local_addr().unwrap();
+  tokio::spawn(async move {
+    while let Ok((mut stream, _)) = listener.accept().await {
+      tokio::spawn(async move {
+        let mut request = Vec::new();
+        let mut buffer = [0_u8; 2048];
+        while !request.windows(4).any(|bytes| bytes == b"\r\n\r\n") {
+          let count = stream.read(&mut buffer).await.unwrap();
+          if count == 0 {
+            return;
+          }
+          request.extend_from_slice(&buffer[..count]);
+        }
+        tokio::time::sleep(delay).await;
+        let _ = stream
+          .write_all(
+            b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 12\r\nConnection: close\r\n\r\nbackup-bytes",
+          )
+          .await;
+      });
+    }
+  });
+  let directory = TempDir::new().unwrap();
+  ResolvedServer {
+    url: format!("http://{address}"),
+    source: ServerSource::Argument,
+    config_path: directory.path().join("config.toml"),
+    config: ClientConfig::default(),
+  }
+}
+
+#[tokio::test]
+async fn a_backup_download_gets_the_transfer_limit() {
+  let server = slow_server(Duration::from_millis(1500)).await;
+  let client = ApiClient::new(&server, Some("test-token".into()))
+    .unwrap()
+    .with_timeouts(Duration::from_secs(1), Duration::from_secs(10));
+
+  let bytes = client
+    .download_bytes("/api/v1/backups/nightly.dop")
+    .await
+    .unwrap();
+
+  assert_eq!(bytes, b"backup-bytes");
+}
+
+#[tokio::test]
+async fn an_ordinary_request_past_its_limit_says_which_limit() {
+  let server = slow_server(Duration::from_millis(1500)).await;
+  let client = ApiClient::new(&server, Some("test-token".into()))
+    .unwrap()
+    .with_timeouts(Duration::from_secs(1), Duration::from_secs(10));
+
+  let error = client
+    .request(Method::GET, "/api/v1/environments", None)
+    .await
+    .unwrap_err();
+
+  assert_eq!(
+    format!("{error:#}"),
+    format!(
+      "Dopbase at {} did not respond within 1 second.\n\
+Check the network connection and that the server is running, then try again.",
+      server.url
+    )
+  );
+}
+
+#[tokio::test]
+async fn a_connect_timeout_is_reported_as_a_failed_connection() {
+  // Nothing answers on this address, so connecting runs into its limit.
+  // On a network that refuses it at once instead, the answer is the same.
+  let directory = TempDir::new().unwrap();
+  let server = ResolvedServer {
+    url: "http://10.255.255.1:9".into(),
+    source: ServerSource::Argument,
+    config_path: directory.path().join("config.toml"),
+    config: ClientConfig::default(),
+  };
+  let client = ApiClient::new(&server, Some("test-token".into()))
+    .unwrap()
+    .with_connect_timeout(Duration::from_secs(1))
+    .unwrap();
+
+  let error = client
+    .request(Method::GET, "/api/v1/environments", None)
+    .await
+    .unwrap_err();
+
+  assert_eq!(
+    format!("{error:#}"),
+    "Could not connect to Dopbase at http://10.255.255.1:9.\n\
+Check that the server is running and verify the active endpoint with `dopbase client status`."
+  );
 }

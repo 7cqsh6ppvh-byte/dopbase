@@ -41,9 +41,9 @@ environment by name; a match inside a project opens it.
   environment. Deletion cannot be undone.
 
 A project with no environments has only the **Access** and **Settings** tabs.
-Project managers get a setup list where the secrets would be, with
-development, staging and production ticked and production protected. Untick
-any of them, flip **Protected**, or type another name under **Add another**.
+Project managers get a setup list where the secrets would be, with local,
+stag and prod ticked and prod protected. Untick any of them, flip
+**Protected**, or type another name under **Add another**.
 **Create** makes the ticked ones in order and opens the first one's secrets.
 A protected one is created already protected, so project grants never reach
 it, even for a moment. If one fails, the others stay and its row says why, so

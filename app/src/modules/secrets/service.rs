@@ -613,21 +613,27 @@ fn decrypt_row(
   String::from_utf8(clear.to_vec()).map_err(|_| HttpError::internal())
 }
 /// `key`'s value with its references filled in, read from one snapshot of
-/// the environment the way an app gets it, and the row it came from.
+/// the environment the way an app gets it, the references left in it, and
+/// the row it came from.
 async fn resolved_value(
   state: &AppState,
   id: &str,
   key: &str,
-) -> Result<(String, repository::SecretRow), HttpError> {
+) -> Result<(String, Vec<UnfilledReference>, repository::SecretRow), HttpError> {
   let Snapshot { mut rows, .. } = snapshot(state, id).await?;
   let index = rows
     .iter()
     .position(|row| row.key == key)
     .ok_or_else(secret_not_found)?;
   let mut entries = decrypt_rows(state, id, &rows)?;
-  super::references::resolve_when_on(state, &mut entries, &rows);
+  let files = super::references::file_keys(&rows);
   // `decrypt_rows` keeps one entry per row, in order, so `index` is in both.
-  Ok((entries.swap_remove(index).value, rows.swap_remove(index)))
+  let unfilled = super::references::resolve_explained(&mut entries, &files, index);
+  Ok((
+    entries.swap_remove(index).value,
+    unfilled,
+    rows.swap_remove(index),
+  ))
 }
 pub async fn reveal(
   state: &AppState,
@@ -636,7 +642,7 @@ pub async fn reveal(
   key: &str,
   references: Option<ExportReferences>,
 ) -> Result<RevealedSecret, HttpError> {
-  require_recent_browser_auth(identity)?;
+  require_recent_browser_auth(state, identity)?;
   let (admin_id, email) = require_account(identity)?;
   let env = environment(state, identity, id, Level::Read).await?;
   // Asking for filled-in values while references are off gets the stored
@@ -646,13 +652,13 @@ pub async fn reveal(
       .config
       .features
       .enabled(crate::services::features::Feature::SecretReferences);
-  let (value, row) = if resolve {
+  let (value, unfilled, row) = if resolve {
     resolved_value(state, id, key).await?
   } else {
     let row = repository::find(state.db.pool(), id, key)
       .await?
       .ok_or_else(secret_not_found)?;
-    (decrypt_row(state, id, &row)?, row)
+    (decrypt_row(state, id, &row)?, Vec::new(), row)
   };
   let detail = if resolve {
     serde_json::json!({"key":key,"references":"resolve"})
@@ -677,6 +683,7 @@ pub async fn reveal(
     value,
     version: row.version,
     file: row.file.file(),
+    unfilled,
   })
 }
 fn secret_not_found() -> HttpError {
@@ -763,7 +770,7 @@ pub async fn reveal_version(
   key: &str,
   version: i64,
 ) -> Result<RevealedSecret, HttpError> {
-  require_recent_browser_auth(identity)?;
+  require_recent_browser_auth(state, identity)?;
   let (admin_id, email) = require_account(identity)?;
   let env = environment(state, identity, id, Level::Read).await?;
   let mut conn = state.db.pool().acquire().await?;
@@ -790,6 +797,7 @@ pub async fn reveal_version(
     value: value.to_string(),
     version,
     file: stored.file.file(),
+    unfilled: Vec::new(),
   })
 }
 /// Saves the value of an earlier version as a new current version. Earlier
@@ -801,7 +809,7 @@ pub async fn rollback(
   key: &str,
   request: RollbackSecretRequest,
 ) -> Result<RollbackSecretResponse, HttpError> {
-  require_recent_browser_auth(identity)?;
+  require_recent_browser_auth(state, identity)?;
   let (admin_id, email) = require_account(identity)?;
   // The write reservation is taken before reading, so the access check,
   // the version check, the new version number, and the write are one state
@@ -977,7 +985,7 @@ pub async fn import(
   id: &str,
   request: ImportSecretsRequest,
 ) -> Result<ImportSecretsResponse, HttpError> {
-  require_recent_browser_auth(identity)?;
+  require_recent_browser_auth(state, identity)?;
   validate_import(&request)?;
   let tags = import_file_tags(&request)?;
   let (admin_id, email) = require_account(identity)?;
@@ -1303,7 +1311,7 @@ pub async fn export(
 ) -> Result<ExportSecretsResponse, HttpError> {
   let (actor_type, actor_id, actor_label) = match identity {
     AuthIdentity::Admin { .. } => {
-      require_recent_browser_auth(identity)?;
+      require_recent_browser_auth(state, identity)?;
       let (admin_id, email) = require_account(identity)?;
       (identity.audit_actor_type(), admin_id, Some(email))
     }
@@ -1373,7 +1381,7 @@ pub async fn runtime(
       // The same values reveal and export hand out, so a browser session
       // needs the same recent sign-in. A CLI session passes, which keeps
       // `dopbase run` working.
-      require_recent_browser_auth(identity)?;
+      require_recent_browser_auth(state, identity)?;
       (
         identity.audit_actor_type(),
         admin_id.as_str(),

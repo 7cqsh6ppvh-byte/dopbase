@@ -39,7 +39,11 @@ const latestPage = computed(() => {
   justify-content: center;
   height: var(--vp-layout-top-height);
   padding: 0 16px;
-  background: var(--vp-c-warning-soft);
+  /* --vp-c-warning-soft is translucent; laying it over the page background
+     keeps the tint but stops content showing through the fixed banner. */
+  background:
+    linear-gradient(var(--vp-c-warning-soft), var(--vp-c-warning-soft)),
+    var(--vp-c-bg);
   border-bottom: 1px solid var(--vp-c-divider);
   color: var(--vp-c-text-1);
   font-size: 14px;

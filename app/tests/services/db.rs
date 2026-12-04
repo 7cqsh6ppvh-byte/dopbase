@@ -348,3 +348,45 @@ pub(crate) fn version_before(name: &str) -> i64 {
   }
   panic!("migration {name} not found");
 }
+
+/// What `generation` reads from a fresh database after `statements`.
+async fn generation_after(statements: &[&str]) -> app::services::db::Generation {
+  let mut connection: sqlx::SqliteConnection =
+    sqlx::Connection::connect("sqlite::memory:").await.unwrap();
+  for statement in statements {
+    sqlx::query(statement)
+      .execute(&mut connection)
+      .await
+      .unwrap();
+  }
+  app::services::db::generation(&mut connection)
+    .await
+    .unwrap()
+}
+
+const MIGRATIONS_TABLE: &str = "CREATE TABLE _sqlx_migrations (version BIGINT PRIMARY KEY, description TEXT NOT NULL, installed_on TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, success BOOLEAN NOT NULL, checksum BLOB NOT NULL, execution_time BIGINT NOT NULL)";
+
+#[tokio::test]
+async fn a_users_table_without_migration_history_reads_as_current() {
+  let found = generation_after(&["CREATE TABLE users (id TEXT PRIMARY KEY)"]).await;
+
+  assert_eq!(found, app::services::db::Generation::Current);
+}
+
+#[tokio::test]
+async fn an_empty_migration_history_alone_reads_as_empty() {
+  let found = generation_after(&[MIGRATIONS_TABLE]).await;
+
+  assert_eq!(found, app::services::db::Generation::Empty);
+}
+
+#[tokio::test]
+async fn an_unknown_migration_older_than_this_release_reads_as_legacy() {
+  let found = generation_after(&[
+    MIGRATIONS_TABLE,
+    "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time) VALUES (20240101000000, 'from 0.1.x', 1, x'00', 0)",
+  ])
+  .await;
+
+  assert_eq!(found, app::services::db::Generation::Legacy);
+}

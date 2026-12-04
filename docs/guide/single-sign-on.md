@@ -187,13 +187,13 @@ when the provider is down.
 
 ### Confirming sensitive actions
 
-Revealing or exporting secrets, managing users, and creating personal tokens ask
-you to confirm it's you. An account linked to single sign-on can confirm at the
-provider: Dopbase opens a small window that asks the provider for a fresh
-sign-in and checks the `auth_time` it returns. If the provider reuses an older
-sign-in instead of asking again, the confirmation fails. Accounts without a
-password confirm only this way, and so does everyone except root while single
-sign-on is required.
+When `reauth_interval_minutes` is enabled, revealing or exporting secrets,
+managing users, and creating personal tokens ask you to confirm it's you. An
+account linked to single sign-on can confirm at the provider: Dopbase opens a
+new tab that asks the provider for a fresh sign-in. When the provider returns
+`auth_time`, Dopbase checks that it is newer than the request and rejects older
+reused sessions. Accounts without a password confirm only this way, and so does
+everyone except root while single sign-on is required.
 
 Dopbase sends `max_age=0`, and `prompt=login` for every preset except Google,
 which rejects it.

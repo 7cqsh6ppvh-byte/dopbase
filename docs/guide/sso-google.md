@@ -175,12 +175,13 @@ for the details.
 
 ### Confirming sensitive actions
 
-Revealing or exporting secrets, managing users, and creating personal tokens ask
-you to confirm it's you. An account linked to Google confirms in a small Google
-window. Google rejects `prompt=login`, so Dopbase sends only `max_age=0` and
-checks the sign-in time Google returns. If Google reuses your session without
-asking you to sign in again, the confirmation fails. Sign out of Google in that
-browser and try again.
+When `reauth_interval_minutes` is enabled, revealing or exporting secrets,
+managing users, and creating personal tokens ask you to confirm it's you. An
+account linked to Google confirms in a new browser tab. Google rejects
+`prompt=login`, so Dopbase sends only `max_age=0`. Google usually leaves out
+`auth_time`, and then a live Google session can confirm without asking for your
+password again. When Google does send an `auth_time` older than the request,
+the confirmation fails: sign out of Google in that browser and try again.
 
 ## Troubleshooting
 

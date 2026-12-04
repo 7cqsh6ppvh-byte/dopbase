@@ -38,33 +38,33 @@ function row(c: ReturnType<typeof mount>, name: string) {
 }
 
 describe("useProjectSetupController", () => {
-  it("starts from development, staging and a protected production", () => {
+  it("starts from local, stag and a protected prod", () => {
     const c = mount();
 
     expect(c.rows.value.map((r) => [r.name, r.selected, r.protected])).toEqual([
-      ["development", true, false],
-      ["staging", true, false],
-      ["production", true, true],
+      ["local", true, false],
+      ["stag", true, false],
+      ["prod", true, true],
     ]);
     expect(c.submitLabel.value).toBe("Create 3 environments");
-    expect(c.firstName.value).toBe("development");
+    expect(c.firstName.value).toBe("local");
   });
 
   it("counts only the ticked ones, one or many", () => {
     const c = mount();
-    row(c, "staging").selected = false;
+    row(c, "stag").selected = false;
     expect(c.submitLabel.value).toBe("Create 2 environments");
 
-    row(c, "development").selected = false;
+    row(c, "local").selected = false;
     expect(c.submitLabel.value).toBe("Create 1 environment");
   });
 
   it("points the run commands at the first ticked row", () => {
     const c = mount();
-    row(c, "development").selected = false;
-    row(c, "staging").selected = false;
+    row(c, "local").selected = false;
+    row(c, "stag").selected = false;
 
-    expect(c.firstName.value).toBe("production");
+    expect(c.firstName.value).toBe("prod");
   });
 
   it("can't create with nothing ticked", () => {
@@ -76,11 +76,7 @@ describe("useProjectSetupController", () => {
 
   it.each([
     ["a name with capitals and a space", "QA env", /lowercase letters/],
-    [
-      "a name already on the list",
-      "staging",
-      /^staging is already on the list\.$/,
-    ],
+    ["a name already on the list", "stag", /^stag is already on the list\.$/],
     ["a 64-character name", "a".repeat(64), /63 characters/],
   ])("won't add %s", (_label, name, message) => {
     const c = mount();
@@ -118,34 +114,30 @@ describe("useProjectSetupController", () => {
     c.addRow();
 
     c.removeRow("qa");
-    c.removeRow("staging");
+    c.removeRow("stag");
 
-    expect(c.rows.value.map((r) => r.name)).toEqual([
-      "development",
-      "staging",
-      "production",
-    ]);
+    expect(c.rows.value.map((r) => r.name)).toEqual(["local", "stag", "prod"]);
   });
 
   it("creates the ticked ones in order, protected in the same request, then opens the first", async () => {
     const c = mount();
-    row(c, "staging").selected = false;
+    row(c, "stag").selected = false;
 
     await c.create();
 
     expect(vi.mocked(environmentsApi.createEnvironment).mock.calls).toEqual([
-      ["payment-service", "development", false],
-      ["payment-service", "production", true],
+      ["payment-service", "local", false],
+      ["payment-service", "prod", true],
     ]);
-    // No second request that could fail and leave production open.
+    // No second request that could fail and leave prod open.
     expect(environmentsApi.setEnvironmentProtected).not.toHaveBeenCalled();
-    expect(onDone).toHaveBeenCalledWith("development");
+    expect(onDone).toHaveBeenCalledWith("local");
   });
 
   it("keeps what worked when one fails, and retries only the rest", async () => {
     vi.mocked(environmentsApi.createEnvironment).mockImplementation(
       async (_project, name) => {
-        if (name === "staging") throw new Error("Too many environments.");
+        if (name === "stag") throw new Error("Too many environments.");
         return environment(name);
       },
     );
@@ -153,30 +145,30 @@ describe("useProjectSetupController", () => {
 
     await c.create();
 
-    expect(row(c, "development").status).toBe("created");
-    expect(row(c, "staging")).toMatchObject({
+    expect(row(c, "local").status).toBe("created");
+    expect(row(c, "stag")).toMatchObject({
       status: "failed",
       error: "Too many environments.",
     });
-    // It stops at the failure, so production is still to do.
-    expect(row(c, "production").status).toBe("idle");
+    // It stops at the failure, so prod is still to do.
+    expect(row(c, "prod").status).toBe("idle");
     expect(onDone).not.toHaveBeenCalled();
     expect(c.submitLabel.value).toBe("Create 2 environments");
 
     vi.mocked(environmentsApi.createEnvironment).mockClear();
-    row(c, "staging").selected = false;
+    row(c, "stag").selected = false;
     await c.create();
 
     expect(vi.mocked(environmentsApi.createEnvironment).mock.calls).toEqual([
-      ["payment-service", "production", true],
+      ["payment-service", "prod", true],
     ]);
-    expect(onDone).toHaveBeenCalledWith("development");
+    expect(onDone).toHaveBeenCalledWith("local");
   });
 
   it("opens what was created without retrying", async () => {
     vi.mocked(environmentsApi.createEnvironment).mockImplementation(
       async (_project, name) => {
-        if (name === "staging") throw new Error("Nope.");
+        if (name === "stag") throw new Error("Nope.");
         return environment(name);
       },
     );
@@ -185,7 +177,7 @@ describe("useProjectSetupController", () => {
 
     await c.openCreated();
 
-    expect(onDone).toHaveBeenCalledWith("development");
+    expect(onDone).toHaveBeenCalledWith("local");
   });
 
   it("asks for a name before adding a row", () => {
@@ -216,7 +208,7 @@ describe("useProjectSetupController", () => {
     await c.openCreated();
 
     expect(environmentsApi.createEnvironment).toHaveBeenCalledTimes(1);
-    expect(row(c, "development").status).toBe("failed");
+    expect(row(c, "local").status).toBe("failed");
     expect(c.created.value).toEqual([]);
     expect(c.stopped.value).toBe(false);
     expect(onDone).not.toHaveBeenCalled();

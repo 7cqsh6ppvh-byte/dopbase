@@ -141,6 +141,7 @@ fn rejects_empty_keys_and_non_string_values_without_exposing_values() {
     ("=marker\n", SecretFormat::Dotenv, "", "empty"),
     (r#"{"":"marker"}"#, SecretFormat::Json, "", "empty"),
     (r#"{"PORT":8840}"#, SecretFormat::Json, "PORT", "number"),
+    (r#"{"RATIO":1.5}"#, SecretFormat::Json, "RATIO", "number"),
     ("PORT: 8840\n", SecretFormat::Yaml, "PORT", "number"),
     ("ENABLED: true\n", SecretFormat::Yaml, "ENABLED", "boolean"),
     (
@@ -307,4 +308,19 @@ fn rejects_values_docker_cannot_represent_without_exposing_them() {
   .to_string();
   assert!(message.contains("SECRET_KEY"), "{message}");
   assert!(!message.contains("private"), "{message}");
+}
+
+#[test]
+fn rejects_a_json_document_that_is_not_a_mapping() {
+  let message = format!(
+    "{:#}",
+    parse(r#"["A=marker"]"#, SecretFormat::Json).unwrap_err()
+  );
+  assert!(message.contains("flat mapping"), "{message}");
+  assert!(!message.contains("marker"), "{message}");
+}
+
+#[test]
+fn toml_output_without_secrets_still_ends_with_a_line_break() {
+  assert_eq!(render(&[], ExportFormat::Toml).unwrap(), "\n");
 }

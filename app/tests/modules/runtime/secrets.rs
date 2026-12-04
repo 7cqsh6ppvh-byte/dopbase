@@ -358,7 +358,10 @@ async fn a_stale_browser_session_reads_no_values_from_the_runtime_route() {
   // `dopbase run` signs in with a CLI session or a runner token, and
   // neither is asked to confirm.
   sqlx::query("UPDATE sessions SET recent_auth_at=? WHERE kind='cli'")
-    .bind((chrono::Utc::now() - chrono::Duration::minutes(11)).to_rfc3339())
+    .bind(
+      (chrono::Utc::now() - state.config.reauth_interval().unwrap() - chrono::Duration::minutes(1))
+        .to_rfc3339(),
+    )
     .execute(state.db.pool())
     .await
     .unwrap();

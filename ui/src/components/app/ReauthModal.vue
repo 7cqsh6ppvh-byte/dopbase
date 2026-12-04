@@ -92,7 +92,7 @@ async function onSubmit(): Promise<void> {
       </DbButton>
       <DbExpand gap="1rem">
         <p v-if="confirmingWithSso" class="text-xs text-ink-muted">
-          Finish signing in in the window that opened.
+          Finish signing in in the tab that opened.
         </p>
       </DbExpand>
       <p v-if="!usesPassword && !ssoName" class="text-sm text-ink-muted">
@@ -105,7 +105,7 @@ async function onSubmit(): Promise<void> {
       </DbExpand>
 
       <div class="flex items-center justify-end gap-2">
-        <DbButton variant="ghost" :disabled="busy" @click="dismiss">
+        <DbButton variant="ghost" :disabled="submitting" @click="dismiss">
           Cancel
         </DbButton>
         <DbButton

@@ -356,7 +356,7 @@ pub async fn restore(
   key: &str,
   provided_master_key: Option<&crate::services::crypto::MasterKey>,
 ) -> Result<Option<UpgradeReport>, HttpError> {
-  require_recent_auth(identity)?;
+  require_recent_auth(state, identity)?;
   let (admin_id, email) = require_capability(identity, Capability::InstanceBackup)?;
   let safe_key = sanitize_key(key)?;
   let file_path = backup_dir(state).join(&safe_key);

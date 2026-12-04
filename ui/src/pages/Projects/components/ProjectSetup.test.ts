@@ -77,15 +77,15 @@ describe("ProjectSetup", () => {
     const host = mount();
     const checkbox = rowInput(
       host,
-      "development",
+      "local",
       'input[type="checkbox"]:not([role])',
     );
     checkbox.checked = false;
     checkbox.dispatchEvent(new Event("change"));
     await nextTick();
 
-    expect(host.textContent).toContain("dopbase env create payments/staging");
-    expect(host.textContent).toContain("dopbase run payments/staging --");
+    expect(host.textContent).toContain("dopbase env create payments/stag");
+    expect(host.textContent).toContain("dopbase run payments/stag --");
   });
 
   it("links each side card to the route it was given", () => {
@@ -137,7 +137,7 @@ describe("ProjectSetup", () => {
     const host = mount();
     const checkbox = rowInput(
       host,
-      "staging",
+      "stag",
       'input[type="checkbox"]:not([role])',
     );
     checkbox.checked = false;
@@ -151,12 +151,12 @@ describe("ProjectSetup", () => {
       vi
         .mocked(environmentsApi.createEnvironment)
         .mock.calls.map(([, name]) => name),
-    ).toEqual(["development", "production"]);
+    ).toEqual(["local", "prod"]);
   });
 
   it("creates a row protected once its switch is on", async () => {
     const host = mount();
-    const toggle = rowInput(host, "staging", 'input[role="switch"]');
+    const toggle = rowInput(host, "stag", 'input[role="switch"]');
     toggle.checked = true;
     toggle.dispatchEvent(new Event("change"));
     await nextTick();
@@ -166,7 +166,7 @@ describe("ProjectSetup", () => {
 
     expect(environmentsApi.createEnvironment).toHaveBeenCalledWith(
       "payments",
-      "staging",
+      "stag",
       true,
     );
   });
@@ -191,16 +191,14 @@ describe("ProjectSetup", () => {
     await settle();
 
     expect(environmentsApi.createEnvironment).toHaveBeenCalledTimes(3);
-    expect(onCreated).toHaveBeenCalledWith("development");
-    expect(find(host, "setup-row-development")?.textContent).toContain(
-      "Created",
-    );
+    expect(onCreated).toHaveBeenCalledWith("local");
+    expect(find(host, "setup-row-local")?.textContent).toContain("Created");
   });
 
   it("stops at a failure and offers to open what was made", async () => {
     vi.mocked(environmentsApi.createEnvironment).mockImplementation(
       async (_project, name) => {
-        if (name === "staging") throw new Error("Too many environments.");
+        if (name === "stag") throw new Error("Too many environments.");
         return environment(name);
       },
     );
@@ -210,12 +208,12 @@ describe("ProjectSetup", () => {
     await settle();
     await nextTick();
 
-    expect(find(host, "setup-row-staging")?.textContent).toContain(
+    expect(find(host, "setup-row-stag")?.textContent).toContain(
       "Too many environments.",
     );
-    button(host, "Open development")!.click();
+    button(host, "Open local")!.click();
     await settle();
-    expect(onCreated).toHaveBeenCalledWith("development");
+    expect(onCreated).toHaveBeenCalledWith("local");
   });
 
   it("shows a row as it is being created", async () => {
@@ -227,8 +225,6 @@ describe("ProjectSetup", () => {
     find(host, "setup-create")!.click();
     await nextTick();
 
-    expect(find(host, "setup-row-development")?.textContent).toContain(
-      "Creating…",
-    );
+    expect(find(host, "setup-row-local")?.textContent).toContain("Creating…");
   });
 });

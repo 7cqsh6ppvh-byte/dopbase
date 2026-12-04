@@ -264,8 +264,8 @@ pub async fn rollback(
 ///
 /// Merge or replace a batch of secrets, optionally as a dry run that only
 /// reports what would change. Expected revisions are checked during both
-/// preview and apply. Browser sessions require a valid CSRF header and password
-/// confirmation within the last ten minutes. Successful previews are audited
+/// preview and apply. Browser sessions require a valid CSRF header and recent
+/// password confirmation. Successful previews are audited
 /// without changing secrets or editor layout.
 #[utoipa::path(
   post,

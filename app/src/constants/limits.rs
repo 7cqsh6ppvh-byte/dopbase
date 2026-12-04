@@ -1,8 +1,19 @@
+use std::time::Duration;
+
+/// How long the server spends on a request, and the CLI waits for one.
+pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// The same for a backup sent or fetched whole, and for a restore, which
+/// copies the whole instance. The server gives its long routes this, and the
+/// CLI gives its transfers the same, so neither side gives up first.
+pub const TRANSFER_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+/// How long the CLI waits to connect. Short even for a transfer, so a server
+/// that isn't there fails fast.
+pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
 pub const BROWSER_SESSION_ABSOLUTE_HOURS: i64 = 24;
 pub const BROWSER_SESSION_IDLE_HOURS: i64 = 8;
 pub const CLI_SESSION_ABSOLUTE_DAYS: i64 = 90;
 pub const CLI_SESSION_IDLE_DAYS: i64 = 30;
-pub const RECENT_AUTHENTICATION_MINUTES: i64 = 10;
 /// A revoked or expired token stays in its token list this long, then only
 /// the audit log shows it. Lists stay short however many tokens rotate.
 pub const DEAD_TOKEN_LIST_DAYS: i64 = 30;

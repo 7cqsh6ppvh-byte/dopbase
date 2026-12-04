@@ -299,3 +299,139 @@ async fn rekey_database_preserves_values_and_swaps_keys() {
     VERIFICATION_TEXT
   );
 }
+
+/// A migrated database whose master key file is at `key`, already
+/// initialized, and the service that key gives.
+async fn initialized(
+  directory: &tempfile::TempDir
+) -> (DbClient, std::path::PathBuf, CryptoService) {
+  let database = directory.path().join("verify.db");
+  let key = directory.path().join("master.key");
+  let db = DbClient::connect(&format!("sqlite://{}", database.display()))
+    .await
+    .unwrap();
+  db.migrate().await.unwrap();
+  let crypto = CryptoService::initialize(db.pool(), &key).await.unwrap();
+  (db, key, crypto)
+}
+
+/// Replaces the stored verification with `text`, sealed by `crypto` so it
+/// still decrypts.
+async fn store_verification(
+  db: &DbClient,
+  crypto: &CryptoService,
+  text: &[u8],
+) {
+  let (ciphertext, nonce) = crypto
+    .encrypt_master(text, b"instance-verification")
+    .unwrap();
+  sqlx::query(
+    "UPDATE instance_metadata SET verification_ciphertext = ?, verification_nonce = ? WHERE id = 1",
+  )
+  .bind(ciphertext)
+  .bind(nonce)
+  .execute(db.pool())
+  .await
+  .unwrap();
+}
+
+#[tokio::test]
+async fn starting_refuses_a_key_whose_verification_text_is_not_ours() {
+  let directory = tempfile::TempDir::new().unwrap();
+  let (db, key, crypto) = initialized(&directory).await;
+  store_verification(&db, &crypto, b"someone-elses-text").await;
+
+  let error = CryptoService::initialize(db.pool(), &key)
+    .await
+    .err()
+    .unwrap();
+  assert!(error.to_string().contains("does not match"), "{error:#}");
+  db.close().await;
+}
+
+#[tokio::test]
+async fn opening_refuses_a_key_whose_verification_text_is_not_ours() {
+  let directory = tempfile::TempDir::new().unwrap();
+  let (db, key, crypto) = initialized(&directory).await;
+  store_verification(&db, &crypto, b"someone-elses-text").await;
+
+  let error = CryptoService::open_existing(db.pool(), &key)
+    .await
+    .err()
+    .unwrap();
+  assert!(error.to_string().contains("does not match"), "{error:#}");
+  db.close().await;
+}
+
+#[tokio::test]
+async fn opening_an_instance_that_never_started_needs_a_first_start() {
+  let directory = tempfile::TempDir::new().unwrap();
+  let database = directory.path().join("fresh.db");
+  let key = directory.path().join("master.key");
+  fs::write(&key, random_key()).unwrap();
+  let db = DbClient::connect(&format!("sqlite://{}", database.display()))
+    .await
+    .unwrap();
+  db.migrate().await.unwrap();
+
+  let error = CryptoService::open_existing(db.pool(), &key)
+    .await
+    .err()
+    .unwrap();
+  assert!(
+    error.to_string().contains("never been started"),
+    "{error:#}"
+  );
+  db.close().await;
+}
+
+#[test]
+fn a_backup_shorter_than_its_header_is_refused() {
+  let crypto = CryptoService::from_key(master(&random_key()));
+  let encrypted = crypto.encrypt_backup(b"payload").unwrap();
+
+  let error = crypto.decrypt_backup(&encrypted[..51]).err().unwrap();
+  assert!(error.to_string().contains("too short"), "{error:#}");
+  assert_eq!(crypto.decrypt_backup(&encrypted).unwrap(), b"payload");
+}
+
+#[tokio::test]
+async fn rekeying_to_the_same_key_leaves_the_database_as_it_is() {
+  let directory = tempfile::TempDir::new().unwrap();
+  let (db, key, _) = initialized(&directory).await;
+  let current = parse_master_key(&fs::read(&key).unwrap()).unwrap();
+  let before: (Vec<u8>, Vec<u8>) = sqlx::query_as(
+    "SELECT verification_ciphertext, verification_nonce FROM instance_metadata WHERE id = 1",
+  )
+  .fetch_one(db.pool())
+  .await
+  .unwrap();
+
+  rekey_database(db.pool(), &current, &current).await.unwrap();
+  let after: (Vec<u8>, Vec<u8>) = sqlx::query_as(
+    "SELECT verification_ciphertext, verification_nonce FROM instance_metadata WHERE id = 1",
+  )
+  .fetch_one(db.pool())
+  .await
+  .unwrap();
+  assert_eq!(after, before);
+  db.close().await;
+}
+
+#[tokio::test]
+async fn rekeying_refuses_a_key_whose_verification_text_is_not_ours() {
+  let directory = tempfile::TempDir::new().unwrap();
+  let (db, key, crypto) = initialized(&directory).await;
+  store_verification(&db, &crypto, b"someone-elses-text").await;
+  let current = parse_master_key(&fs::read(&key).unwrap()).unwrap();
+
+  let error = rekey_database(db.pool(), &current, &master(&random_key()))
+    .await
+    .err()
+    .unwrap();
+  assert!(
+    error.to_string().contains("verification text mismatch"),
+    "{error:#}"
+  );
+  db.close().await;
+}

@@ -170,8 +170,13 @@ pub(super) async fn execute(
     .parent()
     .context("client configuration has no directory")?
     .join("secret-edit");
+  // Both listeners start here and live until the save ends. A Ctrl-C
+  // listener made inside each select! only hears signals after its first
+  // poll, so one sent just as the save starts would be lost.
   #[cfg(unix)]
   let mut termination = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+  #[cfg(unix)]
+  let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
   let mut session = Session::new(&root)?;
   let written = session.write(&text);
   drop(text);
@@ -191,10 +196,7 @@ pub(super) async fn execute(
   #[cfg(unix)]
   let result = tokio::select! {
     result = preparation => result,
-    signal = tokio::signal::ctrl_c() => {
-      signal?;
-      Err(CliCancelled::SecretInput.into())
-    },
+    _ = interrupt.recv() => Err(CliCancelled::SecretInput.into()),
     _ = termination.recv() => Err(CliCancelled::SecretInput.into()),
   };
   #[cfg(not(unix))]
@@ -217,8 +219,7 @@ pub(super) async fn execute(
   #[cfg(unix)]
   tokio::select! {
     result = &mut save => { result?; },
-    signal = tokio::signal::ctrl_c() => {
-      signal?;
+    _ = interrupt.recv() => {
       output::print_text("Save already requested. Waiting for the server response.");
       save.await?;
     },

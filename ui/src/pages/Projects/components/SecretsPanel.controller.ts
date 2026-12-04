@@ -91,6 +91,8 @@ export function useSecretsPanelController(environmentId: Ref<string>) {
   let copiedTimer: ReturnType<typeof setTimeout> | null = null;
 
   const revealedKey = ref<string | null>(null);
+  /** The key whose value is on its way, for Reveal, Copy value or Download. */
+  const revealingKey = ref<string | null>(null);
   const revealedValue = ref<string | null>(null);
   /** The file tag of the revealed value, when it was stored from a file. */
   const revealedFile = ref<SecretFile | null>(null);
@@ -102,14 +104,14 @@ export function useSecretsPanelController(environmentId: Ref<string>) {
    */
   const showReferences = ref(false);
   /** The revealed value with its references filled in, once asked for. */
-  const revealedResolved = ref<string | null>(null);
+  const revealedResolved = ref<secretsApi.FilledInValue | null>(null);
   /**
    * Counts reveals, so a filled-in answer that arrives after its value was
    * hidden, or revealed again, is dropped.
    */
   let revealCount = 0;
   /** Whether a filled-in value is on its way, so a second click waits. */
-  let resolving = false;
+  const resolvingReferences = ref(false);
   let hideTimer: ReturnType<typeof setInterval> | null = null;
 
   // .env editor state — declared before the environment watch below, which
@@ -157,6 +159,8 @@ export function useSecretsPanelController(environmentId: Ref<string>) {
       editorScope.abort();
       editorScope = new AbortController();
       hideRevealed();
+      revealingKey.value = null;
+      resolvingReferences.value = false;
       wipeEditor();
       actionError.value = null;
     },
@@ -195,13 +199,33 @@ export function useSecretsPanelController(environmentId: Ref<string>) {
     return fallback;
   }
 
+  /**
+   * Reads one value for Reveal, Copy value or Download, marking its row as
+   * loading meanwhile. Call it inside the reauth action, so no spinner
+   * shows behind a password prompt and the retry after it shows it again.
+   */
+  async function readValue(
+    target: string,
+    key: string,
+    signal: AbortSignal,
+  ): Promise<secretsApi.RevealedSecret> {
+    revealingKey.value = key;
+    try {
+      return await secretsApi.revealSecret(target, key);
+    } finally {
+      // An aborted request belongs to an environment already left, whose
+      // reset cleared the flag.
+      if (!signal.aborted) revealingKey.value = null;
+    }
+  }
+
   async function reveal(key: string): Promise<void> {
     const target = environmentId.value;
     const signal = operationScope.signal;
     actionError.value = null;
     try {
       await runWithReauth(async () => {
-        const revealed = await secretsApi.revealSecret(target, key);
+        const revealed = await readValue(target, key, signal);
         if (signal.aborted || environmentId.value !== target) return;
         hideRevealed();
         revealedKey.value = revealed.key;
@@ -234,26 +258,32 @@ export function useSecretsPanelController(environmentId: Ref<string>) {
       showReferences.value = true;
       return;
     }
-    if (resolving) return;
+    if (resolvingReferences.value) return;
     const target = environmentId.value;
     const signal = operationScope.signal;
     const count = revealCount;
     actionError.value = null;
-    resolving = true;
     try {
       await runWithReauth(async () => {
-        const revealed = await secretsApi.revealSecret(target, key, {
-          resolve: true,
-        });
+        resolvingReferences.value = true;
+        let revealed: secretsApi.RevealedSecret;
+        try {
+          revealed = await secretsApi.revealSecret(target, key, {
+            resolve: true,
+          });
+        } finally {
+          if (!signal.aborted) resolvingReferences.value = false;
+        }
         if (signal.aborted || revealCount !== count) return;
-        revealedResolved.value = revealed.value;
+        revealedResolved.value = {
+          value: revealed.value,
+          unfilled: revealed.unfilled ?? [],
+        };
         showReferences.value = true;
       }, signal);
     } catch (cause) {
       if (signal.aborted) return;
       reportActionError(cause, "Could not fill in the references.");
-    } finally {
-      resolving = false;
     }
   }
 
@@ -268,7 +298,7 @@ export function useSecretsPanelController(environmentId: Ref<string>) {
     actionError.value = null;
     try {
       await runWithReauth(async () => {
-        const revealed = await secretsApi.revealSecret(target, key);
+        const revealed = await readValue(target, key, signal);
         if (signal.aborted || environmentId.value !== target) return;
         if (!(await copyText(revealed.value))) {
           actionError.value =
@@ -297,7 +327,7 @@ export function useSecretsPanelController(environmentId: Ref<string>) {
     actionError.value = null;
     try {
       await runWithReauth(async () => {
-        const revealed = await secretsApi.revealSecret(target, key);
+        const revealed = await readValue(target, key, signal);
         if (signal.aborted || environmentId.value !== target) return;
         saveBlob(new Blob([fileBytes(revealed)]), revealed.file?.name ?? key);
       }, signal);
@@ -628,11 +658,13 @@ export function useSecretsPanelController(environmentId: Ref<string>) {
     copiedKey,
     copyValue,
     revealedKey,
+    revealingKey,
     revealedValue,
     revealedFile,
     revealCountdown,
     showReferences,
     revealedResolved,
+    resolvingReferences,
     setShowReferences,
     hideRevealed,
     reveal,

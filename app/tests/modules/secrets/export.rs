@@ -165,3 +165,38 @@ async fn reveal_resolves_references_only_when_asked_and_only_while_on() {
   let (status, _) = reveal(&router, &root.token, dev, "?references=yes").await;
   assert_eq!(status, 400);
 }
+
+#[tokio::test]
+async fn a_filled_in_reveal_says_why_each_reference_stays_as_written() {
+  let (_dir, state, router) = test_app().await;
+  let (root, env) = instance(&state, &router).await;
+  let dev = &env["payments/dev"];
+  for (key, value) in [
+    ("DB_USER", "admin"),
+    ("DB_URL", "pgsql://${DB_HOST}:${DB_USER}/${NOPE}"),
+    ("DB_HOST", "get:${DB_URL}"),
+  ] {
+    let (status, body) = send(
+      &router,
+      "PUT",
+      &format!("/api/v1/environments/{dev}/secrets/{key}"),
+      root.cli(),
+      Some(json!({ "value": value })),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+  }
+  let (status, body) = reveal(&router, &root.token, dev, "?references=resolve").await;
+  assert_eq!(status, 200, "{body}");
+  assert_eq!(body["data"]["value"], "pgsql://${DB_HOST}:admin/${NOPE}");
+  assert_eq!(
+    body["data"]["unfilled"],
+    json!([
+      { "reference": "${DB_HOST}", "reason": "loop", "keys": ["DB_HOST", "DB_URL"] },
+      { "reference": "${NOPE}", "reason": "missing" },
+    ])
+  );
+  // The stored value isn't filled in, so it has nothing to explain.
+  let (_, body) = reveal(&router, &root.token, dev, "").await;
+  assert_eq!(body["data"].get("unfilled"), None);
+}

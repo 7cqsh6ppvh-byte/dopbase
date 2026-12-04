@@ -10,6 +10,7 @@ import {
   splitSegmentsAt,
   suggestKeys,
   unknownReferences,
+  unfilledReason,
 } from "./secret-references";
 
 /** The cases the server's resolver tests read too. */
@@ -186,5 +187,47 @@ describe("splitSegmentsAt", () => {
 describe("closestKey with the name itself listed", () => {
   it("skips an exact match and suggests the near one", () => {
     expect(closestKey("API_KEY", ["API_KEY", "API_KEYS"])).toBe("API_KEYS");
+  });
+});
+
+describe("unfilledReason", () => {
+  it("names the key that no secret has", () => {
+    expect(unfilledReason({ reference: "${DB_PASS}", reason: "missing" })).toBe(
+      "No secret is named DB_PASS.",
+    );
+  });
+
+  it("says two secrets in a loop refer to each other", () => {
+    expect(
+      unfilledReason({
+        reference: "${DB_DSN}",
+        reason: "loop",
+        keys: ["DB_DSN", "DB_HOST"],
+      }),
+    ).toBe(
+      "DB_DSN and DB_HOST refer to each other, so this loop can't be filled in.",
+    );
+  });
+
+  it("lists three or more secrets in a loop with commas", () => {
+    expect(
+      unfilledReason({
+        reference: "${A}",
+        reason: "loop",
+        keys: ["A", "B", "C"],
+      }),
+    ).toBe("A, B and C refer to each other, so this loop can't be filled in.");
+  });
+
+  it("says a secret that names itself refers to itself", () => {
+    expect(
+      unfilledReason({ reference: "${SELF}", reason: "loop", keys: ["SELF"] }),
+    ).toBe("SELF refers to itself, so this loop can't be filled in.");
+  });
+
+  it("names the key of a reference written with a fallback", () => {
+    expect(
+      unfilledReason({ reference: "${BIG:-small}", reason: "tooLarge" }),
+    ).toBe("BIG would be over 64 KiB once filled in.");
   });
 });

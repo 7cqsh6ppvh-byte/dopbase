@@ -60,7 +60,7 @@ const dialogCopy = computed(() =>
         title: `New environment in ${props.project?.name ?? "this project"}`,
         initialName: "",
         submitLabel: "Create",
-        hint: "Example: development, staging, production",
+        hint: "Example: local, stag, prod",
       },
 );
 
@@ -272,7 +272,7 @@ const card = "rounded-card border border-line bg-panel p-4 sm:p-5";
       :initial-name="dialogCopy.initialName"
       :submit-label="dialogCopy.submitLabel"
       :hint="dialogCopy.hint"
-      placeholder="e.g. production"
+      placeholder="e.g. prod"
       :action="controller.submitName"
       @close="dialog = null" />
 

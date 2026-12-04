@@ -917,3 +917,83 @@ async fn a_backup_s_audit_archive_entries_cannot_name_other_paths() {
   assert!(!dir.path().join("audit-archive").exists());
   state.db.close().await;
 }
+
+/// Uploads a 0.1.x backup damaged by `damage` and returns the message of the
+/// upgrade failure it was refused with. Nothing is stored.
+async fn upgrade_failure(damage: &str) -> String {
+  let (dir, state, router, token) = admin_setup().await;
+  let backup = legacy_backup_with(false, Some(damage)).await;
+  let (status, body) = send_multipart(
+    &router,
+    "/api/v1/backups/upload",
+    Some(&token),
+    None,
+    &backup,
+  )
+  .await;
+  assert_eq!(status, 400, "{body}");
+  assert!(super::backup_files(dir.path()).is_empty());
+  state.db.close().await;
+  body["error"]["BACKUP_UPGRADE_FAILED"]
+    .as_str()
+    .unwrap_or_else(|| panic!("{body}"))
+    .to_owned()
+}
+
+#[tokio::test]
+async fn a_0_1_x_backup_with_rows_pointing_at_missing_rows_fails_the_upgrade() {
+  let message = upgrade_failure(
+    "PRAGMA foreign_keys = OFF; UPDATE sessions SET admin_id = 'usr_gone' WHERE id = 'ses_old'",
+  )
+  .await;
+
+  assert!(
+    message.contains("the foreign key check failed"),
+    "{message}"
+  );
+}
+
+#[tokio::test]
+async fn a_0_1_x_backup_whose_audit_chain_was_edited_fails_the_upgrade() {
+  let message = upgrade_failure(
+    "DROP TRIGGER audit_events_sealed_immutable; UPDATE audit_events SET metadata = '{\"edited\":true}' WHERE id = 'aud_chain_1'",
+  )
+  .await;
+
+  assert!(
+    message.contains("verifying the audit chain failed"),
+    "{message}"
+  );
+}
+
+// An upload upgrades the file as it lands, so only a 0.1.x file copied into
+// the backup folder by hand is upgraded during the restore itself.
+#[tokio::test]
+async fn restoring_a_0_1_x_file_from_the_backup_folder_records_the_upgrade() {
+  let (dir, state, router, token) = admin_setup().await;
+  let backups = dir.path().join("backups");
+  std::fs::create_dir_all(&backups).unwrap();
+  std::fs::write(backups.join("old.dop"), legacy_backup(false).await).unwrap();
+  let key: String = old_key().iter().map(|byte| format!("{byte:02x}")).collect();
+
+  let (status, body, _) = call(
+    &router,
+    "POST",
+    "/api/v1/backups/old.dop/restore",
+    Some(&token),
+    Some(json!({ "master_key": key })),
+  )
+  .await;
+
+  assert_eq!(status, 200, "{body}");
+  let recorded: String = sqlx::query_scalar(
+    "SELECT metadata FROM audit_events WHERE action='backup.restored' ORDER BY seq DESC LIMIT 1",
+  )
+  .fetch_one(state.db.pool())
+  .await
+  .unwrap();
+  let recorded: Value = serde_json::from_str(&recorded).unwrap();
+  assert_eq!(recorded["upgradedFrom"], "0.1.x", "{recorded}");
+  assert_report(&recorded["upgrade"]);
+  state.db.close().await;
+}

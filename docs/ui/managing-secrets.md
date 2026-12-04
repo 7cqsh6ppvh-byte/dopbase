@@ -147,12 +147,13 @@ and copy it from there instead.
 
 ## Password re-confirmation
 
-Revealing, exporting, importing, and rolling back require a recent password
-confirmation.
-This includes import previews and saving changes from the **Editor** view. If
-you have not entered your password in the last ten minutes, the server asks
-for it first. After confirmation, the pending action continues. Cancelling
-the prompt leaves your draft available to try again.
+When the server sets a
+[re-authentication interval](/self-hosting/operations#re-authentication-interval),
+revealing, exporting, importing, and rolling back need a recent password
+confirmation. This includes import previews and saving changes from the
+**Editor** view. If your last confirmation is older than the interval, the
+server asks for your password first. After confirmation, the pending action
+continues. Cancelling the prompt leaves your draft available to try again.
 
 The server checks the window again when you apply an import. If it expires
 after previewing, you must confirm your password again before saving. A

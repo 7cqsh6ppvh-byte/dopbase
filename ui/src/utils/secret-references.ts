@@ -10,6 +10,8 @@
  * characters), then `}`, or `:-`, a fallback with no `}`, and `}`.
  */
 
+import type { UnfilledReference } from "~/services/secrets.api";
+
 const MAX_KEY_LENGTH = 128;
 const KEY_CHAR = /[A-Za-z0-9_]/;
 
@@ -238,4 +240,31 @@ export function renameReference(text: string, from: string, to: string) {
     at = reference.end;
   }
   return out + text.slice(at);
+}
+
+/** `A`, `A and B`, `A, B and C`. */
+function listKeys(keys: readonly string[]): string {
+  if (keys.length < 2) return keys.join("");
+  return `${keys.slice(0, -1).join(", ")} and ${keys[keys.length - 1]}`;
+}
+
+/** Why a reference was left as written, as a sentence for the reveal. */
+export function unfilledReason(unfilled: UnfilledReference): string {
+  const key = scanReferences(unfilled.reference)[0]?.key ?? unfilled.reference;
+  switch (unfilled.reason) {
+    case "missing":
+      return `No secret is named ${key}.`;
+    case "file":
+      return `${key} is a file, and references can't name files.`;
+    case "loop":
+      return unfilled.keys.length === 1
+        ? `${listKeys(unfilled.keys)} refers to itself, so this loop can't be filled in.`
+        : `${listKeys(unfilled.keys)} refer to each other, so this loop can't be filled in.`;
+    case "tooLarge":
+      return `${key} would be over 64 KiB once filled in.`;
+    case "valueTooLarge":
+      return "This value would be over 64 KiB once filled in.";
+    case "environmentTooLarge":
+      return "This environment would be over 2 MiB once filled in.";
+  }
 }

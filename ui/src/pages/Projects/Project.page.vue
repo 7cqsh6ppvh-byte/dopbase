@@ -150,11 +150,11 @@ useSingleKeyShortcut("e", () => contextBar.value?.openEnvironmentMenu());
             environments.length === 0 &&
             (!projectLevel || (project !== null && !tabReady))
           "
-          class="mx-auto max-w-[520px]"
+          class="mx-auto max-w-130"
           title="No environments yet"
           :description="
             managesProject
-              ? 'Environments hold the values a project needs in one place: dev, staging or prod. Create the first one to start storing secrets.'
+              ? 'Environments hold the values a project needs in one place: local, stag or prod. Create the first one to start storing secrets.'
               : 'Nobody has created an environment you can reach in this project yet.'
           ">
           <template #icon>
@@ -170,7 +170,7 @@ useSingleKeyShortcut("e", () => contextBar.value?.openEnvironmentMenu());
 
         <DbEmptyState
           v-else-if="environmentMissing"
-          class="mx-auto max-w-[520px]"
+          class="mx-auto max-w-130"
           :title="`No environment called ${environmentName}`"
           description="It may have been renamed or deleted, or your access to it ended. Pick another environment from the switcher above."
           data-testid="environment-missing">
@@ -234,8 +234,8 @@ useSingleKeyShortcut("e", () => contextBar.value?.openEnvironmentMenu());
       :title="`New environment in ${projectName}`"
       label="Environment name"
       submit-label="Create"
-      hint="Example: development, staging, production"
-      placeholder="e.g. production"
+      hint="Example: local, stag, prod"
+      placeholder="e.g. prod"
       :action="controller.createEnvironment"
       @close="showCreateEnvironment = false" />
   </DashboardLayout>

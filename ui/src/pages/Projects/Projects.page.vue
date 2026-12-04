@@ -111,7 +111,7 @@ const CREATE_COMMAND = "dopbase project create payments";
           "
           :description="
             canCreateProjects
-              ? 'Add a project, then its environments (dev, staging, prod) and secrets. You can import an existing .env file.'
+              ? 'Add a project, then its environments (local, stag, prod) and secrets. You can import an existing .env file.'
               : 'Ask a project manager to give you access to a project.'
           ">
           <template #icon>

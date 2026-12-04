@@ -33,6 +33,7 @@ use crate::{
     api,
     config::{AUDIT_RETENTION_INTERVAL, LEGACY_PID_FILENAME},
     errors::{INTERNAL_ERROR, REQUEST_INVALID},
+    limits,
   },
   http::HttpError,
   middlewares, modules,
@@ -183,7 +184,11 @@ async fn request_timeout(
   let long = path == api::backups::UPLOAD
     || path == api::bootstrap::RESTORE
     || (path.starts_with(api::backups::COLLECTION) && path.ends_with("/restore"));
-  let limit = Duration::from_secs(if long { 15 * 60 } else { 30 });
+  let limit = if long {
+    limits::TRANSFER_TIMEOUT
+  } else {
+    limits::REQUEST_TIMEOUT
+  };
   match tokio::time::timeout(limit, next.run(request)).await {
     Ok(response) => response,
     Err(_) => StatusCode::REQUEST_TIMEOUT.into_response(),
@@ -391,6 +396,10 @@ async fn serve_instance(
   } else {
     provision::startup_mode(&config).await?
   };
+  // Listen before the port opens. Until a listener exists, a stop signal
+  // gets the default action and kills the process without a clean shutdown,
+  // and anyone who sees the port open may already send one.
+  let stop = listen_for_stop();
   // Bind before automatic account creation so a busy port cannot consume credentials.
   let address = config.bind_addr()?;
   let listener = if matches!(mode, StartupMode::Generated(_)) {
@@ -491,7 +500,7 @@ async fn serve_instance(
     router(state.clone()).into_make_service_with_connect_info::<std::net::SocketAddr>(),
   )
   .with_graceful_shutdown(async move {
-    shutdown_signal().await;
+    stop.await;
     // The receiver is gone only when serving has already ended, and then
     // nobody is left to tell.
     let _ = draining.send(());
@@ -542,29 +551,53 @@ async fn serve_instance(
 /// already run out on open requests.
 const CLOSE_AFTER_FORCED_DRAIN: Duration = Duration::from_secs(2);
 
-async fn shutdown_signal() {
-  let ctrl_c = async {
+/// Starts listening for Ctrl+C and SIGTERM, and returns a future that ends
+/// on the first of them. The listeners exist from this call on, so a signal
+/// that arrives before the future is first polled still ends it.
+#[cfg(unix)]
+fn listen_for_stop() -> impl Future<Output = ()> + Send + 'static {
+  use tokio::signal::unix::{SignalKind, signal};
+
+  let interrupt = signal(SignalKind::interrupt())
+    .inspect_err(|error| {
+      tracing::error!(%error, "could not listen for Ctrl+C; stop the server with SIGTERM");
+    })
+    .ok();
+  let terminate = signal(SignalKind::terminate())
+    .inspect_err(|error| {
+      tracing::error!(%error, "could not listen for SIGTERM; stop the server with Ctrl+C");
+    })
+    .ok();
+  async move {
+    tokio::select! {
+      () = received(interrupt) => {}
+      () = received(terminate) => {}
+    }
+  }
+}
+
+/// Ends when `listener` sees its signal. Without a listener that signal
+/// can't stop the server, which is not a reason to stop it now.
+#[cfg(unix)]
+async fn received(listener: Option<tokio::signal::unix::Signal>) {
+  match listener {
+    Some(mut listener) => {
+      listener.recv().await;
+    }
+    None => std::future::pending().await,
+  }
+}
+
+/// Ends on Ctrl+C. Its listener starts when the future is first polled.
+#[cfg(not(unix))]
+fn listen_for_stop() -> impl Future<Output = ()> + Send + 'static {
+  async {
     if let Err(error) = tokio::signal::ctrl_c().await {
       // No listener means no Ctrl+C. It does not mean "stop now".
-      tracing::error!(%error, "could not listen for Ctrl+C; stop the server with SIGTERM");
+      tracing::error!(%error, "could not listen for Ctrl+C");
       std::future::pending::<()>().await;
     }
-  };
-  #[cfg(unix)]
-  let terminate = async {
-    match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
-      Ok(mut signal) => {
-        signal.recv().await;
-      }
-      Err(error) => {
-        tracing::error!(%error, "could not listen for SIGTERM; stop the server with Ctrl+C");
-        std::future::pending::<()>().await;
-      }
-    }
-  };
-  #[cfg(not(unix))]
-  let terminate = std::future::pending::<()>();
-  tokio::select! {_=ctrl_c=>{},_=terminate=>{}}
+  }
 }
 
 pub struct InstanceLock {

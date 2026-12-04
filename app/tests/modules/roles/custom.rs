@@ -256,6 +256,16 @@ async fn without_custom_roles_holders_keep_theirs_but_nobody_new_gets_one() {
   )
   .await;
   assert_eq!(status, 201, "{body}");
+  let second = body["data"]["id"].as_str().unwrap().to_owned();
+  let (status, body) = send(
+    &off,
+    "PATCH",
+    &format!("/api/v1/users/{second}"),
+    lead.browser(),
+    Some(json!({"roleId":viewer})),
+  )
+  .await;
+  feature_disabled(status, &body, "DOPBASE_RBAC_ROLES=true");
 
   // The holder keeps the role, and the rest of their account still changes.
   let (_, session) = send(&off, "GET", "/api/v1/auth/session", reader.browser(), None).await;

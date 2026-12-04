@@ -120,13 +120,19 @@ fn inspection_lists_metadata_without_exposing_cached_secrets() {
     &server,
     &cached_runtime("staging", "env_stage", now - Duration::hours(3)),
   );
+  save(
+    &server,
+    &cached_runtime("review", "env_review", now - Duration::minutes(5)),
+  );
 
   let snapshot = store::inspect(&server, Some(TOKEN), now).unwrap();
   assert_eq!(snapshot.server_url, SERVER_URL);
-  assert_eq!(snapshot.entries.len(), 2);
+  assert_eq!(snapshot.entries.len(), 3);
   assert_eq!(snapshot.entries[0].environment, "production");
   assert_eq!(snapshot.entries[0].age, "20d");
   assert!(snapshot.entries[0].aliases.contains(&"env_prod".into()));
+  assert_eq!(snapshot.entries[1].environment, "review");
+  assert_eq!(snapshot.entries[1].age, "5m");
 
   let output = command(&directory)
     .args(["--json", "cache", "list"])
@@ -135,7 +141,7 @@ fn inspection_lists_metadata_without_exposing_cached_secrets() {
   assert!(output.status.success(), "{output:?}");
   let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
   assert_eq!(value["server_url"], SERVER_URL);
-  assert_eq!(value["entry_count"], 2);
+  assert_eq!(value["entry_count"], 3);
   let rendered = String::from_utf8(output.stdout).unwrap();
   for private in [TOKEN, SECRET_KEY, SECRET_VALUE, "ciphertext", "nonce"] {
     assert!(!rendered.contains(private), "output exposed {private}");
@@ -297,4 +303,223 @@ fn corrupt_cache_is_reported_with_recovery_steps_and_never_changed() {
     "{error}"
   );
   assert_eq!(fs::read(cache_path).unwrap(), damaged);
+}
+
+fn last_line(output: &std::process::Output) -> String {
+  String::from_utf8_lossy(&output.stdout)
+    .lines()
+    .last()
+    .unwrap_or_default()
+    .to_owned()
+}
+
+#[test]
+fn cache_list_shows_a_row_per_environment_and_counts_them() {
+  use super::support::row;
+  let directory = TempDir::new().unwrap();
+  let server = server(&directory);
+  save(
+    &server,
+    &cached_runtime("production", "env_prod", Utc::now() - Duration::days(20)),
+  );
+  let single = command(&directory)
+    .args(["cache", "list"])
+    .output()
+    .unwrap();
+  assert!(single.status.success(), "{single:?}");
+  assert_eq!(last_line(&single), "1 cached environment");
+
+  save(&server, &cached_runtime("staging", "env_stage", Utc::now()));
+  let listed = command(&directory)
+    .args(["cache", "list"])
+    .output()
+    .unwrap();
+  assert!(listed.status.success(), "{listed:?}");
+  let production = row(&listed.stdout, "env_prod");
+  assert_eq!(production[2], "production");
+  assert_eq!(production[5], "20d");
+  assert_eq!(row(&listed.stdout, "env_stage")[2], "staging");
+  assert_eq!(last_line(&listed), "2 cached environments");
+}
+
+#[test]
+fn cache_list_without_a_credential_refuses_to_open_an_existing_cache() {
+  let directory = TempDir::new().unwrap();
+  let server = server(&directory);
+  save(&server, &cached_runtime("fresh", "env_fresh", Utc::now()));
+  let output = command(&directory)
+    .env_remove("DOPBASE_TOKEN")
+    .args(["cache", "list"])
+    .output()
+    .unwrap();
+  assert!(!output.status.success());
+  assert!(
+    String::from_utf8_lossy(&output.stderr).contains("authentication is required"),
+    "{output:?}"
+  );
+}
+
+#[test]
+fn cache_clean_dry_run_lists_only_the_entries_it_would_remove() {
+  use super::support::row;
+  let directory = TempDir::new().unwrap();
+  let server = server(&directory);
+  save(
+    &server,
+    &cached_runtime("old", "env_old", Utc::now() - Duration::days(20)),
+  );
+  save(&server, &cached_runtime("fresh", "env_fresh", Utc::now()));
+  let (_, cache_path, _) = cache_paths(&server);
+  let before = fs::read(&cache_path).unwrap();
+
+  let dry = command(&directory)
+    .args(["cache", "clean", "--dry-run"])
+    .output()
+    .unwrap();
+  assert!(dry.status.success(), "{dry:?}");
+  assert_eq!(row(&dry.stdout, "env_old")[2], "old");
+  assert!(!String::from_utf8_lossy(&dry.stdout).contains("env_fresh"));
+  assert_eq!(
+    last_line(&dry),
+    "Dry run: 1 encrypted runtime cache entry would be removed."
+  );
+  assert_eq!(fs::read(&cache_path).unwrap(), before);
+}
+
+#[test]
+fn cache_clean_with_nothing_old_enough_finishes_without_asking() {
+  let directory = TempDir::new().unwrap();
+  let server = server(&directory);
+  save(&server, &cached_runtime("fresh", "env_fresh", Utc::now()));
+  let (_, cache_path, _) = cache_paths(&server);
+  let before = fs::read(&cache_path).unwrap();
+
+  let clean = command(&directory)
+    .args(["cache", "clean"])
+    .output()
+    .unwrap();
+  assert!(clean.status.success(), "{clean:?}");
+  assert!(!String::from_utf8_lossy(&clean.stdout).contains("env_fresh"));
+  assert_eq!(fs::read(&cache_path).unwrap(), before);
+}
+
+#[test]
+fn cache_clean_lists_what_it_removed_and_counts_what_remains() {
+  use super::support::row;
+  let directory = TempDir::new().unwrap();
+  let server = server(&directory);
+  for (environment, id) in [("old", "env_old"), ("older", "env_older")] {
+    save(
+      &server,
+      &cached_runtime(environment, id, Utc::now() - Duration::days(20)),
+    );
+  }
+  save(&server, &cached_runtime("fresh", "env_fresh", Utc::now()));
+
+  let clean = command(&directory)
+    .args(["cache", "clean", "--yes"])
+    .output()
+    .unwrap();
+  assert!(clean.status.success(), "{clean:?}");
+  assert_eq!(row(&clean.stdout, "env_old")[2], "old");
+  assert_eq!(row(&clean.stdout, "env_older")[2], "older");
+  assert!(!String::from_utf8_lossy(&clean.stdout).contains("env_fresh"));
+  assert_eq!(
+    last_line(&clean),
+    "Removed 2 encrypted runtime cache entries. 1 entry remains."
+  );
+  let snapshot = store::inspect(&server, Some(TOKEN), Utc::now()).unwrap();
+  assert_eq!(snapshot.entries.len(), 1);
+}
+
+#[test]
+fn saving_past_sixteen_environments_drops_the_oldest() {
+  let directory = TempDir::new().unwrap();
+  let server = server(&directory);
+  let now = Utc::now();
+  for index in 0..17 {
+    save(
+      &server,
+      &cached_runtime(
+        &format!("env{index:02}"),
+        &format!("env_{index:02}"),
+        now - Duration::hours(17 - index),
+      ),
+    );
+  }
+  let snapshot = store::inspect(&server, Some(TOKEN), now).unwrap();
+  assert_eq!(snapshot.entries.len(), 16);
+  assert!(
+    snapshot
+      .entries
+      .iter()
+      .all(|entry| entry.environment_id != "env_00")
+  );
+}
+
+#[test]
+fn removing_no_candidates_reports_what_remains_and_changes_nothing() {
+  let directory = TempDir::new().unwrap();
+  let server = server(&directory);
+  save(&server, &cached_runtime("one", "env_one", Utc::now()));
+  save(&server, &cached_runtime("two", "env_two", Utc::now()));
+  let (_, cache_path, _) = cache_paths(&server);
+  let before = fs::read(&cache_path).unwrap();
+
+  let removal = store::remove(&server, TOKEN, &[], Utc::now()).unwrap();
+  assert!(removal.removed.is_empty());
+  assert_eq!(removal.remaining_count, 2);
+  assert_eq!(fs::read(&cache_path).unwrap(), before);
+}
+
+/// Saves one entry, then lets `replace` put something else where the cache
+/// document was, and returns why inspecting it failed.
+fn inspect_replaced(replace: impl FnOnce(&std::path::Path)) -> String {
+  let directory = TempDir::new().unwrap();
+  let server = server(&directory);
+  save(&server, &cached_runtime("fresh", "env_fresh", Utc::now()));
+  let (_, cache_path, _) = cache_paths(&server);
+  fs::remove_file(&cache_path).unwrap();
+  replace(&cache_path);
+  format!(
+    "{:#}",
+    store::inspect(&server, Some(TOKEN), Utc::now()).unwrap_err()
+  )
+}
+
+#[test]
+fn inspection_refuses_a_cache_over_the_size_limit() {
+  let error = inspect_replaced(|path| {
+    fs::File::create(path)
+      .unwrap()
+      .set_len(32 * 1024 * 1024 + 1)
+      .unwrap();
+  });
+  assert!(
+    error.contains("exceeded the maximum allowed size"),
+    "{error}"
+  );
+}
+
+#[test]
+fn inspection_refuses_a_file_that_is_not_a_run_cache() {
+  let error = inspect_replaced(|path| fs::write(path, [b'x'; 64]).unwrap());
+  assert!(error.contains("invalid format"), "{error}");
+}
+
+#[test]
+fn inspection_refuses_a_run_cache_from_another_format_version() {
+  let error = inspect_replaced(|path| {
+    let mut contents = b"DOPRUN\0\0".to_vec();
+    contents.push(2);
+    contents.extend([0; 64]);
+    fs::write(path, contents).unwrap();
+  });
+  assert!(error.contains("unsupported version"), "{error}");
+}
+
+#[test]
+fn inspection_refuses_a_cache_path_that_is_not_a_regular_file() {
+  let error = inspect_replaced(|path| fs::create_dir(path).unwrap());
+  assert!(error.contains("is not a regular file"), "{error}");
 }

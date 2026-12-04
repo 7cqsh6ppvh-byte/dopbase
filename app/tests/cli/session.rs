@@ -181,3 +181,105 @@ fn session_files_are_private_on_unix() {
     0o600
   );
 }
+
+#[test]
+fn an_empty_token_is_never_saved() {
+  let directory = TempDir::new().unwrap();
+  let server = server(&directory, "https://dopbase.example.com");
+
+  let message = session::save(&server, "", Some(EMAIL))
+    .unwrap_err()
+    .to_string();
+  assert!(message.contains("empty session token"), "{message}");
+  assert!(!directory.path().join("session").exists());
+}
+
+#[test]
+fn saving_over_a_session_whose_key_is_gone_does_not_make_a_new_key() {
+  let directory = TempDir::new().unwrap();
+  let server = server(&directory, "https://dopbase.example.com");
+  session::save(&server, TOKEN, Some(EMAIL)).unwrap();
+  fs::remove_file(directory.path().join("session-key")).unwrap();
+
+  let message = session::save(&server, "dbs_replacement", Some(EMAIL))
+    .unwrap_err()
+    .to_string();
+  assert!(message.contains("session key is missing"), "{message}");
+  assert!(!directory.path().join("session-key").exists());
+}
+
+#[test]
+fn a_key_of_the_wrong_length_fails_closed() {
+  let directory = TempDir::new().unwrap();
+  let server = server(&directory, "https://dopbase.example.com");
+  session::save(&server, TOKEN, Some(EMAIL)).unwrap();
+  fs::write(directory.path().join("session-key"), [7_u8; 16]).unwrap();
+
+  let message = format!("{:#}", session::load(&server).err().unwrap());
+  assert!(message.contains("exactly 32 bytes"), "{message}");
+  assert!(!message.contains(TOKEN));
+}
+
+/// Writes `payload` as a session encrypted with the saved key, the way
+/// `session::save` lays it out.
+fn write_encrypted(
+  directory: &TempDir,
+  payload: &[u8],
+) {
+  use chacha20poly1305::{
+    KeyInit, XChaCha20Poly1305, XNonce,
+    aead::{Aead, Payload},
+  };
+  let key = fs::read(directory.path().join("session-key")).unwrap();
+  let nonce = [3_u8; 24];
+  let ciphertext = XChaCha20Poly1305::new(key.as_slice().into())
+    .encrypt(
+      XNonce::from_slice(&nonce),
+      Payload {
+        msg: payload,
+        aad: b"dopbase-cli-session-v1",
+      },
+    )
+    .unwrap();
+  let mut stored = b"DOPSESS\0".to_vec();
+  stored.push(1);
+  stored.extend_from_slice(&nonce);
+  stored.extend_from_slice(&ciphertext);
+  fs::write(directory.path().join("session"), stored).unwrap();
+}
+
+#[test]
+fn a_session_that_decrypts_to_something_else_fails_closed() {
+  let directory = TempDir::new().unwrap();
+  let server = server(&directory, "https://dopbase.example.com");
+  session::save(&server, TOKEN, Some(EMAIL)).unwrap();
+  write_encrypted(&directory, b"not a session");
+
+  let message = session::load(&server).err().unwrap().to_string();
+  assert!(message.contains("session is invalid"), "{message}");
+}
+
+#[test]
+fn a_session_with_an_empty_token_fails_closed() {
+  let directory = TempDir::new().unwrap();
+  let server = server(&directory, "https://dopbase.example.com");
+  session::save(&server, TOKEN, Some(EMAIL)).unwrap();
+  write_encrypted(
+    &directory,
+    br#"{"server_url":"https://dopbase.example.com","token":""}"#,
+  );
+
+  let message = session::load(&server).err().unwrap().to_string();
+  assert!(message.contains("session is invalid"), "{message}");
+}
+
+#[test]
+fn remove_reports_a_session_path_it_cannot_delete() {
+  let directory = TempDir::new().unwrap();
+  let server = server(&directory, "https://dopbase.example.com");
+  fs::create_dir(directory.path().join("session")).unwrap();
+
+  let message = session::remove(&server).unwrap_err().to_string();
+  assert!(message.contains("failed to remove"), "{message}");
+  assert!(directory.path().join("session").is_dir());
+}

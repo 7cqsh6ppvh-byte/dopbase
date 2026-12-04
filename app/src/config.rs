@@ -11,11 +11,12 @@ use url::{Host, Url};
 
 use crate::constants::config::{
   AUDIT_ARCHIVE_DIRECTORY_NAME, CLIENT_CONFIG_FILENAME, DATA_DIRECTORY_NAME, DATABASE_FILENAME,
-  DEFAULT_AUDIT_RETENTION_DAYS, DEFAULT_PORT, DEFAULT_SECRET_HISTORY_VERSIONS,
-  ENV_AUDIT_RETENTION_DAYS, ENV_DATA_DIR, ENV_DOCS, ENV_HOST, ENV_MASTER_KEY_PATH, ENV_PORT,
-  ENV_PUBLIC_URL, ENV_RBAC, ENV_RBAC_MAX_USERS, ENV_RBAC_ROLES, ENV_SECRET_EDITOR,
-  ENV_SECRET_HISTORY_VERSIONS, ENV_SECRET_REFERENCES, ENV_SHUTDOWN_GRACE_SECONDS, ENV_SSO,
-  ENV_TRUSTED_PROXIES, ENV_UPDATE_CHECK, ENV_WEB_UI, MASTER_KEY_FILENAME,
+  DEFAULT_AUDIT_RETENTION_DAYS, DEFAULT_PORT, DEFAULT_REAUTH_INTERVAL_MINUTES,
+  DEFAULT_SECRET_HISTORY_VERSIONS, ENV_AUDIT_RETENTION_DAYS, ENV_DATA_DIR, ENV_DOCS, ENV_HOST,
+  ENV_MASTER_KEY_PATH, ENV_PORT, ENV_PUBLIC_URL, ENV_RBAC, ENV_RBAC_MAX_USERS, ENV_RBAC_ROLES,
+  ENV_REAUTH_INTERVAL_MINUTES, ENV_SECRET_EDITOR, ENV_SECRET_HISTORY_VERSIONS,
+  ENV_SECRET_REFERENCES, ENV_SHUTDOWN_GRACE_SECONDS, ENV_SSO, ENV_TRUSTED_PROXIES,
+  ENV_UPDATE_CHECK, ENV_WEB_UI, MASTER_KEY_FILENAME, MAX_REAUTH_INTERVAL_MINUTES,
   MAX_SECRET_HISTORY_VERSIONS, MIN_SECRET_HISTORY_VERSIONS, SERVER_CONFIG_FILENAME,
   SERVER_HOST_PLACEHOLDER,
 };
@@ -53,6 +54,10 @@ pub struct ServerConfig {
   /// back to. Older versions keep their metadata only.
   #[serde(skip)]
   pub secret_history_versions: u32,
+  /// Minutes a password or single sign-on confirmation stays valid before
+  /// sensitive operations ask to confirm again. 0 turns the check off.
+  #[serde(skip)]
+  pub reauth_interval_minutes: u32,
   /// Reverse proxies allowed to report the client address through
   /// `X-Forwarded-For`. Empty trusts no one, so audit records store the
   /// connection's peer address.
@@ -106,6 +111,7 @@ struct ServerConfigFile {
   shutdown_grace_seconds: Option<u64>,
   audit_retention_days: Option<u64>,
   secret_history_versions: Option<u32>,
+  reauth_interval_minutes: Option<u32>,
   trusted_proxies: Option<Vec<String>>,
   docs: Option<bool>,
   web_ui: Option<bool>,
@@ -136,6 +142,7 @@ pub struct EnvironmentOverrides {
   pub shutdown_grace_seconds: Option<String>,
   pub audit_retention_days: Option<String>,
   pub secret_history_versions: Option<String>,
+  pub reauth_interval_minutes: Option<String>,
   pub trusted_proxies: Option<String>,
   pub docs: Option<String>,
   pub web_ui: Option<String>,
@@ -159,6 +166,7 @@ impl EnvironmentOverrides {
       shutdown_grace_seconds: env::var(ENV_SHUTDOWN_GRACE_SECONDS).ok(),
       audit_retention_days: env::var(ENV_AUDIT_RETENTION_DAYS).ok(),
       secret_history_versions: env::var(ENV_SECRET_HISTORY_VERSIONS).ok(),
+      reauth_interval_minutes: env::var(ENV_REAUTH_INTERVAL_MINUTES).ok(),
       trusted_proxies: env::var(ENV_TRUSTED_PROXIES).ok(),
       docs: env::var(ENV_DOCS).ok(),
       web_ui: env::var(ENV_WEB_UI).ok(),
@@ -205,6 +213,7 @@ impl ServerConfig {
       shutdown_grace_seconds: 10,
       audit_retention_days: DEFAULT_AUDIT_RETENTION_DAYS,
       secret_history_versions: DEFAULT_SECRET_HISTORY_VERSIONS,
+      reauth_interval_minutes: DEFAULT_REAUTH_INTERVAL_MINUTES,
       trusted_proxies: Vec::new(),
       docs_enabled: false,
       web_ui_enabled: true,
@@ -306,6 +315,9 @@ impl ServerConfig {
     if let Some(value) = file.secret_history_versions {
       self.secret_history_versions = value;
     }
+    if let Some(value) = file.reauth_interval_minutes {
+      self.reauth_interval_minutes = value;
+    }
     if let Some(values) = file.trusted_proxies {
       self.trusted_proxies = values
         .iter()
@@ -373,6 +385,11 @@ impl ServerConfig {
       self.secret_history_versions = value
         .parse()
         .context("invalid DOPBASE_SECRET_HISTORY_VERSIONS")?;
+    }
+    if let Some(value) = environment.reauth_interval_minutes {
+      self.reauth_interval_minutes = value
+        .parse()
+        .context("invalid DOPBASE_REAUTH_INTERVAL_MINUTES")?;
     }
     if let Some(value) = environment.trusted_proxies {
       self.trusted_proxies = crate::services::client_ip::parse_list(&value)
@@ -531,6 +548,13 @@ impl ServerConfig {
     })
   }
 
+  /// How long a password or single sign-on confirmation stays valid, or
+  /// `None` when `reauth_interval_minutes` is 0 (re-authentication disabled).
+  pub fn reauth_interval(&self) -> Option<chrono::Duration> {
+    (self.reauth_interval_minutes > 0)
+      .then(|| chrono::Duration::minutes(i64::from(self.reauth_interval_minutes)))
+  }
+
   /// The audit retention policy, or `None` when `audit_retention_days` is 0
   /// and records are kept forever.
   pub fn audit_retention(&self) -> Option<crate::services::audit_chain::Retention> {
@@ -551,6 +575,11 @@ impl ServerConfig {
     {
       bail!(
         "secret_history_versions must be between {MIN_SECRET_HISTORY_VERSIONS} and {MAX_SECRET_HISTORY_VERSIONS}"
+      );
+    }
+    if self.reauth_interval_minutes > MAX_REAUTH_INTERVAL_MINUTES {
+      bail!(
+        "reauth_interval_minutes must be 0 (disabled) or between 1 and {MAX_REAUTH_INTERVAL_MINUTES}"
       );
     }
     let bind = SocketAddr::from_str(&self.bind_address).context("invalid bind_address")?;

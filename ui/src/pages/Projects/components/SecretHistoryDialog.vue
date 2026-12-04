@@ -13,6 +13,7 @@ import {
   DbExpand,
   DbModal,
   DbSkeleton,
+  DbSpinner,
 } from "~/components/ui";
 import {
   DownloadIcon,
@@ -57,6 +58,7 @@ const {
   actionError,
   notice,
   revealedVersion,
+  revealingVersion,
   revealedValue,
   revealedFile,
   revealCountdown,
@@ -240,10 +242,18 @@ function close(): void {
                     <button
                       v-if="revealedVersion !== item.version"
                       type="button"
-                      class="cursor-pointer rounded p-1.5 text-ink-muted transition-colors hover:text-ink-strong pointer-coarse:p-2.5"
+                      class="cursor-pointer rounded p-1.5 text-ink-muted transition-colors hover:text-ink-strong disabled:cursor-progress disabled:hover:text-ink-muted pointer-coarse:p-2.5"
                       :aria-label="`Reveal v${item.version}`"
+                      :aria-busy="
+                        revealingVersion === item.version || undefined
+                      "
+                      :disabled="revealingVersion === item.version"
                       @click="reveal(item.version)">
-                      <EyeIcon class="h-3.5 w-3.5" />
+                      <DbSpinner
+                        v-if="revealingVersion === item.version"
+                        class="h-3.5 w-3.5"
+                        :data-testid="`history-revealing-${item.version}`" />
+                      <EyeIcon v-else class="h-3.5 w-3.5" />
                     </button>
                     <button
                       v-else

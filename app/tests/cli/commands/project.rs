@@ -247,3 +247,76 @@ async fn a_failing_server_is_reported_as_that_and_not_as_a_bad_credential() {
     );
   }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn project_list_prints_a_row_per_project() {
+  use super::support::row;
+  let fixture = Fixture::new().await;
+  let billing = fixture.json(&["project", "create", "billing"]).await;
+  let search = fixture.json(&["project", "create", "search"]).await;
+  let listed = fixture.run(&["project", "list"]).await;
+  assert!(listed.status.success());
+  for project in [billing, search] {
+    let cells = row(&listed.stdout, project["id"].as_str().unwrap());
+    assert_eq!(cells[0], project["name"]);
+  }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn project_show_prints_the_project_s_name_and_id() {
+  use super::support::field;
+  let fixture = Fixture::new().await;
+  let created = fixture.json(&["project", "create", "billing"]).await;
+  let shown = fixture.run(&["project", "show", "billing"]).await;
+  assert!(shown.status.success());
+  assert_eq!(field(&shown.stdout, "Name:"), "billing");
+  assert_eq!(field(&shown.stdout, "ID:"), created["id"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn project_rename_reports_the_new_name_and_keeps_the_id() {
+  let fixture = Fixture::new().await;
+  let created = fixture.json(&["project", "create", "billing"]).await;
+  let id = created["id"].as_str().unwrap();
+  let renamed = fixture
+    .run(&["project", "rename", "billing", "payments"])
+    .await;
+  assert!(renamed.status.success());
+  let text = String::from_utf8_lossy(&renamed.stdout);
+  assert!(text.contains(&format!("payments ({id})")), "{text}");
+  assert_eq!(
+    fixture.json(&["project", "show", id]).await["name"],
+    "payments"
+  );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn project_delete_counts_what_it_removed() {
+  use super::support::field;
+  let fixture = Fixture::new().await;
+  let id = fixture.environment().await;
+  for key in ["FIRST", "SECOND"] {
+    fixture
+      .request(
+        Method::PUT,
+        &format!("/api/v1/environments/{id}/secrets/{key}"),
+        Some(serde_json::json!({"value":"private"})),
+      )
+      .await;
+  }
+  fixture
+    .json(&["token", "create", &id, "--name", "deploy"])
+    .await;
+  let deleted = fixture
+    .run(&["project", "delete", "fixture", "--yes"])
+    .await;
+  assert!(deleted.status.success());
+  for (label, count) in [
+    ("Projects:", "1"),
+    ("Environments:", "1"),
+    ("Secrets:", "2"),
+    ("Tokens:", "1"),
+  ] {
+    assert_eq!(field(&deleted.stdout, label), count, "{label}");
+  }
+}

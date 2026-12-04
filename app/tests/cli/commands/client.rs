@@ -448,3 +448,139 @@ async fn client_connect_local_stays_put_when_the_default_already_reaches_it() {
   let config = app::cli::local_config::read(&config_path).unwrap();
   assert_eq!(config.server_url, None);
 }
+
+/// What `dopbase client status` prints for a client directory pointed at
+/// `url`, with `token` saved as its session and `environment_token` in
+/// `DOPBASE_TOKEN`.
+async fn human_status(
+  url: &str,
+  token: Option<&str>,
+  environment_token: Option<&str>,
+) -> String {
+  use super::support::{command, output};
+  let directory = TempDir::new().unwrap();
+  let resolved = ResolvedServer {
+    url: url.into(),
+    source: ServerSource::Argument,
+    config_path: directory.path().join("config.toml"),
+    config: ClientConfig::default(),
+  };
+  if let Some(token) = token {
+    app::cli::session::save(&resolved, token, None).unwrap();
+  }
+  let mut status = command(directory.path());
+  status.args(["--server", url, "client", "status"]);
+  if let Some(token) = environment_token {
+    status.env("DOPBASE_TOKEN", token);
+  }
+  let result = output(status, None).await;
+  assert!(result.status.success(), "{result:?}");
+  String::from_utf8(result.stdout).unwrap()
+}
+
+use super::support::field;
+
+/// An address nothing listens on.
+fn closed_url() -> String {
+  let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+  format!("http://{}", listener.local_addr().unwrap())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn human_status_of_an_offline_server_cannot_name_the_role() {
+  let stdout = human_status(&closed_url(), Some("dbc_saved-session"), None).await;
+  assert_eq!(field(&stdout, "Server status:"), "offline (cache)");
+  assert_eq!(field(&stdout, "Role:"), "unknown (server offline)");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn human_status_of_a_saved_login_without_an_email_asks_to_log_in_again() {
+  let stdout = human_status(&closed_url(), Some("dbc_saved-session"), None).await;
+  assert_eq!(
+    field(&stdout, "Email:"),
+    "unknown (run dopbase login again to refresh)"
+  );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn human_status_names_saved_tokens_by_their_kind() {
+  for (token, expected) in [
+    (
+      "dbs_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "runner token (saved)",
+    ),
+    ("dpp_saved-personal-token", "personal token (saved)"),
+  ] {
+    let stdout = human_status(&closed_url(), Some(token), None).await;
+    assert_eq!(field(&stdout, "Authentication:"), expected);
+    assert!(!stdout.contains(token), "{stdout}");
+  }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn human_status_of_a_personal_token_shows_the_account_behind_it() {
+  use super::support::Fixture;
+  let fixture = Fixture::new().await;
+  fixture.environment().await;
+  fixture.sign_in_member().await;
+  let created = fixture
+    .json(&["token", "personal", "create", "--name", "laptop"])
+    .await;
+  let token = created["plaintextToken"].as_str().unwrap();
+
+  let stdout = human_status(&fixture.url, None, Some(token)).await;
+  assert_eq!(
+    field(&stdout, "Authentication:"),
+    "personal token (DOPBASE_TOKEN)"
+  );
+  assert_eq!(field(&stdout, "Email:"), "member@dopbase.com");
+  assert_eq!(
+    field(&stdout, "Role:"),
+    "Member (the token may reach less, run dopbase access)"
+  );
+  assert!(!stdout.contains("Owner:"), "{stdout}");
+  fixture.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn human_status_flags_an_unrecognized_environment_token() {
+  let stdout = human_status(&closed_url(), None, Some("other-secret")).await;
+  assert_eq!(
+    field(&stdout, "Authentication:"),
+    "unrecognized token (DOPBASE_TOKEN)"
+  );
+  assert!(!stdout.contains("other-secret"), "{stdout}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn human_status_without_credentials_says_how_to_sign_in() {
+  let stdout = human_status(&closed_url(), None, None).await;
+  assert_eq!(
+    field(&stdout, "Authentication:"),
+    "none (run dopbase login)"
+  );
+  assert_eq!(field(&stdout, "Role:"), "none");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn human_status_of_an_expired_session_asks_to_log_in_again() {
+  use super::support::Fixture;
+  let fixture = Fixture::new().await;
+  let stdout = human_status(&fixture.url, Some("dbc_not-a-real-session"), None).await;
+  assert_eq!(field(&stdout, "Server status:"), "connected (live)");
+  assert_eq!(field(&stdout, "Role:"), "unknown (run dopbase login again)");
+  fixture.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn human_status_names_the_default_environment() {
+  use super::support::Fixture;
+  let fixture = Fixture::new().await;
+  let id = fixture.environment().await;
+  fixture.json(&["env", "default", &id]).await;
+  let result = fixture.run(&["client", "status"]).await;
+  assert!(result.status.success(), "{result:?}");
+  let stdout = String::from_utf8(result.stdout).unwrap();
+  assert_eq!(field(&stdout, "Environment:"), format!("{id} (default)"));
+  fixture.stop().await;
+}

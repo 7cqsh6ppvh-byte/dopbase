@@ -564,3 +564,20 @@ async fn logout_ends_a_saved_login_on_the_server_that_issued_it() {
     "the other server received a request"
   );
 }
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn human_login_asks_again_for_an_empty_password() {
+  use super::support::{Fixture, PASSWORD, terminal::Terminal};
+  let fixture = Fixture::new().await;
+  let mut command = fixture.command();
+  command.arg("login");
+  let mut terminal = Terminal::new(command);
+  terminal.reply("Email:", "admin@dopbase.com\r");
+  terminal.reply("Password:", "\r");
+  terminal.reply("Password:", &format!("{PASSWORD}\r"));
+  assert!(terminal.finish().success(), "{}", terminal.transcript);
+  let saved = session::load(&fixture.resolved()).unwrap().unwrap();
+  assert_ne!(saved.token, fixture.token);
+  fixture.stop().await;
+}

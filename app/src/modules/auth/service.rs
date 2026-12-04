@@ -9,7 +9,7 @@ use crate::{
     },
     limits::{
       BROWSER_SESSION_ABSOLUTE_HOURS, BROWSER_SESSION_IDLE_HOURS, CLI_SESSION_ABSOLUTE_DAYS,
-      CLI_SESSION_IDLE_DAYS, RECENT_AUTHENTICATION_MINUTES,
+      CLI_SESSION_IDLE_DAYS,
     },
     tokens::{ADMIN_SESSION_PREFIX, CSRF_TOKEN_PREFIX, SESSION_ID_PREFIX},
   },
@@ -334,7 +334,7 @@ pub async fn session(
     admin_id, access, ..
   } = identity
   {
-    let mut response = session_summary(identity)?;
+    let mut response = session_summary(state, identity)?;
     response.features = state.config.features.list();
     response.max_users = state.config.features.user_limit();
     response.has_password = common::has_password(
@@ -355,10 +355,13 @@ pub async fn session(
     }
     return Ok(response);
   }
-  session_summary(identity)
+  session_summary(state, identity)
 }
 
-fn session_summary(identity: &AuthIdentity) -> Result<SessionResponse, HttpError> {
+fn session_summary(
+  state: &AppState,
+  identity: &AuthIdentity,
+) -> Result<SessionResponse, HttpError> {
   match identity {
     AuthIdentity::Admin {
       admin_id,
@@ -381,8 +384,10 @@ fn session_summary(identity: &AuthIdentity) -> Result<SessionResponse, HttpError
       max_level: access.max_level,
       token_scope: "none".into(),
       session_kind: *kind,
-      recent_authentication: Utc::now() - *recent_auth_at
-        <= Duration::minutes(RECENT_AUTHENTICATION_MINUTES),
+      recent_authentication: state
+        .config
+        .reauth_interval()
+        .is_none_or(|window| Utc::now() - *recent_auth_at <= window),
       last_login_at: Some(created_at.stamp()),
       has_password: false,
       password_confirmation: false,
@@ -536,7 +541,7 @@ pub async fn change_password(
         "Set a password from the Admin UI.",
       ));
     }
-    require_recent_browser_auth(identity)?;
+    require_recent_browser_auth(state, identity)?;
   }
   attempt.succeed();
   let new_hash = common::hash_password_async(request.new_password).await?;
@@ -547,18 +552,18 @@ pub async fn change_password(
   // Personal tokens made under the old password go too.
   let revoked =
     crate::modules::tokens::personal::repository::revoke_all(&mut tx, admin_id, &now).await?;
-  for (token_id, name) in &revoked {
+  for token in &revoked {
     common::audit(
       &mut tx,
       identity.audit_actor_type(),
       Some(admin_id),
       Some(email),
       crate::services::events::Action::PersonalTokenRevoked,
-      None,
-      None,
+      token.project_id.as_deref(),
+      token.environment_id.as_deref(),
       Some("personal_token"),
-      Some(token_id),
-      serde_json::json!({"userId": admin_id, "user": email, "name": name, "reason": "password_changed"}),
+      Some(&token.id),
+      serde_json::json!({"userId": admin_id, "user": email, "name": token.name, "reason": "password_changed"}),
     )
     .await?;
   }

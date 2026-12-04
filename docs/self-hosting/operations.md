@@ -37,6 +37,26 @@ are part of the database, so backups and restores carry them, and they grow
 the database by roughly the size of each stored value. Expired versions keep
 only metadata.
 
+## Re-authentication interval
+
+Dopbase can ask for a fresh password or single sign-on confirmation before
+sensitive actions: revealing or exporting secrets, managing access, minting
+tokens, and backups and restores. It is off by default. Set
+`reauth_interval_minutes` in `server.toml`, or
+`DOPBASE_REAUTH_INTERVAL_MINUTES`, to the number of minutes a confirmation
+lasts, from 1 to 1440. `0` turns it off again:
+
+```toml
+reauth_interval_minutes = 15
+```
+
+In the CLI, `dopbase export`, `dopbase secret get --reveal`,
+`dopbase env edit` and `dopbase restore` ask for your password on every run,
+whatever this setting says. With an interval set, `dopbase token create` and
+`dopbase env clone` ask once the last confirmation is older than the interval,
+and the server turns down a master key download or a restore from a CLI
+session that hasn't confirmed within it.
+
 ## Optional features
 
 Five features are off until you turn them on in `server.toml` or with an

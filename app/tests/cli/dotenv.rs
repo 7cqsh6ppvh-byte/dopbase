@@ -150,6 +150,7 @@ fn editor_writes_values_the_way_they_were_pasted() {
     ("BOTH", "it's \"both\""),
     ("TAB", "a\tb"),
     ("PLAIN", "postgres://db:5432/app"),
+    ("WINDOWS", "C:\\it's"),
   ]
   .map(|(key, value)| SecretInput {
     key: key.into(),
@@ -157,7 +158,7 @@ fn editor_writes_values_the_way_they_were_pasted() {
   });
   assert_eq!(
     render_layout(Some("export JSON=\n"), &entries).unwrap(),
-    "export JSON='{\n  \"a\": \"x y\"\n}'\nPEM=\"-----BEGIN-----\nMIIE\n-----END-----\n\"\nBOTH=\"it's \\\"both\\\"\"\nTAB=\"a\\tb\"\nPLAIN=postgres://db:5432/app\n"
+    "export JSON='{\n  \"a\": \"x y\"\n}'\nPEM=\"-----BEGIN-----\nMIIE\n-----END-----\n\"\nBOTH=\"it's \\\"both\\\"\"\nTAB=\"a\\tb\"\nPLAIN=postgres://db:5432/app\nWINDOWS=\"C:\\\\it's\"\n"
   );
 }
 
@@ -174,4 +175,34 @@ fn multi_line_errors_name_the_line_without_echoing_the_value() {
     assert!(error.contains(line), "{error}");
     assert!(!error.contains("private"));
   }
+}
+
+#[test]
+fn double_quotes_keep_unknown_escapes_and_a_backslash_that_ends_a_line() {
+  let values = parse("A=\"one\\qtwo\"\nB=\"end\\\nnext\"\n").unwrap();
+  assert_eq!(values[0].value, "one\\qtwo");
+  assert_eq!(values[1].value, "end\\\nnext");
+}
+
+#[test]
+fn parse_file_reads_the_entries_in_a_file() {
+  let directory = tempfile::TempDir::new().unwrap();
+  let path = directory.path().join(".env");
+  std::fs::write(&path, "A=1\nB=two\n").unwrap();
+  let values = app::cli::dotenv::parse_file(&path).unwrap();
+  assert_eq!(
+    values
+      .iter()
+      .map(|entry| (entry.key.as_str(), entry.value.as_str()))
+      .collect::<Vec<_>>(),
+    [("A", "1"), ("B", "two")]
+  );
+}
+
+#[test]
+fn parse_file_names_a_file_it_cannot_read() {
+  let directory = tempfile::TempDir::new().unwrap();
+  let path = directory.path().join("missing.env");
+  let error = app::cli::dotenv::parse_file(&path).unwrap_err().to_string();
+  assert!(error.contains("missing.env"), "{error}");
 }

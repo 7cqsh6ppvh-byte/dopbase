@@ -22,9 +22,9 @@ import CliCommands from "./CliCommands.vue";
 /**
  * ProjectSetup — what a project manager sees in a project with no
  * environments: the setup timeline from the first-run checklist, with
- * creating environments as the current step. It starts from development,
- * staging and production, and Access and Settings sit beside it, since
- * they're the only tabs until an environment exists.
+ * creating environments as the current step. It starts from local, stag
+ * and prod, and Access and Settings sit beside it, since they're the
+ * only tabs until an environment exists.
  */
 const props = defineProps<{
   projectName: string;

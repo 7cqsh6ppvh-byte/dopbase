@@ -29,6 +29,8 @@ documentation, and SQLite storage in one executable.
 - Secret references such as `${DB_PASS}`, filled in when a process starts,
   off until `DOPBASE_SECRET_REFERENCES=true`
 - Human authentication and environment-scoped runner tokens
+- A password check before revealing secrets, minting tokens and backups, at an
+  interval set with `DOPBASE_REAUTH_INTERVAL_MINUTES`, off by default
 - Single sign-on for the Admin UI through one OpenID Connect provider, and
   browser approval for `dopbase login`
 - Roles that are data: Admin, Member, Auditor, and AI agent built in, and
@@ -54,7 +56,7 @@ cannot go back to 0.1.9. 0.2.0 doesn't migrate a 0.1.x database at all: move
 it with a backup and restore, as described in
 [Upgrade to 0.2.0](/self-hosting/upgrade-to-0-2). A database that 0.2.1 has
 opened cannot go back to 0.2.0, and one that 0.2.2 has opened cannot go back to
-0.2.1. Back up the database and
+0.2.1. 0.2.3 doesn't migrate the database, so 0.2.2 still opens it. Back up the database and
 master key before you upgrade. Databases and `.dop` backups from releases before 0.1.0 are not
 supported. Keep the matching master key with every backup, and test restores
 before relying on them for recovery.

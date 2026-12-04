@@ -2077,3 +2077,279 @@ async fn a_stop_signal_outside_a_terminal_reaches_every_step_of_a_chain() {
     }
   }
 }
+
+fn cached_entry(
+  entries: Vec<app::models::SecretInput>,
+  age: chrono::Duration,
+) -> app::cli::commands::cache::store::CachedRuntime {
+  app::cli::commands::cache::store::CachedRuntime {
+    project: "payment-service".into(),
+    environment: "development".into(),
+    environment_id: "env_01CACHE".into(),
+    aliases: vec!["prj_01CACHE/development".into()],
+    fetched_at: chrono::Utc::now() - age,
+    entries,
+    files: Default::default(),
+  }
+}
+
+fn secret(
+  key: &str,
+  value: &str,
+) -> app::models::SecretInput {
+  app::models::SecretInput {
+    key: key.into(),
+    value: value.into(),
+  }
+}
+
+/// A client for a server that is down, with `runtime` cached for
+/// `payment-service/development`.
+fn offline_with(
+  directory: &TempDir,
+  runtime: &app::cli::commands::cache::store::CachedRuntime,
+) -> (ResolvedServer, ApiClient) {
+  let server = make_server(directory, "http://127.0.0.1:1");
+  app::cli::commands::cache::store::save(&server, TOKEN, "payment-service/development", runtime)
+    .unwrap();
+  let api = ApiClient::new(&server, Some(TOKEN.into())).unwrap();
+  (server, api)
+}
+
+#[tokio::test]
+async fn an_offline_run_reports_the_cache_age_in_its_largest_whole_unit() {
+  for (age, expected) in [
+    (chrono::Duration::minutes(5), "5m"),
+    (chrono::Duration::hours(3), "3h"),
+    (chrono::Duration::days(2), "2d"),
+  ] {
+    let directory = TempDir::new().unwrap();
+    let (server, api) = offline_with(&directory, &cached_entry(vec![secret("A", "1")], age));
+    let loaded = runtime_cache::load(&server, &api, "payment-service/development")
+      .await
+      .unwrap();
+    match loaded.source {
+      RuntimeSource::Cache { age, .. } => assert_eq!(age, expected),
+      other => panic!("expected the cache, got {other:?}"),
+    }
+  }
+}
+
+#[tokio::test]
+async fn an_offline_run_refuses_cached_entries_that_cannot_be_environment_variables() {
+  let too_many = (0..=1_000)
+    .map(|index| secret(&format!("KEY_{index}"), "1"))
+    .collect();
+  let too_large = vec![secret("LARGE", &"x".repeat(2 * 1024 * 1024))];
+  for (entries, expected) in [
+    (too_many, "maximum number of environment variables"),
+    (too_large, "maximum secret collection size"),
+    (
+      vec![secret("A", "with\0nul")],
+      "invalid environment variable value",
+    ),
+    (
+      vec![secret("A", "1"), secret("A", "2")],
+      "duplicate environment variable name",
+    ),
+  ] {
+    let directory = TempDir::new().unwrap();
+    let (server, api) = offline_with(
+      &directory,
+      &cached_entry(entries, chrono::Duration::minutes(1)),
+    );
+    let error = runtime_cache::load(&server, &api, "payment-service/development")
+      .await
+      .unwrap_err()
+      .to_string();
+    assert!(error.contains(expected), "{expected}: {error}");
+  }
+}
+
+#[tokio::test]
+async fn an_offline_runner_finds_an_entry_an_older_cli_saved_only_under_its_reference() {
+  let directory = TempDir::new().unwrap();
+  let (server, api) = offline_with(
+    &directory,
+    &cached_entry(
+      vec![secret("API_TOKEN", SECRET)],
+      chrono::Duration::minutes(1),
+    ),
+  );
+  let loaded = runtime_cache::load_runner(&server, &api, Some("payment-service/development"))
+    .await
+    .unwrap();
+  assert_eq!(loaded.source.as_str(), "cache");
+  assert_eq!(loaded.entries[0].value, SECRET);
+}
+
+#[tokio::test]
+async fn an_offline_runner_without_its_own_cache_entry_starts_nothing() {
+  let directory = TempDir::new().unwrap();
+  let (server, api) = offline_with(
+    &directory,
+    &cached_entry(
+      vec![secret("API_TOKEN", SECRET)],
+      chrono::Duration::minutes(1),
+    ),
+  );
+  let error = runtime_cache::load_runner(&server, &api, None)
+    .await
+    .unwrap_err();
+  let message = format!("{error:#}");
+  assert!(
+    message.contains("no usable encrypted cache is available for this runner token"),
+    "{message}"
+  );
+}
+
+/// A server whose environment lookup answers `resolved` and whose runtime
+/// routes, the old and the runner one, answer `runtime`.
+async fn answering(
+  resolved: serde_json::Value,
+  runtime: serde_json::Value,
+) -> (String, tokio::task::JoinHandle<()>) {
+  let runner = runtime.clone();
+  let router = Router::new()
+    .route(
+      "/api/v1/environments/resolve",
+      get(move || async move { Json(json!({ "data": resolved })) }),
+    )
+    .route(
+      "/api/v1/environments/{id}/secrets/runtime",
+      get(move || async move { Json(json!({ "data": runtime })) }),
+    )
+    .route(
+      "/api/v1/runtime/secrets",
+      get(move || async move { Json(json!({ "data": runner })) }),
+    );
+  super::support::serve(router).await
+}
+
+#[tokio::test]
+async fn a_runtime_answer_that_does_not_describe_the_asked_environment_is_refused() {
+  let runtime = |id: &str, project: &str| {
+    json!({
+      "project": project,
+      "environment": "development",
+      "environmentId": id,
+      "entries": [{"key":"API_TOKEN","value":SECRET}]
+    })
+  };
+  for (resolved, answer, expected) in [
+    (
+      json!({"id":""}),
+      runtime("env_01CACHE", "payment-service"),
+      "empty id",
+    ),
+    (
+      json!({"id":"env_01CACHE"}),
+      runtime("env_01OTHER", "payment-service"),
+      "different environment id",
+    ),
+    (
+      json!({"id":"env_01CACHE"}),
+      runtime("env_01CACHE", ""),
+      "empty environment metadata",
+    ),
+  ] {
+    let (url, task) = answering(resolved, answer).await;
+    let directory = TempDir::new().unwrap();
+    let server = make_server(&directory, &url);
+    let api = ApiClient::new(&server, Some(TOKEN.into())).unwrap();
+    let error = runtime_cache::load(&server, &api, "payment-service/development")
+      .await
+      .unwrap_err()
+      .to_string();
+    task.abort();
+    assert!(error.contains(expected), "{expected}: {error}");
+  }
+}
+
+#[tokio::test]
+async fn a_runner_answer_without_its_environment_s_names_is_refused() {
+  let (url, task) = answering(
+    json!({}),
+    json!({
+      "projectId": "",
+      "project": "payment-service",
+      "environment": "development",
+      "environmentId": "env_01CACHE",
+      "entries": [{"key":"API_TOKEN","value":SECRET}]
+    }),
+  )
+  .await;
+  let directory = TempDir::new().unwrap();
+  let server = make_server(&directory, &url);
+  let api = ApiClient::new(&server, Some(TOKEN.into())).unwrap();
+  let error = runtime_cache::load_runner(&server, &api, None)
+    .await
+    .unwrap_err()
+    .to_string();
+  task.abort();
+  assert!(error.contains("empty environment metadata"), "{error}");
+}
+
+#[tokio::test]
+async fn a_runner_run_still_gets_live_secrets_when_the_cache_cannot_be_written() {
+  let (_mode, url, task) = start_server().await;
+  let directory = TempDir::new().unwrap();
+  let server = make_server(&directory, &url);
+  let (key_path, _, _) = cache_paths(&server);
+  fs::write(&key_path, b"invalid").unwrap();
+  let api = ApiClient::new(&server, Some(TOKEN.into())).unwrap();
+  let loaded = runtime_cache::load_runner(&server, &api, None)
+    .await
+    .unwrap();
+  task.abort();
+  assert_eq!(loaded.entries[0].value, SECRET);
+  match loaded.source {
+    RuntimeSource::Live {
+      cache_warning: Some(warning),
+    } => assert!(warning.contains("cache was not updated"), "{warning}"),
+    other => panic!("expected a live load with a warning, got {other:?}"),
+  }
+}
+
+/// A server that takes longer than the CLI's five seconds to answer any
+/// runtime route.
+async fn stalled() -> (String, tokio::task::JoinHandle<()>) {
+  async fn stall() -> Json<serde_json::Value> {
+    tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+    Json(json!({}))
+  }
+  let router = Router::new()
+    .route("/api/v1/environments/resolve", get(stall))
+    .route("/api/v1/runtime/secrets", get(stall));
+  super::support::serve(router).await
+}
+
+#[tokio::test]
+async fn a_server_that_stalls_past_five_seconds_counts_as_unavailable() {
+  let (url, task) = stalled().await;
+  let directory = TempDir::new().unwrap();
+  let server = make_server(&directory, &url);
+  let api = ApiClient::new(&server, Some(TOKEN.into())).unwrap();
+  let error = runtime_cache::load(&server, &api, "payment-service/development")
+    .await
+    .unwrap_err()
+    .to_string();
+  task.abort();
+  assert!(error.contains("within 5 seconds"), "{error}");
+  assert!(error.contains("child was not started"), "{error}");
+}
+
+#[tokio::test]
+async fn a_server_that_stalls_past_five_seconds_counts_as_unavailable_for_a_runner() {
+  let (url, task) = stalled().await;
+  let directory = TempDir::new().unwrap();
+  let server = make_server(&directory, &url);
+  let api = ApiClient::new(&server, Some(TOKEN.into())).unwrap();
+  let error = runtime_cache::load_runner(&server, &api, None)
+    .await
+    .unwrap_err();
+  task.abort();
+  let message = format!("{error:#}");
+  assert!(message.contains("within 5 seconds"), "{message}");
+  assert!(message.contains("child was not started"), "{message}");
+}

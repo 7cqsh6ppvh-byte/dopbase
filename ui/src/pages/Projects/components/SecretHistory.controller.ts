@@ -109,6 +109,8 @@ export function useSecretHistoryController(
   const notice = ref<string | null>(null);
 
   const revealedVersion = ref<number | null>(null);
+  /** The version whose value is on its way from the server. */
+  const revealingVersion = ref<number | null>(null);
   const revealedValue = ref<string | null>(null);
   /** The file tag of the revealed version, when it was stored from a file. */
   const revealedFile = ref<SecretFile | null>(null);
@@ -141,6 +143,7 @@ export function useSecretHistoryController(
     scope.abort();
     scope = new AbortController();
     hideRevealed();
+    revealingVersion.value = null;
     loadingMore.value = false;
     actionError.value = null;
     notice.value = null;
@@ -205,11 +208,17 @@ export function useSecretHistoryController(
     actionError.value = null;
     try {
       await runWithReauth(async () => {
-        const revealed = await secretsApi.revealSecretVersion(
-          target,
-          key,
-          version,
-        );
+        // Set inside the action, so no spinner shows behind a password
+        // prompt, and the retry after it shows the spinner again.
+        revealingVersion.value = version;
+        let revealed: secretsApi.RevealedSecret;
+        try {
+          revealed = await secretsApi.revealSecretVersion(target, key, version);
+        } finally {
+          // An aborted request belongs to a key already left, whose reset
+          // cleared the flag.
+          if (!signal.aborted) revealingVersion.value = null;
+        }
         if (signal.aborted) return;
         hideRevealed();
         revealedVersion.value = version;
@@ -308,6 +317,7 @@ export function useSecretHistoryController(
     actionError,
     notice,
     revealedVersion,
+    revealingVersion,
     revealedValue,
     revealedFile,
     revealCountdown,

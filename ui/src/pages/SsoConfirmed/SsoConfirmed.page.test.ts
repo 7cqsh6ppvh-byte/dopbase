@@ -16,6 +16,7 @@ vi.mock("~/layouts", async () => {
 });
 
 import Page from "./SsoConfirmed.page.vue";
+import { SSO_REAUTH_CHANNEL } from "~/composable/reauthentication";
 
 let app: ReturnType<typeof createApp> | null = null;
 
@@ -80,6 +81,35 @@ describe("SsoConfirmed page", () => {
     const host = await mountPage();
     expect(host.querySelector('[role="alert"]')?.textContent?.trim()).toBe(
       "Single sign-on didn't work. Try again, or sign in with your password.",
+    );
+  });
+
+  it("broadcasts confirmation to the original tab on success", async () => {
+    route.query = {};
+    const received = vi.fn();
+    const listener = new BroadcastChannel(SSO_REAUTH_CHANNEL);
+    listener.onmessage = (event: MessageEvent) => received(event.data);
+    onTestFinished(() => listener.close());
+
+    await mountPage();
+    await vi.waitFor(() =>
+      expect(received).toHaveBeenCalledWith({ ok: true, reason: null }),
+    );
+  });
+
+  it("broadcasts the refusal reason to the original tab on error", async () => {
+    route.query = { sso_error: "identity_mismatch" };
+    const received = vi.fn();
+    const listener = new BroadcastChannel(SSO_REAUTH_CHANNEL);
+    listener.onmessage = (event: MessageEvent) => received(event.data);
+    onTestFinished(() => listener.close());
+
+    await mountPage();
+    await vi.waitFor(() =>
+      expect(received).toHaveBeenCalledWith({
+        ok: false,
+        reason: "identity_mismatch",
+      }),
     );
   });
 });

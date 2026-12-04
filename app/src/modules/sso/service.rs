@@ -197,9 +197,12 @@ async fn discover_issuer(issuer: &str) -> Option<String> {
 
 /// Changing single sign-on decides who can reach the instance, so it takes
 /// the root account in the Admin UI with a fresh password.
-fn require_root_change(identity: &AuthIdentity) -> Result<(&str, &str), HttpError> {
+fn require_root_change<'a>(
+  state: &AppState,
+  identity: &'a AuthIdentity,
+) -> Result<(&'a str, &'a str), HttpError> {
   let result = require_capability_browser(identity, Capability::SsoManage)?;
-  require_recent_browser_auth(identity)?;
+  require_recent_browser_auth(state, identity)?;
   Ok(result)
 }
 
@@ -251,7 +254,7 @@ pub async fn put_provider(
   identity: &AuthIdentity,
   request: ProviderRequest,
 ) -> Result<ProviderSettingsResponse, HttpError> {
-  let (admin_id, email) = require_root_change(identity)?;
+  let (admin_id, email) = require_root_change(state, identity)?;
   require_secure_public_url(state)?;
   let preset = presets::find(&request.preset)
     .ok_or_else(|| invalid(SSO_PRESET_INVALID, "Choose a provider from the list."))?;
@@ -384,7 +387,7 @@ pub async fn set_enabled(
   identity: &AuthIdentity,
   enabled: bool,
 ) -> Result<ProviderSettingsResponse, HttpError> {
-  let (admin_id, email) = require_root_change(identity)?;
+  let (admin_id, email) = require_root_change(state, identity)?;
   let row = provider_row(state)
     .await?
     .ok_or_else(|| HttpError::not_found(SSO_NOT_CONFIGURED, "Single sign-on is not configured."))?;
@@ -426,7 +429,7 @@ pub async fn set_required(
   identity: &AuthIdentity,
   required: bool,
 ) -> Result<ProviderSettingsResponse, HttpError> {
-  let (admin_id, email) = require_root_change(identity)?;
+  let (admin_id, email) = require_root_change(state, identity)?;
   let row = provider_row(state)
     .await?
     .filter(|row| row.enabled)
@@ -470,7 +473,7 @@ pub async fn set_password_form_hidden(
   identity: &AuthIdentity,
   hidden: bool,
 ) -> Result<ProviderSettingsResponse, HttpError> {
-  let (admin_id, email) = require_root_change(identity)?;
+  let (admin_id, email) = require_root_change(state, identity)?;
   let row = provider_row(state)
     .await?
     .ok_or_else(|| HttpError::not_found(SSO_NOT_CONFIGURED, "Single sign-on is not configured."))?;
@@ -497,7 +500,7 @@ pub async fn delete_provider(
   state: &AppState,
   identity: &AuthIdentity,
 ) -> Result<(), HttpError> {
-  let (admin_id, email) = require_root_change(identity)?;
+  let (admin_id, email) = require_root_change(state, identity)?;
   let row = provider_row(state)
     .await?
     .ok_or_else(|| HttpError::not_found(SSO_NOT_CONFIGURED, "Single sign-on is not configured."))?;
@@ -649,7 +652,7 @@ pub async fn start_link(
   };
   // A link is a new way into the account, so a stolen or forgotten browser
   // session alone can't add one.
-  require_recent_browser_auth(identity)?;
+  require_recent_browser_auth(state, identity)?;
   let row = provider_row(state)
     .await?
     .filter(|row| row.enabled || *role == AdminRole::Root)
@@ -659,7 +662,7 @@ pub async fn start_link(
 
 /// Confirm the current user again at the provider, for accounts that have
 /// no password to confirm with. The browser opens the returned URL in a
-/// popup; the session counts as recently authenticated once it returns.
+/// new tab; the session counts as recently authenticated once it returns.
 pub async fn start_reauth(
   state: &AppState,
   identity: &AuthIdentity,
@@ -920,14 +923,15 @@ async fn confirm_identity(
     });
   }
   drop(conn);
-  // `auth_time` before the request started means the provider reused an
-  // older sign-in instead of asking again.
+  // When the provider includes `auth_time`, reject one older than this flow.
+  // Providers such as Google and default Microsoft Entra ID omit `auth_time`;
+  // the callback is still bound by state, nonce, PKCE, and the binding cookie.
   let started = chrono::DateTime::parse_from_rfc3339(&flow.created_at)
     .map_err(|_| Failure::new(target, "failed"))?
     .with_timezone(&Utc);
   let fresh = verified
     .authenticated_at
-    .is_some_and(|at| at >= started - Duration::seconds(REAUTH_CLOCK_SKEW_SECONDS));
+    .is_none_or(|at| at >= started - Duration::seconds(REAUTH_CLOCK_SKEW_SECONDS));
   if !fresh {
     return Err(Failure::new(target, "reauth_not_fresh"));
   }
@@ -1285,7 +1289,7 @@ pub async fn unlink_self(
       "Unlink single sign-on from the Admin UI.",
     ));
   }
-  require_recent_browser_auth(identity)?;
+  require_recent_browser_auth(state, identity)?;
   let hash = repository::password_hash(state.db.pool(), admin_id)
     .await?
     .unwrap_or_default();
