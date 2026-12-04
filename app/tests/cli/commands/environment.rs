@@ -743,3 +743,145 @@ async fn agent_metadata_environment_commands_return_names_and_ids() {
     assert!(!String::from_utf8_lossy(&result.stdout).contains(token));
   }
 }
+
+use super::support::field;
+
+async fn human(
+  fixture: &super::support::Fixture,
+  arguments: &[&str],
+) -> String {
+  let output = fixture.run(arguments).await;
+  assert!(output.status.success(), "{output:?}");
+  String::from_utf8(output.stdout).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn env_create_names_the_new_environment_and_its_id() {
+  use super::support::Fixture;
+  let fixture = Fixture::new().await;
+  fixture.json(&["project", "create", "fixture"]).await;
+  let stdout = human(&fixture, &["env", "create", "fixture/staging"]).await;
+  let created = fixture.json(&["env", "show", "fixture/staging"]).await;
+  let id = created["id"].as_str().unwrap();
+  assert!(
+    stdout.contains(&format!("fixture/staging ({id})")),
+    "{stdout}"
+  );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn env_show_prints_the_project_name_and_id() {
+  use super::support::Fixture;
+  let fixture = Fixture::new().await;
+  let id = fixture.environment().await;
+  let stdout = human(&fixture, &["env", "show", "fixture/local"]).await;
+  assert_eq!(field(&stdout, "Project:"), "fixture");
+  assert_eq!(field(&stdout, "Environment:"), "local");
+  assert_eq!(field(&stdout, "ID:"), id);
+  assert!(field(&stdout, "Created:").ends_with(" UTC"), "{stdout}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn env_rename_names_the_environment_by_its_new_name() {
+  use super::support::Fixture;
+  let fixture = Fixture::new().await;
+  let id = fixture.environment().await;
+  let stdout = human(&fixture, &["env", "rename", "fixture/local", "production"]).await;
+  assert!(
+    stdout.contains(&format!("fixture/production ({id})")),
+    "{stdout}"
+  );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn env_delete_reports_how_many_secrets_and_tokens_went_with_it() {
+  use super::support::Fixture;
+  let fixture = Fixture::new().await;
+  let id = fixture.environment().await;
+  for key in ["API_KEY", "DATABASE_URL"] {
+    fixture
+      .request(
+        reqwest::Method::PUT,
+        &format!("/api/v1/environments/{id}/secrets/{key}"),
+        Some(json!({"value":"value"})),
+      )
+      .await;
+  }
+  fixture
+    .json(&["token", "create", &id, "--name", "runner"])
+    .await;
+  let stdout = human(&fixture, &["env", "delete", "fixture/local", "--yes"]).await;
+  assert_eq!(field(&stdout, "Environments:"), "1");
+  assert_eq!(field(&stdout, "Secrets:"), "2");
+  assert_eq!(field(&stdout, "Tokens:"), "1");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn env_default_names_the_reference_it_saved() {
+  use super::support::Fixture;
+  let fixture = Fixture::new().await;
+  fixture.environment().await;
+  let stdout = human(&fixture, &["env", "default", "fixture/local"]).await;
+  assert!(stdout.contains("fixture/local"), "{stdout}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn env_default_clear_says_whether_a_default_was_set() {
+  use super::support::Fixture;
+  let fixture = Fixture::new().await;
+  fixture.environment().await;
+  fixture.json(&["env", "default", "fixture/local"]).await;
+  let cleared = human(&fixture, &["env", "default", "--clear"]).await;
+  let again = human(&fixture, &["env", "default", "--clear"]).await;
+  assert!(cleared.contains("Cleared"), "{cleared}");
+  assert!(again.contains("No default"), "{again}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn env_clone_keeps_a_file_secret_a_file() {
+  use super::support::Fixture;
+  let fixture = Fixture::new().await;
+  let id = fixture.environment().await;
+  let path = fixture.directory.path().join("server.pem");
+  std::fs::write(&path, "-----BEGIN CERTIFICATE-----\n").unwrap();
+  fixture
+    .json(&[
+      "secret",
+      "set",
+      &id,
+      "TLS_CERT",
+      "--file",
+      path.to_str().unwrap(),
+    ])
+    .await;
+  human(
+    &fixture,
+    &["env", "clone", "fixture/local", "copy", "--yes"],
+  )
+  .await;
+  let copied = fixture
+    .json(&["secret", "get", "fixture/copy", "TLS_CERT"])
+    .await;
+  assert_eq!(copied["file"]["name"], "server.pem");
+  assert_eq!(copied["file"]["encoding"], "text");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn env_clone_counts_a_single_secret_in_the_singular() {
+  use super::support::Fixture;
+  let fixture = Fixture::new().await;
+  let id = fixture.environment().await;
+  fixture
+    .request(
+      reqwest::Method::PUT,
+      &format!("/api/v1/environments/{id}/secrets/API_KEY"),
+      Some(json!({"value":"value"})),
+    )
+    .await;
+  let stdout = human(
+    &fixture,
+    &["env", "clone", "fixture/local", "copy", "--yes"],
+  )
+  .await;
+  assert!(stdout.contains("Cloned 1 secret from"), "{stdout}");
+}

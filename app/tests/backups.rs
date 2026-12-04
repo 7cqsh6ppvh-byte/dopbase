@@ -1382,6 +1382,15 @@ async fn bootstrap_restore_checks_the_setup_token_before_reading_the_file() {
   state.db.close().await;
 }
 
+#[path = "modules/bootstrap/restore.rs"]
+mod bootstrap_restore;
+
+#[path = "modules/backups/crafted.rs"]
+mod crafted;
+
+#[path = "modules/backups/refusals.rs"]
+mod refusals;
+
 #[path = "modules/backups/v020_backup_roundtrip.rs"]
 mod v020_backup_roundtrip;
 
